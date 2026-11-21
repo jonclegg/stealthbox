@@ -1,0 +1,15 @@
+<!doctype html><title>Auth</title>
+<body style="margin:10px; font-family:sans-serif">
+<form id="form">
+  <input id="email" type="email" placeholder="Email" style="display:block; width:300px; height:30px; margin:8px 0">
+  <input id="password" type="password" placeholder="Password" style="display:block; width:300px; height:30px; margin:8px 0">
+  <button id="go" type="submit" style="width:120px; height:32px">Sign in</button>
+</form>
+<script>
+  document.getElementById('form').onsubmit = (event) => {
+    event.preventDefault();
+    const ok = document.getElementById('password').value === 'correct horse battery staple 42';
+    parent.postMessage('Welcome ' + document.getElementById('email').value + (ok ? ' (signed in)' : ' (wrong password)'), '*');
+  };
+</script>
+</body>

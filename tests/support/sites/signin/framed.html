@@ -1,0 +1,8 @@
+<!doctype html><title>Sign in</title>
+<h1>Sign in</h1>
+<p>The sign-in form comes from another site, in a frame.</p>
+<iframe id="auth" src="http://127.0.0.1:{{PORT}}/signin/frame.html" style="width:420px; height:220px; border:1px solid #888"></iframe>
+<p id="result"></p>
+<script>
+  addEventListener('message', (event) => { document.getElementById('result').textContent = event.data; });
+</script>

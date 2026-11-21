@@ -1,0 +1,149 @@
+"""What real browsing throws at a run: tabs that close or open, dialogs, downloads, pages
+that never load or stop answering, a screen that cannot be read."""
+
+from __future__ import annotations
+
+from stealthbox.agent.loop import work
+from stealthbox.agent.types import DONE, FAILED, SurfaceError
+from stealthbox.tasks.log import BROWSER
+from tests.support.scripted_model import click, hint, reply, url_of
+
+
+def test_a_tab_closed_mid_run_is_replaced_by_the_sites_other_tab(harness, context, sites):
+    other = context.new_page()
+    other.goto(sites.base + "/shop/cart.html")
+    harness.open("/shop/")
+
+    def close_it(request):
+        harness.page.close()
+        return {"action": "wait"}
+    outcome = harness.run(close_it, reply())
+    assert outcome.kind == DONE
+    assert url_of(harness.requests[1]).endswith("/shop/cart.html")
+    assert harness.did()[1].startswith(f"(the tab was closed; now on {sites.base}/shop/cart.html)")
+
+
+def test_a_tab_closed_with_no_other_is_replaced_by_a_new_one(harness):
+    harness.open("/shop/")
+
+    def close_it(request):
+        harness.page.close()
+        return {"action": "click", "x": 10, "y": 10}
+    outcome = harness.run(close_it, reply())
+    assert outcome.kind == DONE
+    assert harness.did()[0].startswith("action failed:")
+    assert url_of(harness.requests[1]) == "about:blank"
+
+
+def test_a_link_that_opens_a_new_tab_is_followed(harness):
+    harness.open("/newtab/")
+    outcome = harness.run(lambda request: click(hint(request, text="Open the course")), reply())
+    assert outcome.kind == DONE
+    assert harness.did()[0].endswith("opened a new tab")
+    assert url_of(harness.requests[1]).endswith("/newtab/opened.html")
+
+
+def test_a_window_opened_later_is_followed_and_left_when_it_closes(harness, sites):
+    page = harness.open("/newtab/")
+
+    def until_it_opens(request):
+        page.wait_for_event("popup", timeout=5000)
+        return {"action": "wait"}
+    outcome = harness.run(lambda request: click(hint(request, text="Open the player")), until_it_opens,
+                          lambda request: click(hint(request, text="Close the player")), reply())
+    assert outcome.kind == DONE
+    assert harness.did()[2] == (f"(followed the window the page opened: {sites.base}/newtab/player.html) "
+                                f"click (88,100) closed the window")
+    assert harness.did()[3] == f"(the window closed; back on {sites.base}/newtab/) reply (done)"
+
+
+def test_alerts_confirms_and_prompts_are_answered_and_told(harness):
+    page = harness.open("/dialogs/")
+    outcome = harness.run(lambda request: click(hint(request, text="Show a notice")),
+                          lambda request: click(hint(request, text="Delete the draft")),
+                          lambda request: click(hint(request, text="Name the list")), reply())
+    assert outcome.kind == DONE
+    assert harness.did()[0].endswith("; the page showed an alert: 'Your session ends in 5 minutes'; Stealthbox closed it")
+    assert harness.did()[1].endswith("; the page asked 'Delete this draft?' in a confirm dialog; Stealthbox answered OK")
+    assert harness.did()[2].endswith("; the page asked 'Name for the list?' in a prompt dialog; Stealthbox answered "
+                                     "with its suggested text 'Groceries'")
+    assert page.inner_text("#result") == "List named Groceries"
+    assert "the page asked 'Delete this draft?'" in harness.requests[2].text
+
+
+def test_leaving_a_page_with_unsaved_changes_is_answered_and_told(harness, sites):
+    page = harness.open("/dialogs/")
+    outcome = harness.run(lambda request: {"action": "type", "text": "a note", **{key: hint(request, label="A draft")[key]
+                                                                                for key in "xy"}},
+                          lambda request: click(hint(request, text="Go to the shop")), reply())
+    assert outcome.kind == DONE
+    assert "the page asked whether to leave it (changes may not be saved); Stealthbox left it" in harness.did()[1]
+    assert page.url == f"{sites.base}/shop/"
+
+
+def test_a_download_is_saved_to_the_files_folder_and_told(harness):
+    harness.open("/download/")
+    outcome = harness.run(lambda request: click(hint(request, text="Download the November report")), reply(),
+                          download_start_seconds=1.0)
+    assert harness.did()[0].endswith("; downloaded report.csv (25 bytes)")
+    assert outcome.files == ("downloads/report.csv",)
+    assert (harness.folder / "files" / "downloads" / "report.csv").read_text() == "date,total\n2026-11-20,42\n"
+
+
+def test_a_page_that_never_loads_is_stopped_and_the_run_goes_on(harness, sites):
+    harness.open("/shop/")
+    outcome = harness.run({"action": "goto", "text": f"{sites.base}/never"}, reply(), load_seconds=1)
+    assert outcome.kind == DONE
+    assert harness.did() == [f"goto {sites.base}/never: the page did not load in 1 s, so Stealthbox stopped "
+                             f"loading it", "reply (done)"]
+    assert url_of(harness.requests[1]).endswith("/shop/")
+
+
+def test_a_tab_whose_page_stops_answering_is_closed_and_replaced(harness):
+    harness.open("/hang.html")
+    outcome = harness.run(lambda request: click(hint(request, text="Load more")), {"action": "wait"}, reply(),
+                          watchdog_seconds=2)
+    assert outcome.kind == DONE
+    assert any("the tab stopped answering for 2 s, so Stealthbox closed it" in did for did in harness.did())
+
+
+def test_a_browser_that_is_gone_ends_the_run(harness, context):
+    harness.open("/shop/")
+
+    def close_the_browser(request):
+        context.close()
+        return {"action": "wait"}
+    outcome = harness.run(close_the_browser)
+    assert (outcome.kind, outcome.why) == (FAILED, BROWSER)
+    assert outcome.text.startswith("The browser stopped answering: ")
+
+
+class BlindSurface:
+    """A screen that cannot be read."""
+
+    def __init__(self, surface):
+        self.surface = surface
+        self.tries = 0
+
+    def use(self, page):
+        self.surface.use(page)
+
+    def screenshot(self):
+        self.tries += 1
+        raise SurfaceError("the window is off the screen")
+
+    def send(self, actions):
+        return self.surface.send(actions)
+
+    def cursor(self):
+        return self.surface.cursor()
+
+
+def test_a_screen_that_cannot_be_read_ends_the_run_after_its_retries(harness):
+    harness.open("/shop/")
+    job = harness.job(reply())
+    job.surface = BlindSurface(harness.surface)
+    outcome = work(job)
+    assert (outcome.kind, outcome.why) == (FAILED, BROWSER)
+    assert outcome.text == "I could not take a screenshot of the page."
+    assert job.surface.tries == 1 + harness.config.screenshot_tries and harness.requests == []

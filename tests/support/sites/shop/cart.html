@@ -1,0 +1,7 @@
+<!doctype html><title>Your cart</title><h1>Your cart</h1><ul id="lines"></ul><p id="total"></p>
+<script>
+const names = {1: ['Glass kettle', 39], 2: ['Steel kettle', 25], 3: ['Electric steel kettle', 54], 4: ['Teapot', 18]};
+const cart = JSON.parse(localStorage.getItem('cart') || '[]');
+document.getElementById('lines').innerHTML = cart.map((id) => '<li>' + names[id][0] + ' $' + names[id][1] + '</li>').join('');
+document.getElementById('total').textContent = 'Total: $' + cart.reduce((sum, id) => sum + names[id][1], 0);
+</script>

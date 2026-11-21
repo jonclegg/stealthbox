@@ -1,0 +1,19 @@
+<!doctype html><title>Listings</title>
+<!-- An infinite list: more rows load as the page nears its end. -->
+<style>body{font-family:sans-serif; margin:0} .row{height:90px; border-bottom:1px solid #ccc; padding:10px; box-sizing:border-box}</style>
+<div id="rows"></div>
+<script>
+  let shown = 0;
+  const rows = document.getElementById('rows');
+  function more() {
+    for (let index = 0; index < 12; index++) {
+      shown += 1;
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.innerHTML = '<a href="/shop/item.html?id=' + shown + '">Listing ' + shown + '</a>';
+      rows.append(row);
+    }
+  }
+  more();
+  addEventListener('scroll', () => { if (innerHeight + scrollY > document.body.scrollHeight - 200 && shown < 60) more(); });
+</script>

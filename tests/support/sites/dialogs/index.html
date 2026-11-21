@@ -1,0 +1,16 @@
+<!doctype html><title>Dialogs</title>
+<h1>Account</h1>
+<button id="alert" style="width:200px; height:40px">Show a notice</button>
+<button id="confirm" style="width:200px; height:40px">Delete the draft</button>
+<button id="prompt" style="width:200px; height:40px">Name the list</button>
+<p><a id="leave" href="/shop/" style="display:inline-block; padding:10px; border:1px solid">Go to the shop</a></p>
+<p><input id="draft" placeholder="A draft" style="width:300px; height:30px"></p>
+<p id="result">Nothing yet</p>
+<script>
+  const result = document.getElementById('result');
+  document.getElementById('alert').onclick = () => { alert('Your session ends in 5 minutes'); result.textContent = 'Notice seen'; };
+  document.getElementById('confirm').onclick = () => { result.textContent = confirm('Delete this draft?') ? 'Draft deleted' : 'Draft kept'; };
+  document.getElementById('prompt').onclick = () => { result.textContent = 'List named ' + prompt('Name for the list?', 'Groceries'); };
+  // Unsaved changes: leaving asks first.
+  document.getElementById('draft').oninput = () => { onbeforeunload = (event) => { event.preventDefault(); event.returnValue = ''; }; };
+</script>

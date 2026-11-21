@@ -30,8 +30,12 @@ class Config:
     # The model
     model: str = "deepseek/deepseek-v4.1-flash"
     escalation_model: str = "anthropic/claude-sonnet-5.5"
+    model_api_url: str = "https://openrouter.ai/api/v1/chat/completions"
     model_timeout_seconds: float = 180.0
     model_failures_in_a_row: int = 3
+    # Reasoning counts against it, so a small budget comes back empty; an answer cut off
+    # there is asked for once more with twice the room.
+    model_max_tokens: int = 8000
 
     # One message's limits
     stuck_steps: int = 12                    # steps in a row that change nothing on the page
@@ -42,6 +46,30 @@ class Config:
     dead_tabs_in_a_row: int = 5
     screenshot_tries: int = 5
     check_wait_seconds: float = 15.0         # a check page that clears by itself
+    still_waits: int = 3                     # waits on an unchanged screen before the model is told; twice that escalates
+
+    # One step's waits and sizes
+    load_seconds: float = 45.0               # a page load for open and goto: the nightly check's limit
+    back_seconds: float = 10.0
+    # The frames of one scan, beyond the page itself: on an ad-heavy page each frame waits on
+    # the page's busy main thread, and weather.com's 131 frames took 47 s a scan (05.11.2026).
+    scan_seconds: float = 10.0
+    # A header search button often opens an overlay whose field takes focus a moment later.
+    focus_wait_seconds: float = 2.0
+    # How long after an action that can start a download to wait for it to start; one that
+    # starts later is saved after the next step. Waiting after every step cost a second each.
+    download_start_seconds: float = 1.0
+    select_settle_seconds: float = 2.0       # a custom list's smooth scroll stopping
+    scroll_start_seconds: float = 1.0        # a wheel turn's smooth scroll starting, before "did not move"
+    custom_select_scrolls: int = 20          # a year list from 1900 is about 13 screens of rows
+    native_select_rounds: int = 3
+    search_url: str = "https://www.bing.com/"
+    search_challenge_seconds: float = 20.0   # Bing's "One last step" checkbox showing, then clearing
+    hints_shown: int = 40
+    recent_steps_shown: int = 8
+    read_text_characters: int = 6000
+    read_links: int = 60
+    pause_scale: float = 1.0                 # the pauses between actions (agent/input.py); tests set 0
 
     # Browsers
     task_browsers: int = 3

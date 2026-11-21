@@ -1,0 +1,47 @@
+<!doctype html><title>Kettle Shop</title>
+<style>body{font-family:sans-serif;margin:0} header{background:#234;color:#fff;padding:12px;display:flex;gap:12px;align-items:center}
+ header a{color:#fff} #cart{margin-left:auto} main{display:flex;gap:24px;padding:12px} aside{width:200px}
+ .item{border:1px solid #ccc;padding:8px;margin:6px 0;width:420px} .item button{margin-left:8px}</style>
+<header><b>Kettle Shop</b>
+ <form id="search"><input type="search" name="q" placeholder="Search the shop" style="width:240px;height:26px"><button>Search</button></form>
+ <a id="cart" href="/shop/cart.html">Cart (<span id="count">0</span>)</a></header>
+<main><aside><h3>Filters</h3>
+ <label><input type="checkbox" id="electric"> Electric</label><br>
+ <label><input type="checkbox" id="steel"> Steel</label><br><br>
+ <label>Sort <select id="sort" style="width:160px;height:28px"><option value="relevance">Relevance</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select></label>
+</aside>
+<section><p id="summary"></p><div id="items"></div></section></main>
+<script>
+const all = [
+  {id: 1, name: 'Glass kettle', price: 39, electric: true, steel: false},
+  {id: 2, name: 'Steel kettle', price: 25, electric: false, steel: true},
+  {id: 3, name: 'Electric steel kettle', price: 54, electric: true, steel: true},
+  {id: 4, name: 'Teapot', price: 18, electric: false, steel: false},
+];
+const params = new URLSearchParams(location.search);
+const words = (params.get('q') || '').toLowerCase();
+const cart = JSON.parse(localStorage.getItem('cart') || '[]');
+document.querySelector('[name=q]').value = params.get('q') || '';
+document.getElementById('count').textContent = cart.length;
+const electric = document.getElementById('electric'), steel = document.getElementById('steel'), sort = document.getElementById('sort');
+function show() {
+  let items = all.filter((item) => item.name.toLowerCase().includes(words));
+  if (electric.checked) items = items.filter((item) => item.electric);
+  if (steel.checked) items = items.filter((item) => item.steel);
+  if (sort.value === 'low') items.sort((a, b) => a.price - b.price);
+  if (sort.value === 'high') items.sort((a, b) => b.price - a.price);
+  document.getElementById('summary').textContent = items.length + ' results' + (words ? ' for "' + words + '"' : '');
+  document.getElementById('items').innerHTML = items.map((item) =>
+    '<div class="item"><a href="/shop/item.html?id=' + item.id + '">' + item.name + '</a> $' + item.price
+    + '<button data-id="' + item.id + '">Add ' + item.name + ' to cart</button></div>').join('');
+}
+for (const el of [electric, steel, sort]) el.onchange = show;
+document.getElementById('items').onclick = (event) => {
+  const id = event.target.dataset.id;
+  if (!id) return;
+  cart.push(Number(id));
+  localStorage.setItem('cart', JSON.stringify(cart));
+  document.getElementById('count').textContent = cart.length;
+};
+show();
+</script>

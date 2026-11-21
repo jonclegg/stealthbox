@@ -1,0 +1,18 @@
+<!doctype html>
+<body style="margin:0">
+<div id="button" role="button" style="width:300px; height:48px; border:2px solid #333; text-align:center; line-height:48px; user-select:none; font-family:sans-serif">Press &amp; Hold</div>
+<script>
+  const rejects = location.search.includes('reject');
+  let down = 0, moves = 0;
+  const button = document.getElementById('button');
+  button.addEventListener('mousedown', () => { down = performance.now(); moves = 0; });
+  button.addEventListener('mousemove', () => { if (down) moves += 1; });
+  button.addEventListener('mouseup', () => {
+    const held = performance.now() - down;
+    down = 0;
+    // A held mouse is never still: a hold with no pointermove at all is a script's.
+    if (!rejects && held >= 500 && moves >= 3) parent.postMessage('passed', '*');
+    else parent.postMessage('Please try again', '*');
+  });
+</script>
+</body>
