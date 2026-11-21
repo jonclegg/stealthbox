@@ -98,7 +98,9 @@ class ShrunkWindow:
         pass
 
 
-def test_a_window_maximized_again_is_measured_after_it_is(monkeypatch):
+@pytest.fixture
+def grabbed(monkeypatch) -> list:
+    """The regions grabbed from the display, in order, among whatever else the test records."""
     grabbed = []
 
     class Screen:
@@ -117,8 +119,40 @@ def test_a_window_maximized_again_is_measured_after_it_is(monkeypatch):
                                    bgra=bytes(4 * region["width"] * region["height"]))
 
     monkeypatch.setattr(surface.mss, "MSS", Screen)
+    return grabbed
+
+
+def test_a_window_maximized_again_is_measured_after_it_is(grabbed):
     page = ShrunkWindow()
     shot = ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data")).screenshot()
     assert page.maximized
     assert grabbed == [{"left": 0, "top": 25 + 1055 - 968, "width": 1920, "height": 968}]
     assert (shot.width, shot.height) == (1920, 968)
+
+
+class MinimizedWindow(ShrunkWindow):
+    """A tab in a minimized window: bringing it to the front restores the window at once,
+    and the display shows the page only some time later."""
+
+    def __init__(self, done: list):
+        super().__init__()
+        self.maximized, self.hidden, self.done = True, True, done
+
+    def evaluate(self, expression):
+        if expression == "document.visibilityState":
+            return "hidden" if self.hidden else "visible"
+        return super().evaluate(expression)
+
+    def bring_to_front(self):
+        self.hidden = False
+        self.done.append("bring to front")
+
+    def wait_for_timeout(self, milliseconds):
+        self.done.append(milliseconds)
+
+
+def test_a_hidden_tab_brought_to_the_front_is_painted_before_it_is_grabbed(grabbed):
+    page = MinimizedWindow(grabbed)
+    ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data")).screenshot()
+    bring, wait, region = grabbed
+    assert bring == "bring to front" and 400 <= wait <= 800 and region["width"] == 1920

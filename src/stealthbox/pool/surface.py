@@ -81,7 +81,11 @@ class ScreenSurface:
     def screenshot(self) -> Screenshot:
         try:
             if self.page.evaluate("document.visibilityState") != "visible":
+                # A hidden tab brought to the front restores its minimized window too, and
+                # the display shows the page only once Chrome paints it again: grabbed at
+                # once, it was black (the first run in the image, 0.05-0.3 s).
                 self.page.bring_to_front()
+                self.page.wait_for_timeout(random.uniform(*RESTORE_SECONDS) * 1000)
             bounds, inner_width = self._window_on_screen()
             metrics = cdp(self.page, "Page.getLayoutMetrics")
         except PlaywrightError as error:  # the page navigated or closed mid-call; the loop retries
