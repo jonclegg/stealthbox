@@ -26,15 +26,17 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import stealthbox_botcheck as botcheck
-from patchright.sync_api import BrowserContext, Dialog, Download, ElementHandle, Frame, Page
+from patchright.sync_api import Browser, BrowserContext, Dialog, Download, ElementHandle, Frame, Page
 from patchright.sync_api import Error as PlaywrightError
 
+from stealthbox.agent.types import Controls
 from stealthbox.config import Config
 
 # Interactive elements the model is shown, plus challenge wrappers by id.
 HINT_SELECTOR = ("button, a[href], input:not([type=hidden]), select, textarea, "
                  "[role=button], [role=link], [role=combobox], " + botcheck.HINT_SELECTOR)
 URL_SHOWN = 80
+DIALOG_SHOWN = 200
 # Names that only ever mean this computer or its network: mDNS, Docker's and OrbStack's
 # names for the host and its containers, home routers.
 LOCAL_NAME_ENDINGS = (".localhost", ".local", ".internal", ".home.arpa", ".lan")
@@ -366,19 +368,34 @@ def focused_field(page: Page) -> tuple[ElementHandle, dict] | None:
 
 # ---------------------------------------------------------------- downloads and dialogs
 
+def deliver_events(browser: Browser) -> None:
+    """One round trip to the browser. Sync Patchright reads what its driver sends only during
+    a call of its own, and the driver answers in order, so the round trip hands this thread
+    every event sent before it: a dialog is then seen about when it opened, not at the
+    agent's next call."""
+    try:
+        browser.new_browser_cdp_session().detach()
+    except ValueError as error:
+        # Patchright's detach races its own bookkeeping when the browser drops the session
+        # first ("list.remove(x): x not in list", 2026-11-14). The round trip was made.
+        logger.info("A round trip to the browser: %s", error)
+
+
 class Watcher:
     """Collects what the pages of the contexts it watches start on their own: downloads, and
     JavaScript dialogs (alert, confirm, prompt, beforeunload).
 
-    A dialog is the agent's to answer only while it is acting (`acting()`): then it is answered
-    at once, so a page never waits on one, and the model is told. While the task waits on
-    someone or the user has taken over, it is left on screen for the person; with no listener
-    at all the driver would dismiss it. One the person has not answered when the agent acts
-    again is answered then (`answer_held`): an open dialog blocks every script in its page.
-    One watcher serves a browser across its runs, so a dialog between runs is held too."""
+    A dialog is the agent's to answer only while it acts: from `take_back` (a run starts or a
+    takeover ends) to `let_go` (the run ends or the user takes over), and not while the user
+    has taken over. Then it is answered at once, so a page never waits on one, and the model is
+    told: the model clicked what asked. Any other dialog is left on screen for the person; with
+    no listener at all the driver would dismiss it. One the person has not answered when the
+    agent takes the browser back is dismissed, never accepted (a confirm left open may be
+    "Pay $480?"), and the model is told so it can do the action again: an open dialog blocks
+    every script in its page. One watcher serves a browser across its runs."""
 
-    def __init__(self, acting: Callable[[], bool]) -> None:
-        self.acting = acting
+    def __init__(self) -> None:
+        self.controls: Controls | None = None    # the run's, while the agent has the browser
         self.downloads: list[Download] = []
         self.dialogs: list[str] = []
         self.held: list[Dialog] = []
@@ -399,6 +416,9 @@ class Watcher:
     def _download(self, download: Download) -> None:
         self.downloads.append(download)
 
+    def acting(self) -> bool:
+        return self.controls is not None and not self.controls.paused
+
     def _dialog(self, dialog: Dialog) -> None:
         if not self.acting():
             logger.info("A %s dialog opened; it is left for the person", dialog.type)
@@ -406,18 +426,27 @@ class Watcher:
             return
         self._answer(dialog)
 
-    def answer_held(self) -> None:
-        """The agent acts again: answer the dialogs left for the person that are still open."""
+    def take_back(self, page: Page, controls: Controls) -> list[str]:
+        """The agent takes the browser (a run starts, or a takeover ends): a line for the model
+        on each dialog that opened while it did not have it and was dismissed now. The round
+        trip first hands over the events of dialogs that opened while the person had it."""
+        deliver_events(page.context.browser)
         held, self.held = self.held, []
-        for dialog in held:
-            self._answer(dialog)
+        lines = [self._dismiss(dialog) for dialog in held]
+        self.controls = controls
+        return lines
+
+    def let_go(self) -> None:
+        """The run ends or the user takes over. What the run was told is its own: a line left
+        untaken is not shown to the next run as news."""
+        self.controls = None
+        self.dialogs = []
 
     def _answer(self, dialog: Dialog) -> None:
-        message = " ".join(dialog.message.split())[:200]
+        message = _dialog_message(dialog)
         if dialog.type == "alert":
             line = f"the page showed an alert: {message!r}; Stealthbox closed it"
         elif dialog.type == "confirm":
-            # The model clicked what asked: answering yes is what it meant.
             line = f"the page asked {message!r} in a confirm dialog; Stealthbox answered OK"
         elif dialog.type == "prompt":
             line = (f"the page asked {message!r} in a prompt dialog; Stealthbox answered with its "
@@ -426,13 +455,29 @@ class Watcher:
             line = "the page asked whether to leave it (changes may not be saved); Stealthbox left it"
         try:
             dialog.accept(dialog.default_value if dialog.type == "prompt" else None)
-        except PlaywrightError:  # the person answered it while it was theirs, or the page closed
+        except PlaywrightError:  # the person answered it in the console, or the page closed
             line = f"the page's {dialog.type} dialog {message!r} was answered by the user or closed with its page"
         self.dialogs.append(line)
+
+    def _dismiss(self, dialog: Dialog) -> str:
+        message = _dialog_message(dialog)
+        try:
+            dialog.dismiss()
+        except PlaywrightError:  # the person answered it while it was theirs, or the page closed
+            return f"a {dialog.type} dialog the page opened while you were not acting, {message!r}, was answered " \
+                   f"by the user or closed with its page"
+        return (f"a {dialog.type} dialog the page opened while you were not acting, {message!r}, was dismissed "
+                f"(cancelled), not answered OK: if the task still needs what it asked, do that again")
 
     def take_dialogs(self) -> list[str]:
         lines, self.dialogs = self.dialogs, []
         return lines
+
+
+def _dialog_message(dialog: Dialog) -> str:
+    if dialog.type == "beforeunload":
+        return "leave the page? changes may not be saved"
+    return " ".join(dialog.message.split())[:DIALOG_SHOWN]
 
 
 def unique_file_name(folder: Path, name: str) -> str:

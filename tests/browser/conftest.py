@@ -109,8 +109,8 @@ class Harness:
         self.logins = Logins(self.data)
         self.notebook = Notebook(self.data)
         self.controls = Controls()
-        # Dialogs are the agent's while it acts and the user has not taken over, as in the pool.
-        self.watcher = Watcher(lambda: not self.controls.paused)
+        # One across the runs of a test, as the pool keeps one across a task's runs.
+        self.watcher = Watcher()
         self.steps: list[Step] = []
         self.surface = PageSurface(page)
         self.model: ScriptedModel | None = None

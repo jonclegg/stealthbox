@@ -24,7 +24,7 @@ from patchright.sync_api import Error as PlaywrightError
 
 from stealthbox.agent.loop import Job, first_line, work
 from stealthbox.agent.notebook import Notebook
-from stealthbox.agent.page import Watcher, page_url, site_of
+from stealthbox.agent.page import Watcher, deliver_events, page_url, site_of
 from stealthbox.agent.types import ASK_CALLER, ASK_USER, CANCELLED, DONE, FAILED, Controls, Model, Outcome
 from stealthbox.config import Config
 from stealthbox.data import Data
@@ -156,7 +156,7 @@ class TaskBrowser:
         self.awake: bool | None = None       # what the box was last told
         self.entered: tuple[str, float] | None = None   # the site the run's last `open` entered, and when
         # Across runs, so a dialog the page raises while the task waits on someone is held for them.
-        self.watcher = Watcher(self._acting)
+        self.watcher = Watcher()
         self.thread = threading.Thread(target=self._main, name=f"browser-{key}", daemon=True)
 
     # What other threads do
@@ -177,11 +177,6 @@ class TaskBrowser:
         a browser whose connection has gone, which the box may have closed since."""
         opened = self.box_browser
         return opened.rfb_socket if opened is not None and self.opened.is_set() else None
-
-    def _acting(self) -> bool:
-        """Whether the agent is working this browser: a run, not taken over by the user."""
-        controls = self.controls
-        return controls is not None and not controls.paused
 
     def stop_run(self) -> None:
         controls = self.controls
@@ -253,7 +248,7 @@ class TaskBrowser:
         if self.connection is None:
             return
         try:
-            self._round_trip()
+            deliver_events(self.connection)
         except PlaywrightError as error:
             self._drop_connection()
             if not self._kept_for_someone():
@@ -273,14 +268,6 @@ class TaskBrowser:
         return self.owner.watched(self.key) or (
             self.task_id is not None and self.services.store.state(self.task_id).state == WAITING)
 
-    def _round_trip(self) -> None:
-        try:
-            self.connection.new_browser_cdp_session().detach()
-        except ValueError as error:
-            # Patchright's detach races its own bookkeeping when the browser drops the session
-            # first ("list.remove(x): x not in list", 2026-11-14). The round trip was made.
-            logger.info("Browser %s: %s", self.key, error)
-
     def _drop_connection(self) -> None:
         connection, self.connection = self.connection, None
         self.opened.clear()
@@ -297,7 +284,7 @@ class TaskBrowser:
         browser opens on the egress of `site`."""
         if self.connection is not None:
             try:
-                self._round_trip()
+                deliver_events(self.connection)
             except PlaywrightError:
                 self._drop_connection()
         if self.connection is None:
@@ -511,8 +498,9 @@ class TaskBrowser:
     def _report_egress(self, outcome: Outcome) -> None:
         """What the page of the site the run entered shows, to the box's egress table, which
         moves the site to the other egress when a block settles it. Only while the run's page
-        is still on that site."""
-        if self.entered is None or self.page is None or self.page.is_closed():
+        is still on that site, and not past a dialog left for the person: it blocks every
+        script in its page."""
+        if self.entered is None or self.page is None or self.page.is_closed() or self.watcher.held:
             return
         site, since = self.entered
         try:

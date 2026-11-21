@@ -102,6 +102,24 @@ def test_a_dialog_while_the_task_waits_on_the_user_is_left_for_them(stack):
         assert person.value("window.answer") is False
 
 
+def test_a_dialog_left_open_while_the_task_waited_is_dismissed_when_it_carries_on(stack):
+    """The agent never says OK to what the page asked the person: "Pay $480?" left open while
+    the task waited is cancelled when the agent takes the browser back, and it is told."""
+    task = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
+    assert task["state"] == "waiting", stack.logs()[-3000:]
+    chrome = f"http://127.0.0.1:{stack.box.browsers[f's_{task['id']}'].port}"
+    with Person(chrome, "/signin/") as person:
+        person.value("setTimeout(() => { window.answer = confirm('Pay $480?'); }, 100); 1")
+        until(lambda: "A confirm dialog opened; it is left for the person" in stack.logs(),
+              what="the task's browser seeing the dialog")
+        status, answered = stack.http("POST", f"/v1/tasks/{task['id']}/messages",
+                                      {"id": "done-carry-on", "text": "Done, carry on"}, headers=stack.device())
+        assert status == 201, answered
+        task = stack.wait_for(task["id"], lambda task: task["state"] == "stopped")
+        assert person.value("window.answer") is False
+    assert "'Pay $480?', was dismissed" in task["result"]["text"], task["result"]["text"]
+
+
 def test_a_question_for_the_caller_is_answered_with_chat_task(stack):
     result = stack.client("chat", f"needs-input {nonce()}", "--wait", "60")
     task = result.json["task"]

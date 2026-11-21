@@ -2,7 +2,8 @@
 first message, that play against the local test sites as a model would.
 
     download <nonce>          open the reports page, download the report, reply done
-    needs-user <nonce>        open the sign-in page, ask the user; "Done..." then finishes
+    needs-user <nonce>        open the sign-in page, ask the user; "Done..." then finishes, quoting
+                              any dialog it was told was dismissed
     needs-input <nonce>       ask the caller which size; the answer finishes it
     remember <nonce>          remember a price; a later message replies with its working memory
     clock <nonce>             wait on a page whose clock ticks, until stopped; after a takeover it
@@ -82,7 +83,8 @@ class StackModel:
 
     def needs_user(self, request, state, first, latest):
         if latest.startswith("Done"):
-            return reply("Signed in; carried on and finished.")
+            dismissed = [line for line in request.text.split("\n") if "was dismissed" in line]
+            return reply("Signed in; carried on and finished." + "".join(f" Told: {line}" for line in dismissed))
         if "/signin/" not in url_of(request):
             return self._open("/signin/")
         return reply("Please sign in to the shop in the console, then press Done, carry on.", "needs_user")

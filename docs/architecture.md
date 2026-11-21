@@ -327,9 +327,14 @@ only when it is the web: `http` or `https` to a public host, never another schem
 this computer or its network (`STEALTHBOX_ALLOW_LOCAL_SITES=1`, for the tests' local sites
 only, lifts the second rule). Its part before the path must be plainly `host` or `host:port`
 in ASCII letters, digits, dots and hyphens, so the host judged is the host Chrome loads; the
-model is told to write the plain address or use `search`. Where search results and redirects lead is the browser's
-business. `save_images` takes the photos' bytes from the browser and never fetches them
-itself.
+model is told to write the plain address or use `search`. Where search results and
+redirects lead is the browser's business. `save_images` takes the photos' bytes from the
+browser and never fetches them itself.
+
+A JavaScript dialog that opens while the agent acts is answered at once (OK, a prompt's
+suggested text) and the model is told. One that opens while it does not (the task waits on
+someone, the user has taken over) is left on screen for the person; if it is still open when
+the agent takes the browser back it is dismissed, never accepted, and the model is told.
 
 ### Limits
 

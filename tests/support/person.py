@@ -7,6 +7,7 @@ opens after it was on: the person's socket is opened before the dialog is.
     with Person(cdp_url, "/dialogs/") as person:
         ...                                       # something raises a dialog
         person.answer_dialog(accept=False)        # the CDP answer: an `error` when none was showing
+        person.dialog_open()                      # whether one is showing, unanswered
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ class Person:
     def __init__(self, cdp_url: str, url_part: str):
         self.cdp_url, self.url_part = cdp_url, url_part
         self.ids = itertools.count(1)
+        self.events: list[dict] = []
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
         self.thread.start()
@@ -40,6 +42,13 @@ class Person:
 
     def answer_dialog(self, accept: bool) -> dict:
         return self.command("Page.handleJavaScriptDialog", {"accept": accept})
+
+    def dialog_open(self) -> bool:
+        """Whether a dialog the page opened is showing still. A command the browser itself
+        answers (a dialog blocks the page's own) first reads every event sent before it."""
+        self.command("Target.getTargetInfo")
+        methods = [event.get("method") for event in self.events]
+        return methods.count("Page.javascriptDialogOpening") > methods.count("Page.javascriptDialogClosed")
 
     def value(self, expression: str):
         answer = self.command("Runtime.evaluate", {"expression": expression, "returnByValue": True})
@@ -65,6 +74,8 @@ class Person:
             message = await self.socket.receive_json()
             if message.get("id") == number:
                 return message
+            if "method" in message:
+                self.events.append(message)
 
     async def _close(self) -> None:
         await self.socket.close()
