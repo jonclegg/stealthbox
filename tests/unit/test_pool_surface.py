@@ -4,11 +4,15 @@ computed for the same windows (its arithmetic, run line for line on these cases)
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from PIL import Image
 
 from stealthbox.box.geometry import GeometryError
-from stealthbox.pool.surface import crop, to_css_pixels
+from stealthbox.config import Config
+from stealthbox.pool import surface
+from stealthbox.pool.surface import ScreenSurface, crop, to_css_pixels
 
 
 def metrics(device_width, device_height, css_width, css_height, zoom=1):
@@ -61,3 +65,60 @@ def test_any_other_scale_is_resampled_and_the_same_size_is_left_alone():
     grab = Image.new("RGB", (1905, 907), (30, 60, 90))
     assert to_css_pixels(grab, (1905, 907)) is grab
     assert to_css_pixels(grab, (1524, 726)).size == (1524, 726)
+
+
+class ShrunkWindow:
+    """A tab whose window a CDP client shrank to Chrome's smallest, 500 px wide, on a
+    1920x1080 display: maximizing it gives the page 1920 px again."""
+
+    def __init__(self):
+        self.maximized = False
+        self.context = SimpleNamespace(new_cdp_session=lambda page: SimpleNamespace(send=self.send))
+
+    def inner(self) -> tuple[int, int]:
+        return (1920, 1055) if self.maximized else (500, 300)
+
+    def evaluate(self, expression):
+        return {"document.visibilityState": "visible", "innerWidth": self.inner()[0],
+                "[innerWidth, innerHeight]": list(self.inner())}[expression]
+
+    def send(self, method, params=None):
+        if method == "Browser.setWindowBounds":
+            self.maximized = params["bounds"]["windowState"] == "maximized"
+            return {}
+        if method == "Browser.getWindowForTarget":
+            bounds = {"left": 0, "top": 25, "width": 1920, "height": 1055} if self.maximized else \
+                {"left": 0, "top": 25, "width": 500, "height": 400}
+            return {"windowId": 1, "bounds": {**bounds, "windowState": "maximized" if self.maximized else "normal"}}
+        assert method == "Page.getLayoutMetrics"
+        width, height = self.inner()
+        return metrics(width, height - 87, width, height - 87)
+
+    def wait_for_timeout(self, milliseconds):
+        pass
+
+
+def test_a_window_maximized_again_is_measured_after_it_is(monkeypatch):
+    grabbed = []
+
+    class Screen:
+        def __init__(self, display):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exception):
+            return False
+
+        def grab(self, region):
+            grabbed.append(region)
+            return SimpleNamespace(size=(region["width"], region["height"]),
+                                   bgra=bytes(4 * region["width"] * region["height"]))
+
+    monkeypatch.setattr(surface.mss, "MSS", Screen)
+    page = ShrunkWindow()
+    shot = ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data")).screenshot()
+    assert page.maximized
+    assert grabbed == [{"left": 0, "top": 25 + 1055 - 968, "width": 1920, "height": 968}]
+    assert (shot.width, shot.height) == (1920, 968)

@@ -1,6 +1,6 @@
 """The product's Surface in the image: the screenshot is the task browser's own display cropped
 to the page and scaled to CSS pixels, input lands where it is aimed, and a window that was
-minimized or shrunk is brought back before either. Unrun until the image runs it."""
+minimized or shrunk is brought back before either."""
 
 from __future__ import annotations
 
@@ -45,12 +45,16 @@ def image(jpeg: bytes) -> Image.Image:
 
 def test_the_screenshot_is_the_page_at_css_pixels(surface):
     shot = surface.screenshot()
-    width, height = in_page(surface.page, "[document.documentElement.clientWidth, innerHeight]")
+    width, height, inner_width = in_page(surface.page,
+                                         "[document.documentElement.clientWidth, innerHeight, innerWidth]")
     assert (shot.width, shot.height) == (width, height)
     taken = image(shot.jpeg)
     assert all(abs(a - b) <= MOST_DIFFERENCE for a, b in zip(taken.getpixel((280, 180)), TARGET_COLOUR))
+    # CDP's screenshot has the page's scrollbar at its right, innerWidth wide (1920 px, first
+    # run in the image); the surface stops at the client area (1905 px), as clientWidth does.
     reference = image(surface.page.screenshot(type="jpeg", quality=85, scale="css"))
-    assert reference.size == taken.size
+    assert reference.size == (inner_width, height)
+    reference = reference.crop((0, 0, width, height))
     assert max(ImageStat.Stat(ImageChops.difference(reference, taken)).mean) <= MOST_DIFFERENCE
 
 

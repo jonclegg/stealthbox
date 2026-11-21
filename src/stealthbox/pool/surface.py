@@ -80,10 +80,9 @@ class ScreenSurface:
 
     def screenshot(self) -> Screenshot:
         try:
-            visibility, inner_width = self.page.evaluate("[document.visibilityState, innerWidth]")
-            if visibility != "visible":
+            if self.page.evaluate("document.visibilityState") != "visible":
                 self.page.bring_to_front()
-            bounds = self._window_on_screen()
+            bounds, inner_width = self._window_on_screen()
             metrics = cdp(self.page, "Page.getLayoutMetrics")
         except PlaywrightError as error:  # the page navigated or closed mid-call; the loop retries
             raise SurfaceError(f"the window could not be read: {str(error).splitlines()[0][:200]}") from error
@@ -118,8 +117,8 @@ class ScreenSurface:
         hundreds of pixels long."""
         return self.send([])
 
-    def _window_on_screen(self) -> dict:
-        """The window's bounds, once it is on screen at a usable size.
+    def _window_on_screen(self) -> tuple[dict, float]:
+        """The window's bounds and the page's innerWidth, once it is on screen at a usable size.
 
         Real X11 input needs the window on screen. Chrome restores a window's saved state
         after a crash, and a minimized one stays unmapped: every click and key then lands
@@ -133,7 +132,10 @@ class ScreenSurface:
         if width < self.config.window_min_width or height < self.config.window_min_height:
             self._set_window(window["windowId"], "normal")
             self._set_window(window["windowId"], "maximized")
-        return cdp(self.page, "Browser.getWindowForTarget")["bounds"]
+            # Measured again: the width from before measured a maximized window as a 500 px
+            # page in a 710 px frame, and the screenshot was refused (first run in the image).
+            width = self.page.evaluate("innerWidth")
+        return cdp(self.page, "Browser.getWindowForTarget")["bounds"], width
 
     def _set_window(self, window: int, state: str) -> None:
         cdp(self.page, "Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": state}})
