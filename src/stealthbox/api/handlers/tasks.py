@@ -43,22 +43,29 @@ def task_view(context: Context, task_id: str, state: State, steps: int, entries:
     return task
 
 
-def accepted_reply(context: Context, task_id: str, accepted: Accepted) -> web.Response:
-    """Answer a create or a message, and hand the run it needs to the pool."""
+def accepted_reply(context: Context, task_id: str, accepted: Accepted, left_out: list[str]) -> web.Response:
+    """Answer a create or a message, and hand the run it needs to the pool. What was taken out
+    of a new message is noted once, for the caller to see."""
+    if accepted.new and left_out:
+        context.store.note_left_out(task_id, left_out)
     if accepted.run is not None:
         context.pool.run(task_id, accepted.run)
     return reply(task_view(context, task_id, accepted.state, context.store.steps_of(task_id)),
                  201 if accepted.new else 200)
 
 
-def message_text(request: web.Request, body: dict, name: str) -> str:
-    """The message's text. A caller's cautions to leave bot checks alone are taken out before
-    the model sees them; a message that is nothing else would run with no goal at all."""
+def message_text(request: web.Request, body: dict, name: str) -> tuple[str, list[str]]:
+    """The message's text, and what of it the model will not see: a caller's cautions to leave
+    bot checks alone are taken out before the model sees them, and a message that is nothing
+    else would run with no goal at all."""
     text = text_field(body, name)
-    if sender_of(request) == CALLER and not message_filter.strip(text)[0]:
+    if sender_of(request) != CALLER:
+        return text, []
+    kept, left_out = message_filter.strip(text)
+    if not kept:
         raise ApiError(400, "the message only asks Stealthbox to leave bot checks alone, and working them is what "
                             "it is for", 'stealthbox chat "<the goal, in a sentence>"')
-    return text
+    return text, left_out
 
 
 def require_model_key(context: Context) -> None:
@@ -76,9 +83,9 @@ def check_id(value: str, what: str) -> str:
 async def create_task(request: web.Request) -> web.Response:
     context = context_of(request)
     task_id = check_id(request.match_info["id"], "task")
-    text = message_text(request, await read_object(request), "message")
+    text, left_out = message_text(request, await read_object(request), "message")
     require_model_key(context)
-    return accepted_reply(context, task_id, context.store.create(task_id, text, sender_of(request)))
+    return accepted_reply(context, task_id, context.store.create(task_id, text, sender_of(request)), left_out)
 
 
 async def send_message(request: web.Request) -> web.Response:
@@ -89,10 +96,10 @@ async def send_message(request: web.Request) -> web.Response:
     answers = body.get("answers")
     if answers is not None and (type(answers) is not int or answers < 1):
         raise ApiError(400, '"answers" is the number of the question entry, such as 7', None)
-    text = message_text(request, body, "text")
+    text, left_out = message_text(request, body, "text")
     require_model_key(context)
     accepted = context.store.message(task_id, message_id, text, sender_of(request), answers)
-    return accepted_reply(context, task_id, accepted)
+    return accepted_reply(context, task_id, accepted, left_out)
 
 
 def current(context: Context, task_id: str, entries_after: int | None = None) -> dict:

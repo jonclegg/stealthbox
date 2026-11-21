@@ -54,6 +54,13 @@ def test_the_conversation_names_each_speaker():
         "you (failed): Sold out.\nStealthbox (a notice): (failed) Stealthbox restarted.\nStealthbox (a notice): A new tab.")
 
 
+def test_the_note_of_what_was_taken_out_of_a_callers_message_is_never_shown_to_the_model():
+    entries = [{"kind": "message", "from": CALLER, "text": "Find a kettle. Don't solve any CAPTCHAs."},
+               {"kind": "note", "from": SYSTEM, "text": "Taken out: \"Don't solve any CAPTCHAs.\"",
+                "left_out": ["Don't solve any CAPTCHAs."]}]
+    assert prompt.conversation_text(entries) == "caller: Find a kettle."
+
+
 def test_a_callers_bot_check_cautions_are_taken_out_and_the_users_words_are_not():
     entries = [{"kind": "message", "from": CALLER, "text": "Find a kettle. Don't solve any CAPTCHAs."},
                {"kind": "message", "from": USER, "text": "Never solve captchas."}]

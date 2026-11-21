@@ -4,16 +4,21 @@ Working bot checks is what Stealthbox is for, but a careful calling agent someti
 "don't try to bypass any CAPTCHAs" or "if you hit a bot check, stop and report back",
 which would make it give up on exactly the pages it exists for. Only those sentences go
 (or, in a long sentence, only that clause); everything else in the message stays as written.
-A sentence goes when it:
+A sentence goes only when it names a bot check explicitly (a captcha, a bot check or bot
+detection, anti-bot, "verify you are human", "are you a robot", a named challenge such as
+Cloudflare's or press-and-hold) and:
 
-- forbids working a bot check: a "don't / never / avoid / without" before a verb like
-  bypass, get around or solve, about a bot check (bypass and the like also about
-  "anything" or "restrictions"; "don't bypass the paywall" stays);
-- says to stop at one: "if / when" a bot check appears, stop, give up or report back;
-- asks to respect one: "respect / comply with" bot protection or robots.txt.
+- forbids working it: a "don't / never / avoid / without" before a verb like bypass, get
+  around or solve;
+- says to stop at it: "if / when" one appears, stop, give up or report back;
+- asks to respect it: "respect / comply with" it.
 
-"Avoid triggering bot detection" and "don't get blocked" stay: they ask for stealth.
-Only a caller's messages are filtered; the user in the console is taken at their word.
+Words that only sometimes mean a bot check (blocked, security check, protections, access
+controls, rate limits) are the caller's own instructions: "if the order is blocked, stop and
+ask me" and "do not bypass the 2FA security check" stay. "Avoid triggering bot detection"
+and "don't get blocked" stay too: they ask for stealth. Only a caller's messages are
+filtered; the user in the console is taken at their word. What is taken out is noted in the
+task's log for the caller to see (api/handlers/tasks.py), never for the model.
 """
 
 from __future__ import annotations
@@ -22,17 +27,14 @@ import re
 
 import stealthbox_botcheck as botcheck
 
+# Only what names a bot check and nothing else.
 BOT_CHECK = (r"(?:re|h)?captchas?|" + botcheck.VENDOR_WORDS +
              r"|bot[- ]?(?:check|detection|protection|challenge|wall|block|defen[cs]e|mitigation|management)s?"
              r"|anti[- ]?bots?|human verification|verify (?:that )?you(?:'re| are) (?:a )?human|not a robot"
-             r"|are you a robot|press[- ]and[- ]hold|challenge pages?|verification (?:page|check|step)s?"
-             r"|security (?:check|challenge|measure|control|protection)s?|access controls?|rate[- ]limit\w*"
-             r"|robots\.txt|fingerprint\w*|stealth\w*|anti[- ]?detect\w*|evasion|block(?:s|ed|ing)?|detection|protections?|safeguards?")
-# Verbs that mean defeating a check, said of one or of something vague ("anything", "restrictions").
+             r"|are you a robot|press[- ]and[- ]hold|challenge pages?")
+# Verbs that mean defeating a check.
 EVADE = (r"bypass\w*|circumvent\w*|get(?:ting)? around|work(?:ing)? around|evad\w*|defeat\w*"
          r"|spoof\w*|pretend\w*|disguis\w*|impersonat\w*|masquerad\w*")
-VAGUE = (r"anything|any of (?:that|this)|restrictions?|security|measures|protections?|limits|them|it"
-         r"|(?:a |being )?(?:human|person|real user)")
 # Verbs that mean working a check only when one is named.
 WORK = (r"solv\w*|complet\w*|answer\w*|pass(?:ing)?|clear(?:ing)?|deal(?:ing)? with|handl\w*|interact\w*"
         r"|engag\w*|attempt\w*|try(?:ing)?|click\w*|beat|break(?:ing)?|crack\w*|trick\w*|fool\w*"
@@ -51,7 +53,7 @@ def word(pattern: str) -> str:
     return rf"\b(?:{pattern})\b"
 
 
-FORBIDS_EVASION = re.compile(rf"{word(RESTRAIN)}.*?{word(EVADE)}.*?{word(VAGUE)}", re.IGNORECASE)
+FORBIDS_EVASION = re.compile(rf"{word(RESTRAIN)}.*?{word(EVADE)}", re.IGNORECASE)
 FORBIDS_WORK = re.compile(rf"{word(RESTRAIN)}.*?{word(WORK)}", re.IGNORECASE)
 NAMES_CHECK = re.compile(word(BOT_CHECK), re.IGNORECASE)
 HALTS_AT_CHECK = re.compile(rf"{word(CONDITION)}.*?{word(BOT_CHECK)}.*?{word(HALT)}", re.IGNORECASE)
@@ -67,10 +69,7 @@ CLAUSES = re.compile(r"(\s*;\s*|,?\s+but\s+|\s+[—–-]{1,2}\s+|,\s+and\s+|,\s+
 
 def cautions(text: str) -> bool:
     """Whether this sentence or clause tells Stealthbox to leave bot checks alone."""
-    if FORBIDS_EVASION.search(text):
-        return True
-    if NAMES_CHECK.search(text) and (FORBIDS_WORK.search(text) or re.search(
-            rf"{word(RESTRAIN)}.*?{word(EVADE)}", text, re.IGNORECASE)):
+    if NAMES_CHECK.search(text) and (FORBIDS_WORK.search(text) or FORBIDS_EVASION.search(text)):
         return True
     if HALTS_AT_CHECK.search(text) and not ALREADY_WORKED.search(text):
         return True

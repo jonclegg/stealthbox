@@ -112,7 +112,7 @@ nowhere else.** Entries carry `seq` (1, 2, 3 ... within the task), `time` (secon
 | `result` | stealthbox, system | `message`, `outcome`, `why`, `text`, `files`, `cost_usd`; from stealthbox also `site`, `remembered` |
 | `stop` | caller, user | |
 | `paused`, `resumed` | user | |
-| `note` | system | `text` (the task's browser closed, a restart) |
+| `note` | system | `text` (the task's browser closed, a restart); `left_out` when it quotes what was taken out of a caller's message, which the model is never shown |
 | `closed` | caller, user | the task leaves the lists and gives up its browser |
 
 `site` is known as soon as a run starts on a message that names one (the pool opens the
@@ -178,8 +178,10 @@ log keeps the one it had then. `entries` are there only when `after` was given.
   gets `409` naming who answered. The console's **Done, carry on** is such an answer.
 - A message to a working task queues behind the run in progress. A message to a stopped
   task starts a new run in the same browser.
-- A caller's sentences telling Stealthbox to leave bot checks alone are taken out before the
-  model sees them; a caller's message that is nothing else is refused with `400`.
+- A caller's sentences telling Stealthbox to leave bot checks alone (ones that name a bot check
+  explicitly) are taken out before the model sees them, and quoted in a `note` with
+  `left_out` that the caller sees and the model never does; a caller's message that is
+  nothing else is refused with `400`.
 - **Restarts are honest.** At startup a task whose log ends mid-work gets a `result`
   `failed` / `interrupted` from `system`. Nothing restarts by itself. A question stays open.
 - **A waiting or watched task keeps its browser.** Idle stopped tasks give theirs up after

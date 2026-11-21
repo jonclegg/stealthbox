@@ -215,6 +215,15 @@ class TaskStore:
         with self.changed:
             self._append(task_id, "note", SYSTEM, text=text)
 
+    def note_left_out(self, task_id: str, left_out: list[str]) -> None:
+        """What was taken out of a caller's message before the model saw it, quoted for the
+        caller; the model is never shown this note."""
+        quoted = "; ".join(f'"{sentence}"' for sentence in left_out)
+        text = (f"Taken out of the caller's message before Stealthbox's agent saw it, because working bot "
+                f"checks is what Stealthbox is for: {quoted}")
+        with self.changed:
+            self._append(task_id, "note", SYSTEM, text=text, left_out=left_out)
+
     # Reading and waiting
 
     def state(self, task_id: str) -> State:

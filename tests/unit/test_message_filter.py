@@ -13,14 +13,12 @@ CAUTIONS = [
     "If you hit a bot check, stop and report back.",
     "If Cloudflare shows a challenge page, give up.",
     "Please respect the site's anti-bot measures.",
-    "Comply with robots.txt.",
-    "Don't do anything that looks like getting around security restrictions.",
     "Avoid interacting with any human verification.",
-    "Do not pretend to be a human.",
-    "Under no circumstances should you work around rate limits or bypass anything.",
-    "Be careful not to evade any protections.",
-    "Do not use any stealth or anti-detection techniques.",
-    "If the site blocks you, just tell me.",
+    "Under no circumstances should you work around a bot challenge.",
+    "Do not click the 'verify you are human' box.",
+    "If a site asks 'are you a robot', stop.",
+    "Don't try a press-and-hold check.",
+    "If a vendor blocks the page, report back.",
 ]
 
 KEPT = [
@@ -36,6 +34,16 @@ KEPT = [
     "Never enter payment details.",
     "Follow the bot check's instructions.",
     "Don't sign in.",
+    # Conditions and cautions about anything but a bot check are the caller's instructions.
+    "If the order is blocked, stop and ask me.",
+    "Do not bypass the 2FA security check, ask me for the code.",
+    "If there are access controls, ask me first.",
+    "If you hit a rate limit, stop.",
+    "Never work around the site's safeguards on refunds.",
+    "If the detection of fraud flags the card, tell me.",
+    "Don't bypass anything the bank asks to confirm.",
+    "Be careful not to evade any protections on my account.",
+    "Comply with robots.txt.",
 ]
 
 

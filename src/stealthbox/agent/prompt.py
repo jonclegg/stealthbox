@@ -67,7 +67,8 @@ def conversation_text(entries: list[dict]) -> str:
             lines.append(f"you ({entry['outcome']}): {entry['text']}")
         elif kind == "result":
             lines.append(f"{NOTICE}: ({entry['outcome']}) {entry['text']}")
-        elif kind == "note":
+        elif kind == "note" and "left_out" not in entry:
+            # A note of what was taken out of a caller's message is for the caller only.
             lines.append(f"{NOTICE}: {entry['text']}")
     return "\n".join(lines) or "(this is the first message)"
 

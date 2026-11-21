@@ -80,6 +80,24 @@ async def test_a_callers_message_that_is_nothing_but_bot_check_cautions_is_400_a
     assert (await post_message(api, device, text=CAUTIONS_ONLY)).status == 201
 
 
+async def test_what_is_taken_out_of_a_callers_message_is_a_note_the_caller_sees(api, bearer, device, store):
+    await put(api, bearer, message="Find the price. Don't try to bypass any CAPTCHAs.", status=201)
+    [note] = [entry for entry in store.entries("task-one") if entry["kind"] == "note"]
+    assert note["from"] == "system" and note["left_out"] == ["Don't try to bypass any CAPTCHAs."]
+    assert '"Don\'t try to bypass any CAPTCHAs."' in note["text"]
+    # Once, however often the caller retries; and the message itself is kept as sent.
+    await put(api, bearer, message="Find the price. Don't try to bypass any CAPTCHAs.", status=200)
+    assert len([entry for entry in store.entries("task-one") if entry["kind"] == "note"]) == 1
+    store.result("task-one", 2, "done", None, "$5", [], 0.0, None)
+    await post_message(api, bearer, text="Now the shipping. If you hit a captcha, stop.")
+    assert [entry["left_out"] for entry in store.entries("task-one") if entry["kind"] == "note"] == [
+        ["Don't try to bypass any CAPTCHAs."], ["If you hit a captcha, stop."]]
+    # The person at the console is taken at their word: nothing is taken out, so no note.
+    store.result("task-one", 5, "done", None, "$2", [], 0.0, None)
+    await post_message(api, device, message_id="message-2", text="Never solve captchas, find the tax.")
+    assert len([entry for entry in store.entries("task-one") if entry["kind"] == "note"]) == 2
+
+
 async def test_a_body_that_is_not_json_is_400(api, bearer):
     response = await api.put("/v1/tasks/task-one", data="{not json", headers=bearer)
     assert response.status == 400
