@@ -38,7 +38,7 @@ DEFAULTS = {
         "exec stealthbox2 stealthbox-client status": {"stdout": json.dumps(READY_STATUS)},
     },
     "curl": {},
-    "sw_vers": {"stdout": "15.0"},
+    "sw_vers": {"": {"stdout": "15.0"}},
 }
 
 

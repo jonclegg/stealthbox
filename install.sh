@@ -286,9 +286,10 @@ docker_answers() {
 
 have_brew() {
   command -v brew >/dev/null 2>&1 && return 0
-  for prefix in /opt/homebrew /usr/local; do
-    if [ -x "$prefix/bin/brew" ]; then
-      PATH="$prefix/bin:$PATH"
+  # Homebrew is often not on the PATH of a shell that did not read the owner's profile.
+  for brew_dir in ${STEALTHBOX_BREW_DIRS:-/opt/homebrew/bin /usr/local/bin}; do
+    if [ -x "$brew_dir/brew" ]; then
+      PATH="$brew_dir:$PATH"
       export PATH
       return 0
     fi
@@ -543,7 +544,7 @@ link_command() {
 
 start_box() {
   box_seconds=$(seconds_left)
-  [ "$box_seconds" -ge 20 ] || box_seconds=20
+  [ "$box_seconds" -ge 3 ] || box_seconds=3
   if [ "$JSON" = no ]; then
     STEALTHBOX_START_SECONDS=$box_seconds "$COMMAND_PATH" start
     exit "$?"
@@ -560,6 +561,9 @@ start_box() {
 }
 
 main() {
+  # Piped from curl, this shell reads its script from standard input and has read all of it
+  # by now; nothing it starts may read what is left, or wait for input nobody can type.
+  exec </dev/null
   for argument in "$@"; do
     case $argument in
       --json) JSON=yes ;;
