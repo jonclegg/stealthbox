@@ -21,6 +21,13 @@ STYLED_CHECKBOX = """<label style="position:relative; display:block; width:200px
 BACKDROP = """<button id="behind" style="width:200px; height:60px">Behind</button>
 <div id="backdrop" onclick="this.remove()" style="position:fixed; inset:0; background:rgba(0,0,0,.4)"></div>"""
 FIELD = """<input id="name" value="jordan" style="width:300px; height:40px">"""
+# A date picker as a web component, open over a link of the page: its days are in its shadow root.
+PICKER = """<a id="offer" href="#offer" style="display:block; width:300px; height:100px">Earn free nights</a>
+<date-picker style="position:absolute; left:0; top:0; width:300px; height:100px; background:#fff"></date-picker>
+<script>
+  const root = document.querySelector('date-picker').attachShadow({mode: 'open'});
+  root.innerHTML = '<div id="day" style="width:300px; height:100px" onclick="this.textContent = \\'picked\\'">5</div>';
+</script>"""
 
 
 def clicked(harness, html, x=100, y=30, path="/"):
@@ -61,6 +68,15 @@ def test_a_styled_checkbox_and_a_backdrop_that_closes_are_not_called_covered(har
     assert "covers" not in clicked(harness, STYLED_CHECKBOX, y=20).did
     harness.steps.clear()
     assert "covers" not in clicked(harness, BACKDROP, y=20).did
+
+
+def test_a_click_in_a_web_components_own_content_is_not_called_covered(harness):
+    page = harness.open("/")
+    page.set_content(PICKER)
+    harness.surface.time_scale, harness.surface.jump = 0, True
+    harness.run({"action": "click", "x": 100, "y": 30}, reply())
+    assert harness.did()[0] == "click (100,30)"
+    assert page.evaluate("document.querySelector('date-picker').shadowRoot.querySelector('#day').textContent") == "picked"
 
 
 def test_a_click_that_focuses_a_text_field_says_what_it_holds(harness):
