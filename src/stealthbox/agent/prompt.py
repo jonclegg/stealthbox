@@ -8,6 +8,7 @@ from the action table (actions.py).
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 
 import stealthbox_botcheck as botcheck
@@ -18,6 +19,8 @@ from stealthbox.agent.progress import Taken
 from stealthbox.agent.secrets import LOGIN_NEW_PASSWORD, LOGIN_PASSWORD, LOGIN_USERNAME
 from stealthbox.tasks.log import CALLER, STEALTHBOX, USER
 
+# The clause of the bot-check module's advice that asks for `blocked` and `block_type`.
+REPORT_FIELDS = re.compile(r" set blocked=true and name its block_type, then ")
 SPEAKERS = {CALLER: "caller", USER: "user (the person, in the console)"}
 NOTICE = "Stealthbox (a notice)"
 
@@ -153,8 +156,18 @@ def rules() -> str:
         "it, where things are. A note is about the site, not this message's answer (no prices or results).")
 
 
+def bot_check_advice() -> str:
+    """The bot-check module's advice without what it asks the model to report: `blocked`
+    and `block_type` are not fields of the answer (the scan finds the checks), and a prompt
+    asking for fields the answer check ignores costs tokens and invites answers it refuses."""
+    advice = REPORT_FIELDS.sub(", ", botcheck.PROMPT)
+    if re.search(r"\bblocked\b|block_type", advice):
+        raise ValueError("the bot-check module's advice asks for fields the answer does not have")
+    return advice
+
+
 def bot_checks(situation: Situation) -> str:
-    return f"{botcheck.PROMPT}\nDetected from the DOM right now: {', '.join(situation.blocks) or 'no bot check'}"
+    return f"{bot_check_advice()}\nDetected from the DOM right now: {', '.join(situation.blocks) or 'no bot check'}"
 
 
 def answer_format() -> str:

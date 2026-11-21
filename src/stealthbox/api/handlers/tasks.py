@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from aiohttp import web
 
+from stealthbox.agent import message_filter
 from stealthbox.api.context import Context
 from stealthbox.api.http import (
     CALLER_KEY,
@@ -37,6 +38,16 @@ def accepted_reply(context: Context, task_id: str, accepted: Accepted) -> web.Re
     return reply(view(task_id, accepted.state), 201 if accepted.new else 200)
 
 
+def message_text(request: web.Request, body: dict, name: str) -> str:
+    """The message's text. A caller's cautions to leave bot checks alone are taken out before
+    the model sees them; a message that is nothing else would run with no goal at all."""
+    text = text_field(body, name)
+    if sender_of(request) == CALLER and not message_filter.strip(text)[0]:
+        raise ApiError(400, "the message only asks Stealthbox to leave bot checks alone, and working them is what "
+                            "it is for", "Send the goal itself, in a sentence")
+    return text
+
+
 def require_model_key(context: Context) -> None:
     """A task needs the model, and only the owner can supply its key: refuse before anything is logged."""
     if not context.data.model_key.exists():
@@ -52,7 +63,7 @@ def check_id(value: str, what: str) -> str:
 async def create_task(request: web.Request) -> web.Response:
     context = context_of(request)
     task_id = check_id(request.match_info["id"], "task")
-    text = text_field(await read_object(request), "message")
+    text = message_text(request, await read_object(request), "message")
     require_model_key(context)
     return accepted_reply(context, task_id, context.store.create(task_id, text, sender_of(request)))
 
@@ -65,8 +76,9 @@ async def send_message(request: web.Request) -> web.Response:
     answers = body.get("answers")
     if answers is not None and (type(answers) is not int or answers < 1):
         raise ApiError(400, '"answers" is the number of the question entry, such as 7', None)
+    text = message_text(request, body, "text")
     require_model_key(context)
-    accepted = context.store.message(task_id, message_id, text_field(body, "text"), sender_of(request), answers)
+    accepted = context.store.message(task_id, message_id, text, sender_of(request), answers)
     return accepted_reply(context, task_id, accepted)
 
 

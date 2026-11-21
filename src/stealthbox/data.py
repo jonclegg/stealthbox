@@ -2,7 +2,6 @@
 
     api-token            the API token (0600)
     model-key            the OpenRouter key (0600)
-    model                the model the owner picked, when not the default
     console-password     the console password's hash (0600)
     devices.json         browsers signed in to the console (0600)
     logins.enc, logins.key   saved logins, encrypted, and their key (0600)
@@ -10,6 +9,7 @@
     tasks/<id>/steps.jsonl   its steps
     tasks/<id>/shots/        its screenshots
     tasks/<id>/files/        files it saved
+    smoke/<id>/              a smoke test's screenshots, and the agent's steps on any bot check
     notes/general.md, notes/sites/<site>.md, notes/sites/<site>.jsonl   the notebook
 
 Everything under it is private to the owner: folders 0700, files 0600.
@@ -34,10 +34,6 @@ class Data:
     @property
     def model_key(self) -> Path:
         return self.root / "model-key"
-
-    @property
-    def model(self) -> Path:
-        return self.root / "model"
 
     @property
     def console_password(self) -> Path:

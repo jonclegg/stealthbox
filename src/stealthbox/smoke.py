@@ -1,0 +1,112 @@
+"""`stealthbox smoke`: show the install works by reaching a few sites.
+
+The sites are the caller's, or with none named, the ones the bot-check module lists. Each
+is entered at its front page, as a person typing its address would; a bot check on it is
+worked by the agent (when the model key is set); and the page it lands on is screenshotted
+into <data>/smoke/<id>/. It runs in a task browser of its own, so it never shares a tab or
+a screen with a task.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import random
+import secrets
+import threading
+
+import stealthbox_botcheck as botcheck
+from patchright.sync_api import Error as PlaywrightError
+
+from stealthbox.agent.loop import Job
+from stealthbox.agent.page import scan
+from stealthbox.agent.types import Controls, SurfaceError
+from stealthbox.pool.box import BoxError, session_key
+from stealthbox.pool.browser import Services, TaskBrowser, first_line
+from stealthbox.pool.pool import TaskPool
+from stealthbox.tasks.log import CALLER
+
+CHALLENGE_MESSAGE = ("A bot check is blocking this page. Work it so the real page loads, then reply done. "
+                     "Do not navigate anywhere else.")
+# A front page's own scripts settling, and a check that shows a moment after the load.
+SETTLE_SECONDS = (3.0, 4.5)
+
+
+class Smoke:
+    def __init__(self, services: Services, pool: TaskPool):
+        self.services = services
+        self.pool = pool
+        self.lock = threading.Lock()
+        self.runs: dict[str, dict] = {}
+
+    def start(self, sites: list[str]) -> str:
+        smoke_id = secrets.token_hex(8)
+        sites = list(sites) or botcheck.smoke_sites()
+        with self.lock:
+            self.runs[smoke_id] = {"state": "running", "results": []}
+        self.pool.borrow(session_key(f"smoke-{smoke_id}"), lambda browser: self._visit_all(smoke_id, sites, browser))
+        return smoke_id
+
+    def get(self, smoke_id: str) -> dict | None:
+        with self.lock:
+            run = self.runs.get(smoke_id)
+            return None if run is None else {"state": run["state"], "results": list(run["results"])}
+
+    def _visit_all(self, smoke_id: str, sites: list[str], browser: TaskBrowser) -> None:
+        try:
+            for site in sites:
+                result = self._visit(smoke_id, site, browser)
+                with self.lock:
+                    self.runs[smoke_id]["results"].append(result)
+        finally:
+            with self.lock:
+                self.runs[smoke_id]["state"] = "done"
+
+    def _visit(self, smoke_id: str, site: str, browser: TaskBrowser) -> dict:
+        """One site's result; a failure is a result, never an exception."""
+        services = self.services
+        config = services.config
+        folder = services.data.folder("smoke", smoke_id)
+        result = {"site": site, "reached": False, "screenshot": None, "error": None}
+        try:
+            context = browser.connect(None).context
+        except (BoxError, PlaywrightError) as error:
+            result["error"] = f"the browser could not be opened: {first_line(error)}"
+            return result
+        before = set(context.pages)
+        page = context.new_page()
+        browser.surface.use(page)
+        try:
+            page.bring_to_front()
+            page.goto(f"https://{site}/", wait_until="domcontentloaded", timeout=config.load_seconds * 1000)
+            page.wait_for_timeout(random.uniform(*SETTLE_SECONDS) * config.pause_scale * 1000)
+            blocks = scan(page, config).blocks
+            if blocks and services.data.model_key.exists():
+                job = Job(task_id=f"smoke-{smoke_id}", message=CHALLENGE_MESSAGE, sender=CALLER, message_seq=0,
+                          conversation=[], remembered=[], page=page, surface=browser.surface, model=services.model,
+                          config=dataclasses.replace(config, step_cap=config.smoke_check_steps),
+                          controls=Controls(), folder=services.data.folder("smoke", smoke_id, "work", site),
+                          logins=services.logins, login_link=services.login_link, notebook=services.notebook,
+                          close_tab=browser.close_tab, on_step=lambda step: None)
+                browser.work_message(job)
+                blocks = scan(browser.surface.page, config).blocks
+            if blocks:
+                result["error"] = f"a bot check is still up ({', '.join(blocks)})" + (
+                    "" if services.data.model_key.exists() else "; with the model key set, Stealthbox works it")
+            result["reached"] = not blocks
+        except (PlaywrightError, SurfaceError) as error:
+            result["error"] = first_line(error)
+        try:
+            shot = browser.surface.screenshot()
+            path = folder / f"{site}.jpg"
+            path.write_bytes(shot.jpeg)
+            result["screenshot"] = str(path)
+        except SurfaceError as error:
+            result["error"] = result["error"] or f"no screenshot: {first_line(error)}"
+        # Every tab this visit opened, not just its own: the agent may move to another while it
+        # works a check. Left open, they piled up until the browser ran out of memory.
+        for opened in set(context.pages) - before:
+            try:
+                opened.close()
+            except PlaywrightError:
+                pass  # closed already
+        return result

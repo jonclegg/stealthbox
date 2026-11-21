@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from stealthbox.data import Data
@@ -153,23 +153,39 @@ class TaskStore:
 
     # What the pool reports
 
-    def started(self, task_id: str, message: int) -> None:
+    def started(self, task_id: str, message: int) -> bool:
+        """The run of a message begins; False when the message was stopped before it could,
+        and no run may start. Checked and written together, so a stop cannot fall between."""
         with self.changed:
+            if message not in self._log(task_id).state().queued:
+                return False
             self._append(task_id, "started", STEALTHBOX, message=message)
+            return True
+
+    # `remembered` is what the model kept with `remember` during the run; the task's next
+    # messages are worked with all of it.
 
     def question(self, task_id: str, message: int, who: str, text: str, url: str | None,
-                 cost_usd: float, site: str | None) -> None:
+                 cost_usd: float, site: str | None, remembered: Sequence[str] = ()) -> None:
         if who not in (USER, CALLER):
             raise ValueError("a question is for the user or the caller")
         with self.changed:
             self._append(task_id, "question", STEALTHBOX, message=message, **{"for": who}, text=text, url=url,
-                         cost_usd=cost_usd, site=site)
+                         cost_usd=cost_usd, site=site, remembered=list(remembered))
 
     def result(self, task_id: str, message: int, outcome: str, why: str | None, text: str, files: list[str],
-               cost_usd: float, site: str | None) -> None:
+               cost_usd: float, site: str | None, remembered: Sequence[str] = ()) -> None:
         with self.changed:
             self._append(task_id, "result", STEALTHBOX, message=message, outcome=outcome, why=why, text=text,
-                         files=files, cost_usd=cost_usd, site=site)
+                         files=files, cost_usd=cost_usd, site=site, remembered=list(remembered))
+
+    def remembered(self, task_id: str) -> list[str]:
+        """Everything the model remembered on the task's runs so far, once each, oldest first."""
+        with self.changed:
+            entries = self._log(task_id).entries
+            kept = [item for entry in entries if entry["kind"] in ("question", "result")
+                    for item in entry.get("remembered", ())]
+        return list(dict.fromkeys(kept))
 
     def note(self, task_id: str, text: str) -> None:
         with self.changed:

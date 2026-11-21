@@ -304,10 +304,10 @@ def test_a_line_a_crash_cut_short_is_dropped_and_the_log_goes_on(tmp_path):
         handle.write('{"seq":3,"time":1.0,"kind":"sta')
     again = TaskStore(Data(tmp_path))
     again.recover()
-    again.started("task-one", 2)
+    again.note("task-one", "The task's browser was closed.")
     entries = [json.loads(line) for line in path.read_text().splitlines()]
     assert [entry["seq"] for entry in entries] == [1, 2, 3, 4]
-    assert entries[2]["kind"] == "result" and entries[3]["kind"] == "started"
+    assert entries[2]["kind"] == "result" and entries[3]["kind"] == "note"
 
 
 def test_an_entry_is_on_disk_before_the_call_returns(tmp_path):
@@ -384,3 +384,29 @@ def test_the_view_is_the_documented_shape(store):
     assert task["result"] == {"outcome": "done", "why": None, "text": "It is $39.", "files": [], "cost_usd": 0.01}
     assert [entry["kind"] for entry in task["entries"]] == ["result"]
     assert "entries" not in view("task-one", store.state("task-one"))
+
+
+def test_a_run_cannot_start_for_a_message_that_was_stopped_first(tmp_path):
+    # Checked and written together: a stop landing between the pool's check and its start
+    # would otherwise log a run for a message that already has its result.
+    store = TaskStore(Data(tmp_path))
+    store.create("task-one", "Find the price", CALLER)
+    store.stop("task-one", CALLER)
+    assert store.started("task-one", 2) is False
+    assert [entry["kind"] for entry in store.entries("task-one")] == ["created", "message", "stop", "result"]
+    store.message("task-one", "message-2", "Again", CALLER)
+    assert store.started("task-one", 5) is True and store.started("task-one", 5) is False
+
+
+def test_what_the_model_remembered_is_kept_with_each_question_and_result_and_read_back_once_each(tmp_path):
+    store = TaskStore(Data(tmp_path))
+    store.create("task-one", "Find the price", CALLER)
+    store.started("task-one", 2)
+    store.question("task-one", 2, USER, "Sign in, please.", None, 0.0, None, remembered=["The kettle is $25"])
+    store.message("task-one", "message-2", "Done", USER)
+    store.started("task-one", 5)
+    store.result("task-one", 5, DONE, None, "Bought.", [], 0.0, None,
+                 remembered=["Cart has 2 items", "The kettle is $25"])
+    assert store.entries("task-one")[3]["remembered"] == ["The kettle is $25"]
+    assert store.remembered("task-one") == ["The kettle is $25", "Cart has 2 items"]
+    assert TaskStore(Data(tmp_path)).recover() == [] and store.remembered("task-one")[0] == "The kettle is $25"

@@ -61,8 +61,10 @@ src/stealthbox/
   agent/images.py              saving a page's photos
   agent/loop.py                work one message: look, decide, act, until an outcome
   pool/box.py                  client for the box's control server
+  pool/surface.py              the product's Surface: the X display's screenshot, input through the box
   pool/browser.py              one browser: its worker thread, connection and queue
   pool/pool.py                 a browser per task, limits, idle close, memory guard, cookies
+  api/__main__.py              `python -m stealthbox.api`: every part put together, then served
   api/app.py                   the HTTP application and its route table
   api/auth.py                  API token, console password, devices
   api/links.py                 one-time links
@@ -78,8 +80,8 @@ bin/stealthbox, bin/stealthbox.cmd   host launcher: start, stop, update; forward
 install.sh, install.ps1
 AGENTS.md                      the one document for bots (also served at /agents.md)
 docs/                          architecture.md, lessons/<area>.md, release.md
-tests/unit, tests/api, tests/browser, tests/console, tests/cli, tests/box, tests/install
-tests/support/                 fakes and the local test sites
+tests/unit, tests/api, tests/browser, tests/console, tests/cli, tests/stack, tests/box, tests/install
+tests/support/                 fakes, the box's control server played locally, and the local test sites
 e2e/, nightly/                 real model, real sites
 ```
 
@@ -102,12 +104,15 @@ nowhere else.** Entries carry `seq` (1, 2, 3 ... within the task), `time` (secon
 | `created` | caller, user | |
 | `message` | caller, user | `id` (the sender's), `text`, `answers` (the question's seq, when it answers one) |
 | `started` | stealthbox | `message` (its seq) |
-| `question` | stealthbox | `message`, `for` (`user` or `caller`), `text`, `url` (where the user acts, or null), `cost_usd` |
-| `result` | stealthbox, system | `message`, `outcome`, `why`, `text`, `files`, `cost_usd` |
+| `question` | stealthbox | `message`, `for` (`user` or `caller`), `text`, `url` (where the user acts, or null), `cost_usd`, `site`, `remembered` |
+| `result` | stealthbox, system | `message`, `outcome`, `why`, `text`, `files`, `cost_usd`; from stealthbox also `site`, `remembered` |
 | `stop` | caller, user | |
 | `paused`, `resumed` | user | |
 | `note` | system | `text` (the task's browser closed, a restart) |
 | `closed` | caller, user | the task leaves the lists and gives up its browser |
+
+`site` is the site the browser was on when the run ended. `remembered` is what the model kept
+with `remember` during the run: every later message of the task is worked with all of it.
 
 A run's steps are not in the log. They are in `<data>/tasks/<id>/steps.jsonl` (one line a
 step: observation, action, what it did, why, seconds, cost, model) with screenshots in
@@ -156,6 +161,8 @@ A task as the API gives it:
   gets `409` naming who answered. The console's **Done, carry on** is such an answer.
 - A message to a working task queues behind the run in progress. A message to a stopped
   task starts a new run in the same browser.
+- A caller's sentences telling Stealthbox to leave bot checks alone are taken out before the
+  model sees them; a caller's message that is nothing else is refused with `400`.
 - **Restarts are honest.** At startup a task whose log ends mid-work gets a `result`
   `failed` / `interrupted` from `system`. Nothing restarts by itself. A question stays open.
 - **A waiting or watched task keeps its browser.** Idle stopped tasks give theirs up after
@@ -306,10 +313,13 @@ the agent asks the user to pay in the console.
 
 Every task gets its own browser: its own display, a copy of the main profile, and its
 cookies copied back when a run ends and when it closes, so a sign-in made in one task is
-there for the next. At most 3 at once; a fourth waits for the least recently used idle
-one to close. No new browser above 70% of the memory limit; above 85% an idle one is
-closed. A browser worker that dies ends the whole API process, so the supervisor restarts
-it: a box must never queue work it will not run.
+there for the next (a new browser also gets the main browser's live cookies, which its copy
+of the profile on disk can lag). At most 3 at once; a fourth waits for the least recently
+used idle one to close. Idle means stopped and not watched: a task waiting on the user or
+the caller keeps its browser. No new browser above 70% of the memory limit; above 85% an
+idle one is closed; with no limit the guard is off. A browser worker that dies ends the
+whole API process, so the supervisor restarts it: a box must never queue work it will not
+run. `docs/lessons/pool.md` has every rule with its test.
 
 The main browser (the saved profile, on CDP port 9222) is for callers who drive the
 browser themselves. The console does not show it.
@@ -321,7 +331,8 @@ class Pool(Protocol):
     def pause(self, task_id: str) -> None: ...
     def resume(self, task_id: str) -> None: ...
     def close(self, task_id: str) -> None: ...
-    def viewer(self, task_id: str) -> tuple[str, int] | None: ...  # where its RFB server listens
+    def viewer(self, task_id: str) -> tuple[str, int] | None: ...  # where its RFB server listens; a watcher
+    def viewer_closed(self, task_id: str) -> None: ...             # that watcher has gone
     def status(self) -> dict: ...
 ```
 
@@ -393,11 +404,13 @@ waits without a limit.
 | `tests/cli` | every command's output and exit code; `AGENTS.md` checked against the client | nothing |
 | `tests/browser` | the loop on a real Chromium against the local test sites, with a scripted model | Chromium |
 | `tests/console` | the console in a real browser against the API with a scripted agent | Chromium |
+| `tests/stack` | the whole product as a bot drives it: the client, the API process, the pool, the agent, a local stand-in for the box's control server, the test sites | Chromium |
 | `tests/box` | inside the built image: input arrives as real events, the persona, the viewer, restart | the image |
 | `tests/install` | the installers on a clean machine | a container host |
 | `e2e/`, `nightly/` | real model, real sites: the twelve nightly tasks | a model key |
 
-`pytest` runs the first three. `pytest -m browser` adds the browser and console tests.
+`pytest` runs the first three. `pytest -m browser tests/browser tests/console tests/stack` runs
+the ones that need Chromium.
 The local test sites (`tests/support/sites`) are small pages that reproduce what real
 sites do: a shop with search, filters and a cart; forms with native and custom dropdowns;
 a sign-in; a new tab; a download; dialogs; frames and shadow roots; lookalikes of each

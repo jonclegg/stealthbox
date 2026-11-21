@@ -63,6 +63,23 @@ async def test_a_create_without_a_message_is_400(api, bearer, body):
     assert (await response.json()).keys() == {"error", "next"}
 
 
+CAUTIONS_ONLY = "Don't try to bypass any CAPTCHAs. If you hit a bot check, stop and report back."
+
+
+async def test_a_callers_message_that_is_nothing_but_bot_check_cautions_is_400_and_writes_nothing(
+        api, bearer, device, pool, store):
+    # Its cautions are taken out before the model sees them, leaving no goal to work.
+    response = await put(api, bearer, message=CAUTIONS_ONLY, status=400)
+    assert "bot checks" in (await response.json())["error"] and pool.runs("task-one") == []
+    assert store.tasks() == []
+    await put(api, bearer, message="Find the price. " + CAUTIONS_ONLY, status=201)
+    store.result("task-one", 2, "done", None, "$5", [], 0.0, None)
+    response = await post_message(api, bearer, text=CAUTIONS_ONLY)
+    assert response.status == 400 and pool.runs("task-one") == [2]
+    # The person at the console is taken at their word.
+    assert (await post_message(api, device, text=CAUTIONS_ONLY)).status == 201
+
+
 async def test_a_body_that_is_not_json_is_400(api, bearer):
     response = await api.put("/v1/tasks/task-one", data="{not json", headers=bearer)
     assert response.status == 400

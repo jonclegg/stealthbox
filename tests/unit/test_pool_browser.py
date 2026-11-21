@@ -1,0 +1,309 @@
+"""One task's browser, its run worked by a stand-in for the agent: what the run is given (the
+conversation, what was remembered, the note when its browser was closed), how each outcome
+is logged, stop and take-over, and the worker that dies taking the process with it."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import textwrap
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from stealthbox.agent.notebook import Notebook
+from stealthbox.agent.types import ASK_CALLER, ASK_USER, CANCELLED, DONE, FAILED, Outcome
+from stealthbox.config import Config
+from stealthbox.data import Data
+from stealthbox.logins import Logins
+from stealthbox.pool import browser as browser_module
+from stealthbox.pool.browser import NEW_TAB, Services, TaskBrowser, report, site_in_message
+from stealthbox.tasks.log import (
+    BROWSER, CALLER, COST_CAP, ERROR, INTERRUPTED, MODEL, REPORTED, STEP_CAP, STUCK, USER,
+)
+from stealthbox.tasks.store import TaskStore
+
+ROOT = Path(__file__).resolve().parents[2]
+WHYS = (REPORTED, STUCK, STEP_CAP, COST_CAP, MODEL, BROWSER, INTERRUPTED, ERROR)
+
+
+def console_link(task_id: str) -> str:
+    return f"http://127.0.0.1:8423/console#{task_id}"
+
+
+class Page:
+    def is_closed(self) -> bool:
+        return False
+
+
+class Surface:
+    def __init__(self):
+        self.page = Page()
+
+    def use(self, page) -> None:
+        self.page = page
+
+
+class Box:
+    def cookies(self, key):
+        return []
+
+    def set_cookies(self, key, cookies):
+        raise AssertionError("no cookie changed")
+
+
+class Owner:
+    def watched(self, key):
+        return False
+
+    def keys(self):
+        return set()
+
+    def closed(self, browser):
+        pass
+
+
+@pytest.fixture
+def store(tmp_path):
+    return TaskStore(Data(tmp_path / "data"))
+
+
+@pytest.fixture
+def browser(tmp_path, store, monkeypatch):
+    data = store.data
+    services = Services(config=Config(data_dir=data.root), data=data, store=store, box=Box(), model=None,
+                        surfaces=None, logins=Logins(data), notebook=Notebook(data), login_link=lambda site: "",
+                        console_link=console_link)
+    made = TaskBrowser("s_task-one", "task-one", services, Owner())
+    made.surface = Surface()
+    made.jobs = []
+    monkeypatch.setattr(made, "connect", lambda site: made.surface.page)
+    return made
+
+
+def plays(monkeypatch, browser, *outcomes):
+    """The agent's work, as a list of outcomes or functions of the job."""
+    remaining = list(outcomes)
+
+    def work(job):
+        browser.jobs.append(job)
+        outcome = remaining.pop(0)
+        return outcome(job) if callable(outcome) else outcome
+    monkeypatch.setattr(browser_module, "work", work)
+
+
+def entries(store, kind):
+    return [entry for entry in store.entries("task-one") if entry["kind"] == kind]
+
+
+def test_a_run_is_given_the_message_who_sent_it_and_the_conversation_before_it(browser, store, monkeypatch):
+    plays(monkeypatch, browser, Outcome(kind=ASK_CALLER, text="Which size?"), Outcome(kind=DONE, text="Ordered."))
+    store.create("task-one", "Buy a kettle", CALLER)
+    browser._run(2)
+    store.message("task-one", "message-2", "Large", USER)
+    browser._run(5)
+    first, second = browser.jobs
+    assert (first.message, first.sender, first.message_seq, first.conversation) == ("Buy a kettle", CALLER, 2, [
+        store.entries("task-one")[0]])
+    assert (second.message, second.sender) == ("Large", USER)
+    assert [entry["kind"] for entry in second.conversation] == ["created", "message", "started", "question"]
+    assert [entry["kind"] for entry in store.entries("task-one")][-2:] == ["started", "result"]
+
+
+def test_what_the_model_remembered_is_given_to_every_later_message(browser, store, monkeypatch):
+    plays(monkeypatch, browser, Outcome(kind=DONE, text="Found it.", remembered=("The kettle is $25",)),
+          Outcome(kind=ASK_USER, text="Sign in.", remembered=("Cart has 2 items", "The kettle is $25")),
+          Outcome(kind=DONE, text="Bought."))
+    store.create("task-one", "Find a kettle", CALLER)
+    browser._run(2)
+    store.message("task-one", "message-2", "Buy it", CALLER)
+    browser._run(5)
+    store.message("task-one", "message-3", "Done, carry on", USER)
+    browser._run(8)
+    assert [job.remembered for job in browser.jobs] == [
+        [], ["The kettle is $25"], ["The kettle is $25", "Cart has 2 items"]]
+    assert entries(store, "result")[0]["remembered"] == ["The kettle is $25"]
+
+
+def test_a_run_in_a_browser_new_since_the_last_one_is_told_it_starts_in_a_new_tab(browser, store, monkeypatch):
+    plays(monkeypatch, browser, Outcome(kind=DONE, text="One."), Outcome(kind=DONE, text="Two."),
+          Outcome(kind=DONE, text="Three."))
+    store.create("task-one", "Find a kettle", CALLER)
+    browser.fresh = True
+    browser._run(2)
+    assert entries(store, "note") == [], "a task's first run has nothing to have lost"
+    store.message("task-one", "message-2", "And a teapot", CALLER)
+    browser.fresh = True   # its browser was closed under it, and this one is new
+    browser._run(5)
+    note = entries(store, "note")[0]
+    assert note["text"] == NEW_TAB and note["seq"] > 5
+    assert browser.jobs[1].conversation[-1] == note, "logged first, so the model is shown it"
+    store.message("task-one", "message-3", "And a cup", CALLER)
+    browser._run(9)
+    assert len(entries(store, "note")) == 1, "the same browser the next time: no note"
+
+
+@pytest.mark.parametrize("kind, who, url", [(ASK_USER, USER, console_link("task-one")), (ASK_CALLER, CALLER, None)])
+def test_an_ask_becomes_a_question_for_its_person(store, kind, who, url):
+    store.create("task-one", "Buy a kettle", CALLER)
+    store.started("task-one", 2)
+    report(store, "task-one", 2, Outcome(kind=kind, text="Over to you.", cost_usd=0.02, site="shop.example",
+                                         remembered=("a fact",)), console_link)
+    question = entries(store, "question")[0]
+    assert {key: question[key] for key in ("message", "for", "text", "url", "cost_usd", "site", "remembered")} == {
+        "message": 2, "for": who, "text": "Over to you.", "url": url, "cost_usd": 0.02, "site": "shop.example",
+        "remembered": ["a fact"]}
+    assert store.state("task-one").state == "waiting"
+
+
+@pytest.mark.parametrize("kind, why, logged", [(DONE, None, None), (CANCELLED, None, None)]
+                         + [(FAILED, why, why) for why in WHYS] + [(FAILED, None, ERROR)])
+def test_every_other_outcome_becomes_a_result(store, kind, why, logged):
+    store.create("task-one", "Buy a kettle", CALLER)
+    store.started("task-one", 2)
+    report(store, "task-one", 2, Outcome(kind=kind, text="Over.", why=why, files=("downloads/a.csv",),
+                                         cost_usd=0.03, site="shop.example"), console_link)
+    result = store.state("task-one").result
+    assert (result.outcome, result.why, result.text, result.files, result.cost_usd) == (
+        kind, logged, "Over.", ("downloads/a.csv",), 0.03)
+
+
+def test_a_message_stopped_before_its_run_started_is_never_worked(browser, store, monkeypatch):
+    plays(monkeypatch, browser)
+    store.create("task-one", "Buy a kettle", CALLER)
+    store.stop("task-one", CALLER)
+    browser._run(2)
+    assert browser.jobs == [] and entries(store, "started") == []
+    assert store.state("task-one").result.outcome == CANCELLED
+
+
+def test_stop_mid_run_ends_it_cancelled(browser, store, monkeypatch):
+    def until_cancelled(job):
+        while not job.controls.cancelled:
+            time.sleep(0.01)
+        return Outcome(kind=CANCELLED, text="Stopped before it was done.")
+    plays(monkeypatch, browser, until_cancelled)
+    store.create("task-one", "Buy a kettle", CALLER)
+    run = threading.Thread(target=browser._run, args=(2,))
+    run.start()
+    while not browser.jobs:
+        time.sleep(0.01)
+    store.stop("task-one", CALLER)
+    browser.stop_run()
+    run.join(5)
+    assert store.state("task-one").result.outcome == CANCELLED and browser.controls is None
+
+
+def test_a_run_started_while_its_task_is_taken_over_starts_held_and_is_handed_back(browser, store, monkeypatch):
+    seen = []
+
+    def held(job):
+        seen.append(job.controls.paused)
+        browser.pause_run(False)
+        seen.append(job.controls.paused)
+        return Outcome(kind=DONE, text="Done.")
+    plays(monkeypatch, browser, held)
+    store.create("task-one", "Buy a kettle", CALLER)
+    store.pause("task-one")
+    browser._run(2)
+    assert seen == [True, False]
+
+
+def test_a_broken_browser_or_a_bug_ends_the_run_and_not_the_worker(browser, store, monkeypatch):
+    from patchright.sync_api import Error as PlaywrightError
+
+    def broken(job):
+        raise PlaywrightError("Target page, context or browser has been closed")
+
+    def bug(job):
+        raise KeyError("observation")
+    plays(monkeypatch, browser, broken, bug)
+    store.create("task-one", "Buy a kettle", CALLER)
+    browser._run(2)
+    assert (store.state("task-one").result.why, store.state("task-one").result.text) == (
+        BROWSER, "The browser stopped answering: Target page, context or browser has been closed")
+    store.message("task-one", "message-2", "Again", CALLER)
+    browser._run(5)
+    result = store.state("task-one").result
+    assert result.why == ERROR and "observation" not in result.text and "internal error" in result.text
+
+
+def test_a_run_cut_off_by_a_clean_stop_is_left_for_the_restart_to_end(browser, store, monkeypatch):
+    plays(monkeypatch, browser, Outcome(kind=CANCELLED, text="Stopped before it was done."))
+    store.create("task-one", "Buy a kettle", CALLER)
+    browser.shutting_down = True
+    browser._run(2)
+    assert entries(store, "result") == [] and store.state("task-one").running == 2
+
+
+def test_the_site_a_message_names_opens_its_browser_on_that_sites_egress():
+    assert site_in_message("Open shop.example and find boots") == "shop.example"
+    assert site_in_message("Look at https://www.shop.example/us/en/ please") == "shop.example"
+    assert site_in_message("Email amy@example.com the report.pdf") is None
+    assert site_in_message("Find a kettle") is None
+
+
+WORKER_THAT_DIES = textwrap.dedent("""
+    import sys, time
+    sys.path[:0] = [{closed!r}, {root!r}]
+    from stealthbox.config import Config
+    from stealthbox.data import Data
+    from stealthbox.pool.browser import RunMessage, Services, TaskBrowser
+    from stealthbox.tasks.store import TaskStore
+
+    class FullDisk(TaskStore):
+        def started(self, task_id, message):
+            raise OSError(28, "No space left on device")
+
+    class Owner:
+        def watched(self, key): return False
+        def keys(self): return set()
+        def closed(self, browser): pass
+
+    data = Data({data!r})
+    store = FullDisk(data)
+    store.create("task-one", "Buy a kettle", "caller")
+    services = Services(config=Config(data_dir=data.root), data=data, store=store, box=None, model=None,
+                        surfaces=None, logins=None, notebook=None, login_link=None, console_link=None)
+    browser = TaskBrowser("s_task-one", "task-one", services, Owner())
+    browser.start()
+    browser.put(RunMessage(2))
+    time.sleep(30)
+    print("the process outlived its worker")
+""")
+
+
+def test_a_worker_that_dies_takes_the_whole_process_down(tmp_path):
+    # A box once queued runs for a day and ran none: the API answered, its worker was gone.
+    script = WORKER_THAT_DIES.format(closed=str(ROOT / "closed"), root=str(ROOT), data=str(tmp_path / "data"))
+    process = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
+    assert process.returncode == 1
+    assert "worker died; exiting so the supervisor starts the API again" in process.stderr
+    assert "No space left on device" in process.stderr and "outlived" not in process.stdout
+
+
+HOUSEKEEPING_THAT_DIES = textwrap.dedent("""
+    import sys, time
+    sys.path[:0] = [{closed!r}, {root!r}]
+    from stealthbox.config import Config
+    from stealthbox.data import Data
+    from stealthbox.pool.pool import TaskPool
+    from stealthbox.tasks.store import TaskStore
+
+    def memory():
+        raise FileNotFoundError("/sys/fs/cgroup/memory.current")
+
+    config = Config(data_dir=Data({data!r}).root, pool_check_seconds=0.05)
+    pool = TaskPool(config, TaskStore(Data(config.data_dir)), None, None, memory)
+    pool.start()
+    time.sleep(30)
+    print("the process outlived its housekeeping")
+""")
+
+
+def test_the_pools_housekeeping_dying_takes_the_whole_process_down(tmp_path):
+    script = HOUSEKEEPING_THAT_DIES.format(closed=str(ROOT / "closed"), root=str(ROOT), data=str(tmp_path / "data"))
+    process = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
+    assert process.returncode == 1 and "housekeeping died" in process.stderr

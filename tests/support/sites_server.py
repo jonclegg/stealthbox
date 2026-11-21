@@ -5,16 +5,28 @@ different sites: http://localhost:<port> is the sites' own address, http://127.0
 another site (a cross-origin frame), and http://challenge.example.localhost:<port>
 Cloudflare's challenge frame, which Chromium resolves to this machine and, being another
 site, runs out of process as it runs Cloudflare's own. "{{PORT}}" in a page is the port.
+
+`Sites(tls=True)` serves the same pages over HTTPS with a certificate of its own, for a
+browser started with `--ignore-certificate-errors` and `host_rules()`: then any
+https://<name>.test/ is this server, as a real site's front page is https://<site>/, and
+https://<kind>.check.test/ is a front page showing that kind of bot check.
 """
 
 from __future__ import annotations
 
+import datetime
 import http.server
 import io
+import ssl
+import tempfile
 import threading
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from PIL import Image
 
 PAGES = Path(__file__).resolve().parent / "sites"
@@ -69,6 +81,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         path = url.path
         self.server.requests.append(path)
+        host = (self.headers.get("Host") or "").split(":")[0]
+        if path == "/" and host.endswith(".check.test"):
+            kind = host.removesuffix(".check.test").replace("-", "_")
+            self._html(f"<title>A shop</title><body>{CHECK_KINDS[kind]}<p>Welcome to the shop.</p></body>")
+            return
+        if path == "/" and host.endswith(".test"):
+            self._html(f"<title>{host}</title><h1>Welcome to {host}</h1><p>The front page.</p>")
+            return
         if path == "/never":
             # Answers nothing until the server stops: a page that never loads.
             self.server.stopping.wait()
@@ -117,9 +137,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 class Sites(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self) -> None:
+    def __init__(self, tls: bool = False) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
         self.port = self.server_address[1]
+        if tls:
+            self.socket = certified().wrap_socket(self.socket, server_side=True)
         self.stopping = threading.Event()
         self.requests: list[str] = []
         self.cleared = False
@@ -134,6 +156,27 @@ class Sites(http.server.ThreadingHTTPServer):
         """The same server as another site."""
         return f"http://127.0.0.1:{self.port}"
 
+    def host_rules(self) -> str:
+        """Chromium's switch that sends every *.test name to this server."""
+        return f"--host-resolver-rules=MAP *.test 127.0.0.1:{self.port}"
+
     def stop(self) -> None:
         self.stopping.set()
         self.shutdown()
+
+
+def certified() -> ssl.SSLContext:
+    """A server context with a self-signed certificate made now."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test sites")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    certificate = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+                   .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+                   .not_valid_after(now + datetime.timedelta(days=7)).sign(key, hashes.SHA256()))
+    folder = Path(tempfile.mkdtemp(prefix="sites-tls-"))
+    (folder / "certificate.pem").write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    (folder / "key.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                       serialization.NoEncryption()))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(folder / "certificate.pem", folder / "key.pem")
+    return context

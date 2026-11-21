@@ -1,0 +1,218 @@
+"""The whole product, driven the way a bot drives it (conftest.py says how it is put together)."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from tests.stack.conftest import nonce
+
+
+def steps(stack, task_id: str) -> int:
+    return len(stack.http("GET", f"/v1/tasks/{task_id}/steps")[1]["steps"])
+
+
+def until(condition, seconds: float = 30, what: str = "the condition") -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, f"{what} did not come about in {seconds} s"
+        time.sleep(0.1)
+
+
+def started_working(stack, words: str) -> str:
+    """A task started with `chat` that does not wait; its id once its run has taken a step."""
+    result = stack.client("chat", words, "--wait", "0")
+    assert result.code == 0, result.out + result.err
+    task_id = result.json["task"]["id"]
+    until(lambda: steps(stack, task_id) >= 2, what=f"{words!r} taking steps")
+    return task_id
+
+
+def test_a_task_finishes_with_an_answer_and_a_saved_file(stack):
+    result = stack.client("chat", f"download {nonce()}", "--wait", "60")
+    assert result.code == 0, result.err + stack.logs()[-3000:]
+    task = result.json["task"]
+    assert task["state"] == "stopped" and task["result"]["outcome"] == "done"
+    assert task["result"]["text"] == "The November report is saved as report.csv."
+    assert task["result"]["files"] == ["downloads/report.csv"]
+    saved = stack.data.task(task["id"]) / "files" / "downloads" / "report.csv"
+    assert saved.read_text().startswith("date,total")
+    assert stack.box.opened == [(f"s_{task['id']}", {})]
+    # It worked while it ran, and was let rest once done.
+    assert stack.box.browsers[f"s_{task['id']}"].awake[-2:] == [True, False]
+    # What the site it entered showed, for the box's egress table, with the API token.
+    [report] = stack.box.reports
+    assert (report["site"], report["egress"], report["observation"]["title"]) == ("localhost", "direct", "Reports")
+    assert report["observation"]["final_url"].endswith("/download/") and report["observation"]["worked"] is False
+
+
+def test_a_site_on_another_egress_moves_the_tasks_browser_there(stack):
+    stack.box.egress_table["localhost"] = "proxy"
+    task = stack.client("chat", f"download {nonce()}", "--wait", "60").json["task"]
+    assert task["result"]["files"] == ["downloads/report.csv"], stack.logs()[-3000:]
+    key = f"s_{task['id']}"
+    assert stack.box.opened == [(key, {}), (key, {"site": "localhost"})]
+    assert stack.box.browsers[key].egress == "proxy" and stack.box.closed == [key]
+    did = [step["did"] for step in stack.http("GET", f"/v1/tasks/{task['id']}/steps")[1]["steps"]]
+    assert any(line.startswith("[egress direct -> proxy: the test's table puts it on proxy] open ") for line in did)
+    assert stack.box.reports[0]["egress"] == "proxy"
+
+
+def test_a_task_that_needs_the_user_is_answered_from_the_console_and_carries_on(stack):
+    result = stack.client("chat", f"needs-user {nonce()}", "--wait", "60")
+    assert result.code == 0, result.err
+    task = result.json["task"]
+    assert task["state"] == "waiting" and task["waiting"]["for"] == "user"
+    assert task["waiting"]["url"] == f"{stack.url}/console#{task['id']}"
+    # What the console's "Done, carry on" sends, signed in as a device.
+    status, answered = stack.http("POST", f"/v1/tasks/{task['id']}/messages",
+                                  {"id": "done-carry-on", "text": "Done, carry on"}, headers=stack.device())
+    assert status == 201, answered
+    task = stack.wait_for(task["id"], lambda task: task["state"] == "stopped")
+    assert task["result"]["outcome"] == "done" and task["result"]["text"] == "Signed in; carried on and finished."
+    message = [entry for entry in task["entries"] if entry["kind"] == "message"][-1]
+    question = [entry for entry in task["entries"] if entry["kind"] == "question"][-1]
+    assert message["from"] == "user" and message["answers"] == question["seq"]
+
+
+def test_a_question_for_the_caller_is_answered_with_chat_task(stack):
+    result = stack.client("chat", f"needs-input {nonce()}", "--wait", "60")
+    task = result.json["task"]
+    assert task["state"] == "waiting" and task["waiting"] == {**task["waiting"], "for": "caller", "url": None}
+    assert task["waiting"]["text"] == "Which size do you want?"
+    answered = stack.client("chat", "Large", "--task", task["id"], "--wait", "60")
+    assert answered.code == 0 and answered.json["task"]["result"]["text"] == "Ordered the Large kettle."
+
+
+def test_what_the_model_remembered_is_there_for_the_next_message(stack):
+    first = stack.client("chat", f"remember {nonce()}", "--wait", "60").json["task"]
+    assert first["result"]["text"] == "Found the price."
+    again = stack.client("chat", "What did it cost?", "--task", first["id"], "--wait", "60").json["task"]
+    assert again["result"]["text"] == "Working memory: - The steel kettle costs $25"
+
+
+def test_stop_ends_a_run_in_progress(stack):
+    task_id = started_working(stack, f"clock {nonce()}")
+    stopped = stack.client("stop-task", task_id)
+    assert stopped.code == 0, stopped.out
+    task = stack.wait_for(task_id, lambda task: task["state"] == "stopped", seconds=10)
+    assert task["result"]["outcome"] == "cancelled" and task["result"]["text"] == "Stopped before it was done."
+    assert f"s_{task_id}" in stack.box.open_keys(), "a stop ends the run, not the task's browser"
+
+
+def test_taking_over_holds_the_agent_and_handing_back_makes_it_look_again(stack):
+    task_id = started_working(stack, f"clock {nonce()}")
+    status, task = stack.http("POST", f"/v1/tasks/{task_id}/pause", {})
+    assert status == 200 and task["paused"]
+    time.sleep(0.6)   # the step in progress ends
+    held = steps(stack, task_id)
+    time.sleep(1.5)
+    assert steps(stack, task_id) == held, "the agent took steps while the user had the browser"
+    assert stack.task(task_id)["state"] == "working"
+    status, task = stack.http("POST", f"/v1/tasks/{task_id}/resume", {})
+    assert status == 200 and not task["paused"]
+    task = stack.wait_for(task_id, lambda task: task["state"] == "stopped")
+    assert task["result"]["text"] == "Looked again after the takeover, and finished."
+
+
+def test_two_tasks_work_at_once_in_browsers_of_their_own(stack, tmp_path):
+    flag = tmp_path / "release"
+    first = started_working(stack, f"until {flag} {nonce()}")
+    second = started_working(stack, f"until {flag} {nonce()}")
+    assert sorted(stack.box.open_keys()) == sorted([f"s_{first}", f"s_{second}"])
+    assert stack.task(first)["state"] == stack.task(second)["state"] == "working"
+    flag.touch()
+    for task_id in (first, second):
+        assert stack.wait_for(task_id, lambda task: task["state"] == "stopped")["result"]["text"] == "Released."
+
+
+def test_a_fourth_task_waits_for_a_browser_then_runs(stack, tmp_path):
+    flags = [tmp_path / f"release-{number}" for number in range(3)]
+    holding = [started_working(stack, f"until {flag} {nonce()}") for flag in flags]
+    fourth = stack.client("chat", f"visit {nonce()}", "--wait", "0").json["task"]["id"]
+    time.sleep(2)
+    assert not stack.started(fourth) and stack.task(fourth)["state"] == "working"
+    assert stack.http("GET", "/v1/status")[1]["browser"]["waiting"] == 1
+    flags[0].touch()   # the first task finishes, so its browser is the one idle
+    task = stack.wait_for(fourth, lambda task: task["state"] == "stopped")
+    assert task["result"]["text"] == "Here is the shop."
+    assert f"s_{holding[0]}" in stack.box.closed and stack.box.most_open == 3
+    for flag in flags[1:]:
+        flag.touch()
+
+
+def test_an_idle_tasks_browser_closes_but_one_waiting_on_the_user_does_not(make_stack):
+    stack = make_stack(idle_seconds=2)
+    idle = stack.client("chat", f"visit {nonce()}", "--wait", "60").json["task"]
+    waiting = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
+    assert idle["state"] == "stopped" and waiting["state"] == "waiting"
+    until(lambda: f"s_{idle['id']}" in stack.box.closed, seconds=10, what="the idle browser closing")
+    time.sleep(3)
+    assert f"s_{waiting['id']}" in stack.box.open_keys(), "a task waiting on the user keeps its browser"
+    again = stack.client("chat", "Where are you?", "--task", idle["id"], "--wait", "60").json["task"]
+    assert again["result"]["text"] == "Told it starts in a new tab."
+    assert any(entry["kind"] == "note" and "starts in a new tab" in entry["text"] for entry in again["entries"])
+
+
+def test_a_sign_in_made_in_one_task_is_there_in_the_next(stack):
+    signed_in = stack.client("chat", f"sign-in {nonce()}", "--wait", "60").json["task"]
+    assert signed_in["result"]["text"] == "Signed in as amy@example.com."
+    other = stack.client("chat", f"who {nonce()}", "--wait", "60").json["task"]
+    assert other["result"]["text"] == "Signed in as amy@example.com"
+    assert len(stack.box.opened) == 2, "each task had a browser of its own"
+
+
+def test_a_restart_ends_the_run_it_cut_off_keeps_an_open_question_and_carries_on(stack):
+    asking = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
+    running = started_working(stack, f"clock {nonce()}")
+    stack.kill_api()
+    stack.start_api()
+    task = stack.task(running)
+    assert task["state"] == "stopped"
+    assert (task["result"]["outcome"], task["result"]["why"]) == ("failed", "interrupted")
+    assert stack.task(asking["id"])["waiting"]["text"] == asking["waiting"]["text"]
+    carried = stack.client("chat", "Carry on", "--task", running, "--wait", "60").json["task"]
+    assert carried["result"]["text"] == "Carried on from where it was."
+    answered = stack.client("chat", "Done, carry on", "--task", asking["id"], "--wait", "60").json["task"]
+    assert answered["result"]["text"] == "Signed in; carried on and finished."
+
+
+def test_a_create_repeated_after_a_timeout_runs_the_task_once(stack):
+    task_id = f"repeat-{nonce()}"
+    body = {"message": f"visit {nonce()}"}
+    assert stack.http("PUT", f"/v1/tasks/{task_id}", body)[0] == 201
+    assert stack.http("PUT", f"/v1/tasks/{task_id}", body)[0] == 200
+    task = stack.wait_for(task_id, lambda task: task["state"] == "stopped")
+    assert [entry["kind"] for entry in task["entries"]] == ["created", "message", "started", "result"]
+    assert [key for key, _ in stack.box.opened] == [f"s_{task_id}"]
+
+
+def test_a_task_carries_on_after_the_control_server_restarts(stack):
+    task = stack.client("chat", f"visit {nonce()}", "--wait", "60").json["task"]
+    stack.box.restart()
+    again = stack.client("chat", "And now?", "--task", task["id"], "--wait", "60").json["task"]
+    assert again["result"]["outcome"] == "done", stack.logs()[-3000:]
+    assert again["result"]["text"] == "Not told of a new tab.", "the browser and its tab were still there"
+
+
+def test_the_smoke_test_visits_each_site_and_screenshots_it(stack):
+    result = stack.client("smoke", "shop.test", "access-denied.check.test", "--seconds", "90", seconds=120)
+    assert result.code == 1, result.out + stack.logs()[-3000:]
+    reached, blocked = result.json["results"]
+    assert reached["reached"], reached
+    assert reached["site"] == "shop.test" and reached["reached"] and reached["error"] is None
+    assert Path(reached["screenshot"]).read_bytes()[:2] == b"\xff\xd8"
+    assert blocked["site"] == "access-denied.check.test" and not blocked["reached"]
+    assert blocked["error"] == "a bot check is still up (access_denied)" and Path(blocked["screenshot"]).exists()
+    until(lambda: not stack.box.open_keys(), what="the smoke test's browser closing")
+
+
+def test_status_says_ready_once_the_box_is(make_stack):
+    stack = make_stack(box_ready=False)
+    before = stack.client("status")
+    assert before.code == 1 and before.json["ready"] is False
+    stack.box.ready = True
+    after = stack.client("status")
+    assert after.code == 0, after.out
+    assert after.json["ready"] and after.json["browser"] == {"ready": True, "browsers": 0, "waiting": 0,
+                                                              "memory": 0.0}

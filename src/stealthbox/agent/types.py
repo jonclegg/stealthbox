@@ -18,6 +18,7 @@ class Outcome:
     cost_usd: float = 0.0
     site: str | None = None         # the site the browser was on at the end
     remembered: tuple[str, ...] = ()  # what the model kept with `remember`, for the task's next messages
+    checked_sites: tuple[str, ...] = ()  # the sites a bot check showed on during the run
 
 
 @dataclass(frozen=True)
