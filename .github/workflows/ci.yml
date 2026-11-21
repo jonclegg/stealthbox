@@ -20,9 +20,11 @@ jobs:
       - name: Install Stealthbox with its test dependencies
         run: pip install -e ".[test,box]"
       - name: Run the fast tests
-        # The configured test paths: tests/unit, tests/api, tests/cli and tests/install (the launcher
-        # and installer against fake docker, curl and engine installers).
+        # The configured test paths: tests/unit, tests/api and tests/cli.
         run: python -m pytest
+      - name: Run the launcher and installer tests
+        # Against fake docker, curl and engine installers; minutes of shell, so not in the everyday run.
+        run: python -m pytest tests/install
 
   browser-tests:
     runs-on: ubuntu-24.04

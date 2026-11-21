@@ -460,8 +460,9 @@ computer.
 | `tests/install/on-a-clean-machine` | the installer and a whole conversation on a fresh Linux machine with its own Docker | a container host |
 | `e2e/`, `nightly/` (not written yet) | real model, real sites: the twelve nightly tasks | a model key |
 
-`pytest` runs the first four (the configured test paths). `pytest -m browser tests/browser
-tests/console tests/stack` runs the ones that need Chromium, one at a time. CI runs both,
+`pytest` runs the first three (the configured test paths), in well under a minute.
+`pytest tests/install` runs the launcher and installer tests (minutes of shell). `pytest -m browser tests/browser
+tests/console tests/stack` runs the ones that need Chromium, one at a time. CI runs all three,
 and ShellCheck on the shell scripts.
 The local test sites (`tests/support/sites`) are small pages that reproduce what real
 sites do: a shop with search, filters and a cart; forms with native and custom dropdowns;

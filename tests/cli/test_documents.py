@@ -345,8 +345,10 @@ def test_ci_runs_exactly_the_documented_test_commands():
     workflow = yaml.safe_load(read(".github/workflows/ci.yml"))
     commands = [step["run"] for job in workflow["jobs"].values() for step in job["steps"] if "run" in step]
     assert "python -m pytest" in commands
+    assert "python -m pytest tests/install" in commands
+    assert "`pytest tests/install` runs the launcher and installer tests" in architecture
     assert "python -m pytest -m browser tests/browser tests/console tests/stack" in commands
     assert "`pytest -m browser tests/browser\ntests/console tests/stack`" in architecture
     configured = re.search(r"testpaths = \[(.*?)\]", read("pyproject.toml")).group(1)
-    assert configured == '"tests/unit", "tests/api", "tests/cli", "tests/install"'
-    assert "`pytest` runs the first four (the configured test paths)" in architecture
+    assert configured == '"tests/unit", "tests/api", "tests/cli"'
+    assert "`pytest` runs the first three (the configured test paths)" in architecture

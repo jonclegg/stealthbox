@@ -29,7 +29,7 @@ where = ["src"]
 stealthbox = ["console/*", "console/**/*", "agent/page_scripts/*.js", "agent/guidance/*.md", "box/personas/*.json"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests/unit", "tests/api", "tests/cli", "tests/install"]
+testpaths = ["tests/unit", "tests/api", "tests/cli"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
