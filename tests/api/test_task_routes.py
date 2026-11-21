@@ -75,7 +75,7 @@ async def test_a_bad_first_message_id_is_400(api, bearer, message_id, store):
     assert store.tasks() == []
 
 
-@pytest.mark.parametrize("task_id", ["short", "has%20space", "x" * 65])
+@pytest.mark.parametrize("task_id", ["short", "has%20space", "x" * 65, "task-one%0A"])
 async def test_a_bad_task_id_is_400(api, bearer, task_id):
     response = await put(api, bearer, task_id=task_id, status=400)
     assert "task id" in (await response.json())["error"]

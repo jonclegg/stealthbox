@@ -15,7 +15,8 @@ from pathlib import Path
 
 from stealthbox.data import append_private_line
 
-TASK_ID = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+# \Z, not $: $ matches before a final newline, which the file system takes into a folder's name.
+TASK_ID = re.compile(r"\A[A-Za-z0-9_-]{6,64}\Z")
 STEPS_FILE = "steps.jsonl"
 
 CALLER, USER, STEALTHBOX, SYSTEM = "caller", "user", "stealthbox", "system"
