@@ -11,7 +11,6 @@ import sys
 import threading
 import uuid
 from dataclasses import dataclass
-from pathlib import Path
 
 import pytest
 from aiohttp import web
@@ -30,7 +29,7 @@ from tests.support.scripted_runs import ScriptedRuns
 BASE_TIME = 1_700_000_000.0
 CONSOLE_PASSWORD = "correct horse battery staple"
 SHARE_ADDRESS = "https://example.trycloudflare.com"
-HOST_DATA = Path("/Users/owner/.stealthbox2/data")
+HOST_DATA = "/Users/owner/.stealthbox2/data"
 
 
 class StepClock:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import PurePosixPath
 
 from aiohttp import web
 
@@ -27,6 +27,6 @@ async def get_smoke(request: web.Request) -> web.Response:
     if smoke is None:
         raise ApiError(404, f"no smoke test {smoke_id}", "stealthbox smoke <site>")
     # A screenshot's path on the caller's computer, where it can be opened.
-    results = [{**result, "screenshot": result["screenshot"] and context.on_host(Path(result["screenshot"]))}
+    results = [{**result, "screenshot": result["screenshot"] and context.on_host(PurePosixPath(result["screenshot"]))}
                for result in smoke["results"]]
     return reply({"id": smoke_id, "state": smoke["state"], "results": results})

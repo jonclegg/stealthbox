@@ -14,8 +14,9 @@
 # says which command to run to check again.
 #
 # Settings (environment): STEALTHBOX_HOME (default ~/.stealthbox2), STEALTHBOX_DATA_DIR
-# (default $STEALTHBOX_HOME/data), STEALTHBOX_CONTAINER (default stealthbox2),
-# STEALTHBOX_HOST_KIND (a host kind of box/compose.yml, also read from box/.env),
+# (default $STEALTHBOX_HOME/data; compose tells the box this name of it too),
+# STEALTHBOX_CONTAINER (default stealthbox2), STEALTHBOX_HOST_KIND (a host kind of
+# box/compose.yml); these three are also read from box/.env.
 # STEALTHBOX_START_SECONDS (default 85; the time every command may take), STEALTHBOX_COMMAND_SECONDS
 # (25; the time one docker query may take), STEALTHBOX_POLL_SECONDS (2), STEALTHBOX_TICK_SECONDS (0.2).
 set -u
@@ -186,7 +187,9 @@ setup() {
   APP_DIR=$(dirname "$(dirname "$real_path")")
   BOX_DIR=$APP_DIR/box
   HOME_DIR=${STEALTHBOX_HOME:-$HOME/.stealthbox2}
-  CONTAINER=${STEALTHBOX_CONTAINER:-stealthbox2}
+  # The name compose gives the box, from the environment or box/.env as compose reads it.
+  CONTAINER=$(setting STEALTHBOX_CONTAINER)
+  CONTAINER=${CONTAINER:-stealthbox2}
   JOBS_DIR=$HOME_DIR/jobs
   APPLICATIONS_DIR=${STEALTHBOX_APPLICATIONS_DIR:-/Applications}
   POLL_SECONDS=${STEALTHBOX_POLL_SECONDS:-2}
@@ -370,11 +373,26 @@ write_override() {
     rm -f "$override"
     return 0
   fi
+  case $block in
+    *./pci-devices:*) write_pci_devices ;;
+  esac
   {
     printf '# Written by stealthbox start for the host kind %s. Change the kind with STEALTHBOX_HOST_KIND.\n' "$kind"
     printf '%s\n' "$block"
   } >"$override.tmp"
   mv "$override.tmp" "$override"
+}
+
+# The PCI bus a host kind shows the browser: box/intel-pci holds each device under its bus
+# address with dashes for colons, because a name with a colon cannot be checked out or
+# unpacked on Windows; the bus names it 0000:00:02.0. Copied whole, so the box sees the
+# same bytes.
+write_pci_devices() {
+  rm -rf "$BOX_DIR/pci-devices.tmp"
+  mkdir -p "$BOX_DIR/pci-devices.tmp"
+  cp -Rp "$BOX_DIR/intel-pci/0000-00-02.0" "$BOX_DIR/pci-devices.tmp/0000:00:02.0"
+  rm -rf "$BOX_DIR/pci-devices"
+  mv "$BOX_DIR/pci-devices.tmp" "$BOX_DIR/pci-devices"
 }
 
 # ---------------------------------------------------------------- start

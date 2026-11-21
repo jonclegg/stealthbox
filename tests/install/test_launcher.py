@@ -3,6 +3,7 @@
 import json
 import os
 import pty
+import re
 import select
 import subprocess
 import time
@@ -142,6 +143,48 @@ def test_forwarding_asks_for_the_container_by_its_setting(installed):
     installed.launcher("status", extra_environment={"STEALTHBOX_CONTAINER": "beside-the-old-one"})
     assert docker_calls(installed, "inspect")[0]["argv"][-1] == "beside-the-old-one"
     assert docker_calls(installed, "exec")[0]["argv"][1] == "beside-the-old-one"
+
+
+def test_the_container_name_in_the_settings_file_is_the_one_compose_gives_the_box(installed):
+    (installed.app / "box" / ".env").write_text("STEALTHBOX_CONTAINER=named-in-the-file\n")
+    installed.launcher("status")
+    assert docker_calls(installed, "exec")[0]["argv"][1] == "named-in-the-file"
+
+
+def setting_names(text: str, pattern: str) -> set[str]:
+    return set(re.findall(pattern, text))
+
+
+def test_the_launchers_and_the_compose_file_agree_on_every_setting():
+    """A setting the launchers read or hand to compose is spelled as compose spells it, with
+    the same default, and every one is in box/.env.example."""
+    compose = (REPOSITORY / "box" / "compose.yml").read_text()
+    in_compose = setting_names(compose, r"\$\{(STEALTHBOX_[A-Z_]+)")
+    documented = setting_names((REPOSITORY / "box" / ".env.example").read_text(), r"(?m)^#? ?(STEALTHBOX_[A-Z_]+)=")
+    shell = (REPOSITORY / "bin" / "stealthbox").read_text()
+    powershell = (REPOSITORY / "bin" / "stealthbox.ps1").read_text()
+    # What each launcher reads the way compose does (the environment, then box/.env).
+    read_by_shell = setting_names(shell, r"setting (STEALTHBOX_[A-Z_]+)")
+    read_by_powershell = setting_names(powershell, r'Get-Setting "(STEALTHBOX_[A-Z_]+)"')
+    # What each hands to compose through its environment.
+    handed_by_shell = setting_names(shell, r"export (STEALTHBOX_[A-Z_]+)")
+    handed_by_powershell = setting_names(powershell, r"(?m)^\s*\$env:(STEALTHBOX_[A-Z_]+) = ")
+    assert handed_by_shell == handed_by_powershell == {"STEALTHBOX_DATA_DIR", "STEALTHBOX_IMAGE"}
+    assert handed_by_shell <= in_compose
+    # Read by a launcher and meant for compose: the container's name, its data folder, its
+    # image and its ports.
+    for name in ("STEALTHBOX_CONTAINER", "STEALTHBOX_DATA_DIR", "STEALTHBOX_IMAGE", "STEALTHBOX_CDP_PORT",
+                 "STEALTHBOX_API_PORT"):
+        assert name in in_compose and name in read_by_shell and name in read_by_powershell, name
+    # The host kind is the launcher's own: it picks the block of compose.yml.
+    assert "STEALTHBOX_HOST_KIND" in read_by_shell and "x-host-kinds:" in compose
+    assert (read_by_shell | read_by_powershell | in_compose) <= documented | {"STEALTHBOX_DATA_DIR"}, \
+        (read_by_shell | read_by_powershell | in_compose) - documented
+    # The defaults agree.
+    assert "${STEALTHBOX_CONTAINER:-stealthbox2}" in compose
+    assert "CONTAINER=${CONTAINER:-stealthbox2}" in shell and '$script:Container = "stealthbox2"' in powershell
+    assert "${STEALTHBOX_CDP_PORT:-9222}" in compose and "${cdp_port:-9222}" in shell and '$cdp = "9222"' in powershell
+    assert "${STEALTHBOX_API_PORT:-8423}" in compose and "${api_port:-8423}" in shell and '$api = "8423"' in powershell
 
 
 def test_forwarding_says_when_the_box_is_not_running(installed):
@@ -324,6 +367,29 @@ def test_linux_without_a_gpu_gets_the_software_block(installed):
     has_image(installed)
     installed.launcher("start", "--json")
     assert written_override(installed) == compose_kinds()["linux"]
+
+
+def test_the_pci_bus_the_software_block_mounts_is_the_hd_520_under_its_bus_address_byte_for_byte(installed):
+    """The repository holds the device without a colon in its name, which Windows cannot
+    check out; the box must see it under its bus address, 0000:00:02.0, unchanged."""
+    has_image(installed)
+    installed.launcher("start", "--json")
+    [mount] = compose_kinds()["linux"]["services"]["box"]["volumes"]
+    assert mount == "./pci-devices:/sys/bus/pci/devices:ro"
+    bus = installed.app / "box" / "pci-devices"
+    source = REPOSITORY / "box" / "intel-pci" / "0000-00-02.0"
+    assert [path.name for path in bus.iterdir()] == ["0000:00:02.0"]
+    copied = {path.relative_to(bus / "0000:00:02.0"): path.read_bytes() for path in (bus / "0000:00:02.0").rglob("*")}
+    assert copied == {path.relative_to(source): path.read_bytes() for path in source.rglob("*")} and len(copied) >= 10
+    # Started again, it is made afresh, not nested in the last one.
+    installed.launcher("start", "--json")
+    assert [path.name for path in bus.iterdir()] == ["0000:00:02.0"]
+
+
+def test_a_kind_that_mounts_no_pci_bus_gets_none(installed):
+    has_image(installed)
+    installed.launcher("start", "--json", extra_environment={"FAKE_UNAME_S": "Darwin"})
+    assert not (installed.app / "box" / "pci-devices").exists()
 
 
 @pytest.mark.parametrize("driver", ["i915", "xe", "amdgpu", "radeon", "nouveau"])

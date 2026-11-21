@@ -158,7 +158,9 @@ function Set-Up {
     $script:AppDirectory = Join-Path $script:HomeDirectory "app"
     $script:BoxDirectory = Join-Path $script:AppDirectory "box"
     $script:JobsDirectory = Join-Path $script:HomeDirectory "jobs"
-    $script:Container = if ($env:STEALTHBOX_CONTAINER) { $env:STEALTHBOX_CONTAINER } else { "stealthbox2" }
+    # The name compose gives the box, from the environment or box\.env as compose reads it.
+    $script:Container = Get-Setting "STEALTHBOX_CONTAINER"
+    if (-not $script:Container) { $script:Container = "stealthbox2" }
     $script:PollSeconds = if ($env:STEALTHBOX_POLL_SECONDS) { [int]$env:STEALTHBOX_POLL_SECONDS } else { 2 }
     $script:CommandSeconds = if ($env:STEALTHBOX_COMMAND_SECONDS) { [int]$env:STEALTHBOX_COMMAND_SECONDS } else { 25 }
     $startSeconds = if ($env:STEALTHBOX_START_SECONDS) { [int]$env:STEALTHBOX_START_SECONDS } else { 85 }

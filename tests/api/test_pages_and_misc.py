@@ -83,7 +83,7 @@ async def test_paths_are_given_as_the_host_sees_the_data_folder(config, data, st
                                                                key_checks, agents_document, clock, aiohttp_client):
     """The data folder is a folder on the host mounted into the box: a path inside the box
     means nothing to a caller, so files and screenshots are named where the host has them."""
-    host = replace(config, host_data_dir=Path("/home/owner/.stealthbox2/data"))
+    host = replace(config, host_data_dir="/home/owner/.stealthbox2/data")
     write_private(data.model_key, b"sk-or-v1-test\n")
     api = await aiohttp_client(TestServer(create_app(host, data, store, pool, share, logins, smoke,
                                                      validate_key=key_checks, agents_document=agents_document,
@@ -242,3 +242,12 @@ def test_every_next_the_api_sends_is_a_stealthbox_command_or_nothing():
                 # Passed on from an error that was itself made by one of these calls.
                 assert ast.unparse(given) in ("error.next_step", "next_step"), f"{path.name}: {ast.unparse(given)}"
     assert checked > 20
+
+
+def test_a_windows_hosts_data_folder_gives_windows_paths(config, data, store, pool, share, logins, smoke, key_checks,
+                                                         agents_document, clock):
+    for host, expected in (("C:\\Users\\Owner\\.stealthbox2\\data", "C:\\Users\\Owner\\.stealthbox2\\data\\tasks\\t-one1\\files"),
+                           ("/home/owner/data", "/home/owner/data/tasks/t-one1/files")):
+        app = create_app(replace(config, host_data_dir=host), data, store, pool, share, logins, smoke,
+                         validate_key=key_checks, agents_document=agents_document, clock=clock)
+        assert app[CONTEXT].files_folder("t-one1") == expected

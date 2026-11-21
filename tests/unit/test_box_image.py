@@ -72,8 +72,12 @@ def test_only_loopback_ports_are_published():
 
 
 def test_it_runs_beside_an_older_stealthbox():
-    assert COMPOSE["name"] == "stealthbox2" and SERVICE["container_name"] == "stealthbox2"
+    # Its name is a setting, stealthbox2 unless set, which the launcher reads the same way.
+    assert COMPOSE["name"] == "stealthbox2"
+    assert SERVICE["container_name"] == SERVICE["hostname"] == "${STEALTHBOX_CONTAINER:-stealthbox2}"
     assert "${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox2/data}:/data" in SERVICE["volumes"]
+    # The box is told where the data folder is on this computer: the same folder as the volume.
+    assert SERVICE["environment"]["STEALTHBOX_HOST_DATA"] == "${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox2/data}"
     assert SERVICE["shm_size"] == "2gb" and SERVICE["stop_grace_period"] == "60s"
 
 
@@ -85,7 +89,7 @@ def test_the_host_kinds_carry_their_measured_settings():
     linux = KINDS["linux"]["services"]["box"]
     assert linux["environment"] == {"STEALTHBOX_PERSONA": "linux", "STEALTHBOX_UDP_ANSWER": "1"}
     assert linux["sysctls"] == {"net.ipv4.tcp_rmem": "4096 131072 33554432"} and linux["cap_add"] == ["NET_ADMIN"]
-    assert linux["volumes"] == ["./intel-pci:/sys/bus/pci/devices:ro"] and linux["networks"] == ["default", "ipv6"]
+    assert linux["volumes"] == ["./pci-devices:/sys/bus/pci/devices:ro"] and linux["networks"] == ["default", "ipv6"]
     assert KINDS["linux-gpu"]["services"]["box"]["devices"] == ["/dev/dri:/dev/dri"]
     windows = KINDS["windows-on-linux"]["services"]["box"]
     assert windows["sysctls"] == {"net.ipv4.ip_default_ttl": 129, "net.ipv4.tcp_timestamps": 0,
@@ -96,9 +100,13 @@ def test_the_host_kinds_carry_their_measured_settings():
 
 
 def test_the_intel_pci_bus_is_one_hd_520():
-    device = BOX / "intel-pci" / "0000:00:02.0"
+    [device] = (BOX / "intel-pci").iterdir()
+    # The bus address is the folder's name in the box (the launcher's copy); here it has no
+    # colon, which Windows cannot check out.
+    assert device.name == "0000-00-02.0" and ":" not in "".join(path.name for path in (BOX / "intel-pci").rglob("*"))
     assert (device / "vendor").read_text().strip() == "0x8086"
     assert (device / "device").read_text().strip() == "0x1916"
+    assert "PCI_SLOT_NAME=0000:00:02.0" in (device / "uevent").read_text()
 
 
 def test_the_windows_syn_rule_reorders_the_options():

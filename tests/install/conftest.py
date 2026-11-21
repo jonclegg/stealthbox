@@ -118,6 +118,7 @@ class Sandbox:
             shutil.copy2(REPOSITORY / name, destination / name)
         for name in ("box/compose.yml", "box/.env.example"):
             shutil.copy2(REPOSITORY / name, destination / name)
+        shutil.copytree(REPOSITORY / "box" / "intel-pci", destination / "box" / "intel-pci")
 
     def release_tarball(self, release: str = RELEASE, marker: str = "") -> Path:
         """A tarball like GitHub's archive of a tag: one top folder holding the repository."""

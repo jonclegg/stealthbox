@@ -21,9 +21,10 @@ services:
         - BOTCHECK_URL
         - LLVMPIPE_URL
     image: ${STEALTHBOX_IMAGE:-stealthbox2:local}
-    # A name of its own, so it runs beside an older Stealthbox's "stealthbox".
-    container_name: stealthbox2
-    hostname: stealthbox2
+    # A name of its own, so it runs beside an older Stealthbox's "stealthbox". The launcher
+    # finds the box by this name.
+    container_name: ${STEALTHBOX_CONTAINER:-stealthbox2}
+    hostname: ${STEALTHBOX_CONTAINER:-stealthbox2}
     restart: unless-stopped
     # Time for every browser to close cleanly and write its profile before Docker kills
     # what is left (the supervisor gives the control server 50 s).
@@ -33,6 +34,9 @@ services:
         required: false
     environment:
       STEALTHBOX_DATA: /data
+      # The same folder as this computer names it (the volume below), so the paths the API
+      # gives callers (a task's files, a smoke test's screenshots) open here.
+      STEALTHBOX_HOST_DATA: ${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox2/data}
       # Inside the box; the ports on this computer are set below.
       STEALTHBOX_API_PORT: "8423"
       # The container's clock. The browser's timezone and locale are its exit IP's (GeoIP).
@@ -101,11 +105,13 @@ x-host-kinds:
           net.ipv4.tcp_rmem: "4096 131072 33554432"
         networks: [default, ipv6]
         # The PCI bus Chrome and ANGLE read (libpci, through sysfs): only the Intel HD 520
-        # that the patched llvmpipe draws as (box/intel-pci). With the host's own
-        # devices (a datacenter server's: an ASPEED BMC) Chrome took no Intel
-        # workarounds, and canvas drew differently from the GPU's.
+        # that the patched llvmpipe draws as. With the host's own devices (a datacenter
+        # server's: an ASPEED BMC) Chrome took no Intel workarounds, and canvas drew
+        # differently from the GPU's. The launcher copies box/intel-pci/0000-00-02.0 to
+        # pci-devices/0000:00:02.0, the device's bus address: a name with a colon cannot be
+        # checked out or unpacked on Windows, so the repository holds it without one.
         volumes:
-          - ./intel-pci:/sys/bus/pci/devices:ro
+          - ./pci-devices:/sys/bus/pci/devices:ro
     networks:
       # IPv6 as well, as the host has: Docker gives containers IPv4 only, and a bot
       # check fetched a host that has only an IPv6 address; without IPv6 a site stayed

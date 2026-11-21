@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import urlsplit
 
 from aiohttp import web
@@ -18,6 +19,10 @@ from stealthbox.data import Data
 from stealthbox.pool.types import Pool
 from stealthbox.share import Share
 from stealthbox.tasks.store import TaskStore
+
+
+# C:\Users\... or C:/Users/...: the box's computer is Windows.
+WINDOWS_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 
 
 @dataclass
@@ -37,13 +42,18 @@ class Context:
     agents_document: Path
     waiters: ThreadPoolExecutor          # requests that wait on a task: one thread each, kept off the event loop
 
-    def on_host(self, relative: Path) -> str:
-        """Where a path inside the data folder is on the computer the caller runs on."""
-        return str((self.config.host_data_dir or self.data.root) / relative)
+    def on_host(self, relative: PurePosixPath) -> str:
+        """Where a path inside the data folder is on the computer the caller runs on, which
+        may be Windows."""
+        host = self.config.host_data_dir
+        if host is None:
+            return str(self.data.root.joinpath(*relative.parts))
+        kind = PureWindowsPath if WINDOWS_PATH.match(host) else PurePosixPath
+        return str(kind(host, *relative.parts))
 
     def files_folder(self, task_id: str) -> str:
         """Where a task's saved files are, on the caller's computer."""
-        return self.on_host(Path("tasks") / task_id / "files")
+        return self.on_host(PurePosixPath("tasks", task_id, "files"))
 
     def device_of(self, request: web.Request) -> dict | None:
         return self.devices.find(request.cookies.get(COOKIE_NAME), request.headers.get("Host"))
