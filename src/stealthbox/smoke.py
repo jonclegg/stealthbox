@@ -20,7 +20,7 @@ from patchright.sync_api import Error as PlaywrightError
 from stealthbox.agent.loop import Job
 from stealthbox.agent.page import scan
 from stealthbox.agent.types import Controls, SurfaceError
-from stealthbox.pool.box import BoxError
+from stealthbox.pool.box import BoxError, session_key
 from stealthbox.pool.browser import Services, TaskBrowser, first_line
 from stealthbox.pool.pool import TaskPool
 from stealthbox.tasks.log import CALLER
@@ -43,7 +43,7 @@ class Smoke:
         sites = list(sites) or botcheck.smoke_sites()
         with self.lock:
             self.runs[smoke_id] = {"state": "running", "results": []}
-        self.pool.borrow(f"smoke_{smoke_id}", lambda browser: self._visit_all(smoke_id, sites, browser))
+        self.pool.borrow(session_key(f"smoke-{smoke_id}"), lambda browser: self._visit_all(smoke_id, sites, browser))
         return smoke_id
 
     def get(self, smoke_id: str) -> dict | None:

@@ -6,7 +6,7 @@ first message, that play against the local test sites as a model would.
     needs-input <nonce>       ask the caller which size; the answer finishes it
     remember <nonce>          remember a price; a later message replies with its working memory
     clock <nonce>             wait on a page whose clock ticks, until stopped; after a takeover it
-                              looks again and finishes
+                              looks again and finishes; a later message finishes at once
     until <path> <nonce>      wait on the ticking page until the file at <path> exists
     sign-in <nonce>           sign in to the members page (a cookie), reply done
     who <nonce>               read the members page and reply with who is signed in
@@ -101,6 +101,8 @@ class StackModel:
         return reply("Working memory: " + section(request.text, "Your working memory for this task:\n"))
 
     def clock(self, request, state, first, latest):
+        if latest != first:
+            return reply("Carried on from where it was.")
         if "/clock/" not in url_of(request):
             return self._open("/clock/")
         if TAKEN_OVER in request.text:
