@@ -186,7 +186,6 @@ setup() {
   APP_DIR=$(dirname "$(dirname "$real_path")")
   BOX_DIR=$APP_DIR/box
   HOME_DIR=${STEALTHBOX_HOME:-$HOME/.stealthbox2}
-  DATA_DIR=${STEALTHBOX_DATA_DIR:-$HOME_DIR/data}
   CONTAINER=${STEALTHBOX_CONTAINER:-stealthbox2}
   JOBS_DIR=$HOME_DIR/jobs
   APPLICATIONS_DIR=${STEALTHBOX_APPLICATIONS_DIR:-/Applications}
@@ -194,7 +193,13 @@ setup() {
   COMMAND_SECONDS=${STEALTHBOX_COMMAND_SECONDS:-25}
   TICK_SECONDS=${STEALTHBOX_TICK_SECONDS:-0.2}
   START_DEADLINE=$(($(now) + ${STEALTHBOX_START_SECONDS:-85}))
-  # compose.yml reads the data folder from here.
+  # The data folder, from the environment or box/.env as compose reads it; a leading ~/ is
+  # spelled out because compose does not expand it.
+  DATA_DIR=$(setting STEALTHBOX_DATA_DIR)
+  case $DATA_DIR in
+    '') DATA_DIR=$HOME_DIR/data ;;
+    \~/*) DATA_DIR=$HOME/${DATA_DIR#\~/} ;;
+  esac
   STEALTHBOX_DATA_DIR=$DATA_DIR
   export STEALTHBOX_DATA_DIR
   # OrbStack's docker command lives outside the usual PATH.

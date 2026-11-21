@@ -125,8 +125,8 @@ function Start-Detached([string]$name, [string]$command) {
     $log = Join-Path $script:JobsDirectory "$name.log"
     $status = Join-Path $script:JobsDirectory "$name.status"
     Remove-Item -Force -ErrorAction SilentlyContinue $status, (Join-Path $script:JobsDirectory "$name.pid")
-    $script = "$command *> '$log'; Set-Content -Path '$status' -Value `$LASTEXITCODE"
-    $process = Start-Process -FilePath powershell.exe -ArgumentList "-NoProfile -Command `"$script`"" -WindowStyle Hidden -PassThru
+    $commandLine = "$command *> '$log'; Set-Content -Path '$status' -Value `$LASTEXITCODE"
+    $process = Start-Process -FilePath powershell.exe -ArgumentList "-NoProfile -Command `"$commandLine`"" -WindowStyle Hidden -PassThru
     Set-Content -Path (Join-Path $script:JobsDirectory "$name.pid") -Value $process.Id
 }
 
@@ -356,7 +356,7 @@ function Start-Box {
     $launcherArguments += "--json"
     $output = (& powershell.exe @launcherArguments) -join "`n"
     $code = $LASTEXITCODE
-    try { $result = ConvertFrom-Json $output } catch { Stop-Failed "stealthbox start printed no result" "Run stealthbox start --json yourself and read what it says." }
+    try { $result = ConvertFrom-Json -InputObject $output -ErrorAction Stop } catch { Stop-Failed "stealthbox start printed no result" "Run stealthbox start --json yourself and read what it says." }
     # The launcher's one object, with the release and the command's path added to it.
     $combined = [ordered]@{}
     foreach ($property in $result.PSObject.Properties) { $combined[$property.Name] = $property.Value }
@@ -368,8 +368,7 @@ function Start-Box {
 
 function Install-Stealthbox([string[]]$arguments) {
     foreach ($argument in $arguments) {
-        if ($argument -ceq "--json") { $script:Json = $true }
-        else { Stop-Usage "the installer takes only --json, not $argument" "Run it without arguments." }
+        if ($argument -ceq "--json") { $script:Json = $true } else { Stop-Usage "the installer takes only --json, not $argument" "Run it without arguments." }
     }
     $script:HomeDirectory = if ($env:STEALTHBOX_HOME) { $env:STEALTHBOX_HOME } else { Join-Path $HOME ".stealthbox2" }
     $script:JobsDirectory = Join-Path $script:HomeDirectory "jobs"

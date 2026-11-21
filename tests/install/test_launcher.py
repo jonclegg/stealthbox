@@ -273,6 +273,18 @@ def test_the_settings_file_is_created_once_and_kept(installed):
     assert "secret" not in outcome.stdout + outcome.stderr
 
 
+def test_the_data_folder_can_be_set_in_the_settings_file_and_a_tilde_is_spelled_out(installed):
+    has_image(installed)
+    box = installed.app / "box"
+    box.mkdir(exist_ok=True)
+    (box / ".env").write_text("STEALTHBOX_DATA_DIR=~/elsewhere  # not the default\n")
+    installed.launcher("start", "--json")
+    assert docker_calls(installed, "compose", "up")[0]["env"]["STEALTHBOX_DATA_DIR"] == str(installed.home / "elsewhere")
+    assert (installed.home / "elsewhere").is_dir() and not (installed.home_dir / "data").exists()
+    outcome = installed.launcher("start", "--json", extra_environment={"STEALTHBOX_DATA_DIR": str(installed.root / "wins")})
+    assert (installed.root / "wins").is_dir(), outcome.stderr
+
+
 def test_the_box_is_not_recreated_when_it_is_already_running(installed):
     has_image(installed)
     installed.launcher("start", "--json")
@@ -398,6 +410,11 @@ def break_no_disk_space(sandbox):
     sandbox.script(docker={"pull": {"exit": 1, "stderr": "write /var/lib/docker/tmp/x: no space left on device"}})
 
 
+def break_no_disk_space_on_up(sandbox):
+    has_image(sandbox)
+    sandbox.script(docker={"compose up": {"exit": 1, "stderr": "failed to create task: no space left on device"}})
+
+
 NEEDS_STOPS = [
     ("no engine", break_engine_missing, 3, "docker", "OrbStack|Docker Engine"),
     ("engine not running, linux", break_engine_not_running_linux, 4, "user", "systemctl"),
@@ -408,6 +425,7 @@ NEEDS_STOPS = [
     ("windows containers", break_windows_containers, 4, "user", "Linux containers"),
     ("a port in use", break_port_in_use, 4, "user", "STEALTHBOX_API_PORT"),
     ("no disk space", break_no_disk_space, 4, "user", "disk space"),
+    ("no disk space starting", break_no_disk_space_on_up, 4, "user", "disk space"),
 ]
 
 

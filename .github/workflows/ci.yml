@@ -47,8 +47,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: ShellCheck the launcher and the installer
-        run: shellcheck -s sh bin/stealthbox install.sh
+      - name: ShellCheck the launcher, the installer and the clean-machine scripts
+        run: shellcheck -s sh bin/stealthbox install.sh tests/install/on-a-clean-machine/*.sh tests/install/on-a-clean-machine/machine/entrypoint.sh
       - name: Run them under dash and BusyBox ash as well as bash
         run: |
           sudo apt-get install -y -qq dash busybox >/dev/null

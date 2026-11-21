@@ -164,7 +164,9 @@ function Set-Up {
     $startSeconds = if ($env:STEALTHBOX_START_SECONDS) { [int]$env:STEALTHBOX_START_SECONDS } else { 85 }
     $script:Deadline = (Get-Date).AddSeconds($startSeconds)
     # compose.yml reads the data folder from here, and Windows has no HOME for it to fall back on.
-    if (-not $env:STEALTHBOX_DATA_DIR) { $env:STEALTHBOX_DATA_DIR = Join-Path $script:HomeDirectory "data" }
+    $dataDirectory = Get-Setting "STEALTHBOX_DATA_DIR"
+    if (-not $dataDirectory) { $dataDirectory = Join-Path $script:HomeDirectory "data" }
+    $env:STEALTHBOX_DATA_DIR = $dataDirectory
     New-Item -ItemType Directory -Force -Path $script:HomeDirectory | Out-Null
     $docker = Get-Command docker -CommandType Application -ErrorAction SilentlyContinue
     $script:Docker = if ($docker) { $docker.Source } else { $null }
@@ -297,7 +299,7 @@ function Wait-UntilReady {
             Stop-Failed "the box stopped right after it started: $log" "Run stealthbox start again; if it stops again tell the owner and send them this error."
         }
         $answer = Invoke-Limited @("exec", $script:Container, "stealthbox-client", "status", "--json") $script:CommandSeconds
-        try { $status = ConvertFrom-Json $answer.Output } catch { $status = $null }
+        try { $status = ConvertFrom-Json -InputObject $answer.Output -ErrorAction Stop } catch { $status = $null }
         if ($status -and $status.ready -eq $true) { return $status }
         if ((Get-SecondsLeft) -le 0) { return $null }
         Start-Sleep -Seconds $script:PollSeconds
@@ -404,7 +406,7 @@ function Send-ToBox([string[]]$arguments) {
 }
 
 function Show-Help {
-    [Console]::Out.WriteLine(@"
+    $text = @"
 Usage: stealthbox <command> [--json]
 
 Run here, on the host:
@@ -415,7 +417,8 @@ Run here, on the host:
 Every other command goes into the box, to the client: run ``stealthbox help`` for the list.
 With --json the command prints exactly one JSON object.
 Exit codes: 0 ok, 1 failed, 2 wrong usage, 3 this computer needs a container engine, 4 the owner must do something.
-"@)
+"@
+    [Console]::Out.WriteLine($text)
 }
 
 function Invoke-Stealthbox([string[]]$arguments) {
@@ -425,8 +428,7 @@ function Invoke-Stealthbox([string[]]$arguments) {
     if ($command -ceq "start" -or $command -ceq "stop" -or $command -ceq "update") {
         foreach ($argument in $arguments[1..($arguments.Count)]) {
             if ($null -eq $argument) { continue }
-            if ($argument -ceq "--json") { $script:Json = $true }
-            else { Stop-With $ExitUsage "" "wrong usage: $command takes only --json, not $argument" "stealthbox --help" }
+            if ($argument -ceq "--json") { $script:Json = $true } else { Stop-With $ExitUsage "" "wrong usage: $command takes only --json, not $argument" "stealthbox --help" }
         }
         Set-Up
         switch ($command) {

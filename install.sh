@@ -253,7 +253,8 @@ preflight() {
   esac
   case "$(uname -m)" in
     x86_64|amd64|aarch64|arm64) ;;
-    *) fail "Stealthbox supports amd64 (x86_64) and arm64 (aarch64), and this computer is $(uname -m)" "" ;;
+    *) fail "Stealthbox supports amd64 (x86_64) and arm64 (aarch64), and this computer is $(uname -m)" \
+      "Nothing to do here: Stealthbox has no build for this processor." ;;
   esac
   for tool in curl tar mktemp; do
     command -v "$tool" >/dev/null 2>&1 || needs_user "this installer needs $tool, which is not installed" \
