@@ -12,7 +12,7 @@ from aiohttp import web
 from stealthbox.api.context import CONTEXT, Context
 from stealthbox.api.links import Link
 
-SITE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+SITE = re.compile(r"\A[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+\Z")
 
 # Who a request came from, after its credential was checked.
 TOKEN, DEVICE, ANYONE, LINK = "token", "device", "anyone", "link"

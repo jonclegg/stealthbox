@@ -154,8 +154,9 @@ class TaskPool:
 
     def viewer(self, task_id: str) -> str | None:
         """The unix socket the task's screen is served on; the browser is opened first if the task has
-        none, unless the task is closed. Counts a watcher until `viewer_closed`. Blocks while
-        the browser opens: the API calls it off its event loop."""
+        none, unless the task is closed. Counts a watcher until `viewer_closed` when it returns a
+        socket, and none when it returns None. Blocks while the browser opens: the API calls it
+        off its event loop."""
         key = session_key(task_id)
         use = self._memory_use()
         with self.lock:
@@ -180,9 +181,12 @@ class TaskPool:
         while time.monotonic() < deadline:
             with self.lock:
                 browser = self.browsers.get(key)
-            if browser is not None and not browser.closing and browser.opened.is_set():
+            # Read once: its connection can drop between two reads, and a view answered with
+            # no socket must not stay counted as a watcher.
+            screen = browser.screen_socket if browser is not None and not browser.closing else None
+            if screen is not None:
                 browser.put(AWAKE)
-                return browser.screen_socket
+                return screen
             time.sleep(VIEWER_POLL_SECONDS)
         with self.lock:
             self._unwatch(key)

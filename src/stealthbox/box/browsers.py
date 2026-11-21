@@ -45,8 +45,9 @@ logger = logging.getLogger("stealthbox.box")
 
 MAIN = "main"
 # A task's browser is s_<task id>; a smoke test's has a dot, which no task id has.
-TASK_KEY = re.compile(r"^s_[A-Za-z0-9_.-]{1,120}$")
-SEED = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+# \Z, not $: $ matches before a final newline, which would go into a folder's name.
+TASK_KEY = re.compile(r"\As_[A-Za-z0-9_.-]{1,120}\Z")
+SEED = re.compile(r"\A[A-Za-z0-9_-]{1,128}\Z")
 SEED_FILE = ".stealthbox-seed"
 BASE_CDP_PORT = 5100
 RECORD = "browsers.json"

@@ -28,8 +28,8 @@ class Pool(Protocol):
     def viewer(self, task_id: str) -> str | None:
         """The unix socket of the RFB server showing the task's browser, opening the
         browser if the task has none; None when no browser can be opened right now.
-        Blocks while it opens. A watcher counts until `viewer_closed`: a watched task
-        keeps its browser."""
+        Blocks while it opens. A socket answered counts a watcher until `viewer_closed` (a
+        watched task keeps its browser); None counts none."""
         ...
 
     def viewer_closed(self, task_id: str) -> None:

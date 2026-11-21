@@ -250,6 +250,31 @@ def test_a_watched_task_keeps_its_browser_until_the_view_ends_and_its_idle_time_
     assert world.browser("task-one").closing
 
 
+def test_a_connection_that_drops_as_a_view_opens_leaves_no_watcher(tmp_path, monkeypatch):
+    """Open when the view looked, its connection gone when it read the screen's socket: the
+    view is refused and the task is not counted as watched for ever."""
+    world = World(tmp_path, browser_open_seconds=0.3)
+    world.task("task-one", state="stopped")
+    monkeypatch.setattr(FakeBrowser, "screen_socket", property(lambda self: None))
+    assert world.pool.viewer("task-one") is None
+    assert not world.pool.watched("s_task-one")
+
+
+def test_a_view_waits_out_a_connection_that_comes_back(tmp_path, monkeypatch):
+    world = World(tmp_path, browser_open_seconds=5)
+    world.task("task-one", state="stopped")
+    reads = []
+
+    def socket(self):
+        reads.append(1)
+        return None if len(reads) == 1 else "/run/stealthbox/screens/100"
+    monkeypatch.setattr(FakeBrowser, "screen_socket", property(socket))
+    assert world.pool.viewer("task-one") == "/run/stealthbox/screens/100"
+    assert world.pool.watched("s_task-one")
+    world.pool.viewer_closed("task-one")
+    assert not world.pool.watched("s_task-one")
+
+
 def test_a_run_counts_as_use_until_it_ends(world):
     world.task("task-one")
     world.browser("task-one").working = True

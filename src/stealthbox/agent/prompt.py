@@ -31,7 +31,7 @@ class Situation:
 
     message: str
     sender: str                         # CALLER or USER
-    today: str                          # the box's date, as words: "Saturday 21 November 2026"
+    today: str                          # the browser's date, as words: "Saturday 21 November 2026"
     conversation: list[dict]            # the task's log entries before this message
     notebook: str                       # Notebook.context_for the site the page is on
     memory: list[str]                   # remembered on earlier messages, then this one's, then notices
@@ -150,8 +150,9 @@ def rules() -> str:
         "Never invent a username, password or personal detail the conversation does not give you: ask "
         "(\"needs_input\"). A bot check you cannot clear is \"needs_user\": reply with `text` saying exactly "
         "what they need to do. They do it in the console, then tell you to carry on.\n"
-        "A JavaScript dialog (an alert, a confirm, a prompt) is answered by Stealthbox at once, and the step "
-        "log says what it asked.\n"
+        "A JavaScript dialog (an alert, a confirm, a prompt) your action opens is answered by Stealthbox at "
+        "once, and the step log says what it asked. One that opened while you were not acting is dismissed, "
+        "and you are told.\n"
         "For several items from a list (the first three results, every order), `read` the list once, "
         "`remember` each item's URL, then `goto` them one by one; going back to a results page is slow and "
         "loses your place.\n"

@@ -13,7 +13,6 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse
 
 import stealthbox_botcheck as botcheck
 from patchright.sync_api import Error as PlaywrightError
@@ -22,8 +21,8 @@ from patchright.sync_api import TimeoutError as PlaywrightTimeout
 
 from stealthbox.agent import images, input, search, secrets, selects
 from stealthbox.agent.page import (
-    URL_SHOWN, Scan, Tabs, Watchdog, Watcher, address_refusal, cdp, facts, focused_field, page_url, read_page, script,
-    site_of, target_id,
+    URL_SHOWN, AddressRefused, Scan, Tabs, Watchdog, Watcher, cdp, facts, focused_field, page_url, read_page, script,
+    site_of, target_id, web_address,
 )
 from stealthbox.agent.progress import Taken
 from stealthbox.agent.types import Cursor
@@ -306,17 +305,11 @@ def web_search(run: Run, decision: Decision) -> str:
 def open_target(text: str, allow_local_sites: bool) -> tuple[str, str, str | None]:
     """What `open` enters: the site, its front page on the host `text` names (www kept: some
     sites answer only there), and the page to load once in when `text` names one. Only a web
-    address (page.address_refusal)."""
+    address (page.web_address)."""
     text = text.strip()
-    url = text if "://" in text else f"https://{text}"
-    parsed = urlparse(url)
-    if not parsed.hostname:
-        raise ValueError(f"open needs a domain or a URL, not {text!r}")
-    refusal = address_refusal(url, allow_local_sites)
-    if refusal:
-        raise ValueError(refusal)
-    deep = parsed.path not in ("", "/") or parsed.query
-    return site_of(url), f"{parsed.scheme}://{parsed.netloc}/", (url if deep else None)
+    address = web_address(text if "://" in text else f"https://{text}", allow_local_sites)
+    deep = address.rest.split("#")[0] not in ("", "/")
+    return address.site, address.front_page, (address.front_page.removesuffix("/") + address.rest if deep else None)
 
 
 def open_site(run: Run, decision: Decision) -> str:
@@ -350,11 +343,12 @@ def open_site(run: Run, decision: Decision) -> str:
 
 def goto(run: Run, decision: Decision) -> str:
     text = decision.text.strip()
-    refusal = address_refusal(text, run.job.config.allow_local_sites)
-    if refusal:
+    try:
+        address = web_address(text, run.job.config.allow_local_sites)
+    except AddressRefused as refusal:
         return f"goto refused: {refusal}"
-    if site_of(text) != site_of(page_url(run.page)):
-        return f"goto refused: {site_of(text) or text} is not the site you are on; enter it with open first"
+    if address.site != site_of(page_url(run.page)):
+        return f"goto refused: {address.site} is not the site you are on; enter it with open first"
     seconds = run.job.config.load_seconds
     return f"goto {text}" + _loaded(run, lambda: run.page.goto(text, wait_until="domcontentloaded",
                                                                 timeout=seconds * 1000), seconds)

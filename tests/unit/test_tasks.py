@@ -55,10 +55,20 @@ def test_the_same_id_with_another_message_is_refused(store):
         store.create("task-one", "Buy it", CALLER)
 
 
-@pytest.mark.parametrize("task_id", ["short", "has space", "x" * 65, "../../etc", ""])
+@pytest.mark.parametrize("task_id", ["short", "has space", "x" * 65, "../../etc", "", "task-one\n"])
 def test_a_bad_task_id_is_refused(store, task_id):
+    """A trailing newline too: the file system takes it into the folder's name."""
     with pytest.raises(Refused, match="task id"):
         store.create(task_id, "Find the price", CALLER)
+
+
+@pytest.mark.parametrize("message_id", ["message-1\n", "short"])
+def test_a_bad_message_id_is_refused(store, message_id):
+    store.create("task-one", "Find the price", CALLER)
+    with pytest.raises(Refused, match="message id"):
+        store.message("task-one", message_id, "hello", CALLER)
+    with pytest.raises(Refused, match="message id"):
+        store.create("task-two", "Find the price", CALLER, message_id=message_id)
 
 
 @pytest.mark.parametrize("text", ["", "   ", None])

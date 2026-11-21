@@ -10,7 +10,7 @@ Candidates come from everything a gallery uses to hold a photo before it is show
 links straight to image files. Each comes from the browser itself: the bytes it already
 loaded, read through CDP, and the ones it has not loaded yet loaded by the page as images,
 so the site sees its own visitor's browser and nothing else. Never this computer or its
-network (page.address_refusal): a page chooses these addresses. Each is kept only if it
+network (page.web_address): a page chooses these addresses. Each is kept only if it
 decodes to a real photo size. The same photo at several sizes is kept once, at its largest.
 
 Some pages never put the real photos in the DOM. A car seller draws its gallery on a
@@ -36,7 +36,7 @@ from urllib.parse import urlparse
 from patchright.sync_api import Error as PlaywrightError
 from patchright.sync_api import Page
 
-from stealthbox.agent.page import address_refusal, cdp, script
+from stealthbox.agent.page import AddressRefused, cdp, script, web_address
 from stealthbox.config import Config
 
 MIN_WIDTH = 400
@@ -113,11 +113,19 @@ def _loaded_image(page: Page, frame_id: str, url: str) -> bytes | None:
     return base64.b64decode(content["content"]) if content["base64Encoded"] else content["content"].encode()
 
 
+def _loadable(url: str, allow_local_sites: bool) -> bool:
+    try:
+        web_address(url, allow_local_sites)
+    except AddressRefused:
+        return False
+    return True
+
+
 def save_images(page: Page, folder: Path, config: Config, x: int | None = None, y: int | None = None) -> list[str]:
     """Save the item's photos on `page` into `folder`. Returns the file names."""
     found = page.evaluate(script("harvest_images"), [x, y, GALLERY_IMAGES])
     urls = [url for url in found["urls"][:config.image_candidates]
-            if not PLACEHOLDER.search(url) and address_refusal(url, config.allow_local_sites) is None]
+            if not PLACEHOLDER.search(url) and _loadable(url, config.allow_local_sites)]
     # The Page domain on our own session, for its resource reads (a page cannot see it), and
     # off again after, so the session is not sent the page's events from then on.
     cdp(page, "Page.enable")

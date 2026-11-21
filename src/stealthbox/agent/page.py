@@ -26,19 +26,26 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import stealthbox_botcheck as botcheck
-from patchright.sync_api import BrowserContext, Dialog, Download, ElementHandle, Frame, Page
+from patchright.sync_api import Browser, BrowserContext, Dialog, Download, ElementHandle, Frame, Page
 from patchright.sync_api import Error as PlaywrightError
 
+from stealthbox.agent.types import Controls
 from stealthbox.config import Config
 
 # Interactive elements the model is shown, plus challenge wrappers by id.
 HINT_SELECTOR = ("button, a[href], input:not([type=hidden]), select, textarea, "
                  "[role=button], [role=link], [role=combobox], " + botcheck.HINT_SELECTOR)
 URL_SHOWN = 80
+DIALOG_SHOWN = 200
 # Names that only ever mean this computer or its network: mDNS, Docker's and OrbStack's
 # names for the host and its containers, home routers.
 LOCAL_NAME_ENDINGS = (".localhost", ".local", ".internal", ".home.arpa", ".lan")
 WEB_SCHEMES = ("http", "https")
+URL_SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*):")
+# http or https, a host of ASCII letters, digits, dots and hyphens, maybe a port, then the end
+# or the path, query or fragment. ASCII only: under IGNORECASE alone [a-z] matches the Kelvin
+# sign, which Chrome reads as k.
+PLAIN_WEB_ADDRESS = re.compile(r"(https?)://(([a-z0-9.-]+)(?::[0-9]+)?)(?=[/?#]|\Z)", re.ASCII | re.IGNORECASE)
 
 logger = logging.getLogger("stealthbox.agent")
 
@@ -56,41 +63,75 @@ def site_of(url: str) -> str:
     return (parsed.hostname or "").lower().removeprefix("www.")
 
 
-def address_refusal(url: str, allow_local_sites: bool) -> str | None:
-    """Why the browser must not load `url` for the model, or None. Only the web: http and https
-    to a public host. Never another scheme (file:, chrome:, javascript:), and never this computer
-    or its network: the box's control server, the API, the owner's router and the cloud's
-    metadata address are all a URL away, and a page can talk the model into asking for one.
-    The host is judged as written, as Chrome reads it (0x7f.1 is 127.0.0.1), never looked up:
-    a lookup from here would show a site's name server a second address."""
-    try:  # the model's text: a bracketed host that is no IPv6 address raises
-        parsed = urlparse(url)
-        host = (parsed.hostname or "").lower().rstrip(".")
-        address = _ip_address(host) if host else None
-    except ValueError:
-        return f"{url[:URL_SHOWN]!r} is not an address"
-    if parsed.scheme.lower() not in WEB_SCHEMES:
-        return f"only http and https addresses are opened, not {parsed.scheme or url[:40]!r}"
-    if not host:
-        return "the address names no host"
-    if allow_local_sites:
-        return None
-    if address is not None:
-        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-            address = address.ipv4_mapped
-        return None if address.is_global else f"{host} is an address on this computer or its network"
+class AddressRefused(ValueError):
+    """Why the browser must not load an address for the model."""
+
+
+@dataclass(frozen=True)
+class WebAddress:
+    """An address the browser may load for the model, read exactly as Chrome reads it."""
+
+    scheme: str         # http or https, lower case
+    authority: str      # the host and port as written
+    host: str           # lower case, without a trailing dot
+    rest: str           # the path, query and fragment as written
+
+    @property
+    def site(self) -> str:
+        return self.host.removeprefix("www.")
+
+    @property
+    def front_page(self) -> str:
+        return f"{self.scheme}://{self.authority}/"
+
+
+def web_address(url: str, allow_local_sites: bool) -> WebAddress:
+    """`url` as an address the browser may load for the model, or AddressRefused. Only the
+    web: http and https to a public host. Never another scheme (file:, chrome:, javascript:),
+    and never this computer or its network: the box's control server, the API, the owner's
+    router and the cloud's metadata address are all a URL away, and a page can talk the model
+    into asking for one.
+
+    Between the scheme and the path only a plain host and port are taken. Python and Chrome
+    read anything else differently: Chrome takes `\\` for `/`, decodes `%31`, maps fullwidth
+    digits to ASCII and drops userinfo, so `http://127.0.0.1:9222\\@example.com/` is
+    example.com to urlparse and 127.0.0.1 to Chrome. A plain host is judged as Chrome reads it
+    (0x7f.1 is 127.0.0.1), never looked up: a lookup from here would show a site's name
+    server a second address."""
+    scheme = URL_SCHEME.match(url)
+    if scheme and scheme.group(1).lower() not in WEB_SCHEMES:
+        raise AddressRefused(f"only http and https addresses are opened, not {scheme.group(1)!r}")
+    plain = PLAIN_WEB_ADDRESS.match(url)
+    if plain is None:
+        raise AddressRefused(f"{url[:URL_SHOWN]!r} is not written plainly (http:// or https://, then a host of "
+                             f"letters, digits, dots and hyphens, maybe :port, then the path): write the plain "
+                             f"address, or use search")
+    address = WebAddress(scheme=plain.group(1).lower(), authority=plain.group(2),
+                         host=plain.group(3).lower().rstrip("."), rest=url[plain.end():])
+    if not address.host:
+        raise AddressRefused("the address names no host")
+    if not allow_local_sites:
+        refusal = _local_refusal(address.host)
+        if refusal:
+            raise AddressRefused(refusal)
+    return address
+
+
+def _local_refusal(host: str) -> str | None:
+    """Why a plain host is this computer or its network, or None."""
+    number = _ip_address(host)
+    if number is not None:
+        return None if number.is_global else f"{host} is an address on this computer or its network"
     if "." not in host or host.endswith(LOCAL_NAME_ENDINGS) or host == "localhost" \
             or host == socket.gethostname().lower().rstrip("."):
         return f"{host} is a name on this computer or its network"
     return None
 
 
-def _ip_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
-    """The IP address a URL's host is, read as a browser reads it, or None for a name."""
-    if ":" in host:
-        return ipaddress.IPv6Address(host.strip("[]"))
-    # The WHATWG URL rules: a host whose last label is a number is an IPv4 address of one to
-    # four numbers, each decimal, 0x hex or 0 octal, the last filling the bytes left.
+def _ip_address(host: str) -> ipaddress.IPv4Address | None:
+    """The IPv4 address a plain host is, read as a browser reads it, or None for a name.
+    The WHATWG URL rules: a host whose last label is a number is an IPv4 address of one to
+    four numbers, each decimal, 0x hex or 0 octal, the last filling the bytes left."""
     labels = host.split(".")
     numbers = [_url_number(label) for label in labels]
     if numbers[-1] is None or None in numbers or len(numbers) > 4:
@@ -150,7 +191,9 @@ def page_url(page: Page) -> str:
 
 
 def facts(page: Page) -> dict:
-    """{width, height, ratio, platform, visibility, now}: the viewport and what input needs."""
+    """{width, height, ratio, platform, visibility, now, today}: the viewport, what input needs
+    and the browser's local date as [year, month, day]. Read in Patchright's isolated world
+    (its evaluate's default), so the page sees none of it."""
     return page.evaluate(script("page_facts"))
 
 
@@ -327,19 +370,34 @@ def focused_field(page: Page) -> tuple[ElementHandle, dict] | None:
 
 # ---------------------------------------------------------------- downloads and dialogs
 
+def deliver_events(browser: Browser) -> None:
+    """One round trip to the browser. Sync Patchright reads what its driver sends only during
+    a call of its own, and the driver answers in order, so the round trip hands this thread
+    every event sent before it: a dialog is then seen about when it opened, not at the
+    agent's next call."""
+    try:
+        browser.new_browser_cdp_session().detach()
+    except ValueError as error:
+        # Patchright's detach races its own bookkeeping when the browser drops the session
+        # first ("list.remove(x): x not in list", 2026-11-14). The round trip was made.
+        logger.info("A round trip to the browser: %s", error)
+
+
 class Watcher:
     """Collects what the pages of the contexts it watches start on their own: downloads, and
     JavaScript dialogs (alert, confirm, prompt, beforeunload).
 
-    A dialog is the agent's to answer only while it is acting (`acting()`): then it is answered
-    at once, so a page never waits on one, and the model is told. While the task waits on
-    someone or the user has taken over, it is left on screen for the person; with no listener
-    at all the driver would dismiss it. One the person has not answered when the agent acts
-    again is answered then (`answer_held`): an open dialog blocks every script in its page.
-    One watcher serves a browser across its runs, so a dialog between runs is held too."""
+    A dialog is the agent's to answer only while it acts: from `take_back` (a run starts or a
+    takeover ends) to `let_go` (the run ends or the user takes over), and not while the user
+    has taken over. Then it is answered at once, so a page never waits on one, and the model is
+    told: the model clicked what asked. Any other dialog is left on screen for the person; with
+    no listener at all the driver would dismiss it. One the person has not answered when the
+    agent takes the browser back is dismissed, never accepted (a confirm left open may be
+    "Pay $480?"), and the model is told so it can do the action again: an open dialog blocks
+    every script in its page. One watcher serves a browser across its runs."""
 
-    def __init__(self, acting: Callable[[], bool]) -> None:
-        self.acting = acting
+    def __init__(self) -> None:
+        self.controls: Controls | None = None    # the run's, while the agent has the browser
         self.downloads: list[Download] = []
         self.dialogs: list[str] = []
         self.held: list[Dialog] = []
@@ -360,6 +418,9 @@ class Watcher:
     def _download(self, download: Download) -> None:
         self.downloads.append(download)
 
+    def acting(self) -> bool:
+        return self.controls is not None and not self.controls.paused
+
     def _dialog(self, dialog: Dialog) -> None:
         if not self.acting():
             logger.info("A %s dialog opened; it is left for the person", dialog.type)
@@ -367,18 +428,27 @@ class Watcher:
             return
         self._answer(dialog)
 
-    def answer_held(self) -> None:
-        """The agent acts again: answer the dialogs left for the person that are still open."""
+    def take_back(self, page: Page, controls: Controls) -> list[str]:
+        """The agent takes the browser (a run starts, or a takeover ends): a line for the model
+        on each dialog that opened while it did not have it and was dismissed now. The round
+        trip first hands over the events of dialogs that opened while the person had it."""
+        deliver_events(page.context.browser)
         held, self.held = self.held, []
-        for dialog in held:
-            self._answer(dialog)
+        lines = [self._dismiss(dialog) for dialog in held]
+        self.controls = controls
+        return lines
+
+    def let_go(self) -> None:
+        """The run ends or the user takes over. What the run was told is its own: a line left
+        untaken is not shown to the next run as news."""
+        self.controls = None
+        self.dialogs = []
 
     def _answer(self, dialog: Dialog) -> None:
-        message = " ".join(dialog.message.split())[:200]
+        message = _dialog_message(dialog)
         if dialog.type == "alert":
             line = f"the page showed an alert: {message!r}; Stealthbox closed it"
         elif dialog.type == "confirm":
-            # The model clicked what asked: answering yes is what it meant.
             line = f"the page asked {message!r} in a confirm dialog; Stealthbox answered OK"
         elif dialog.type == "prompt":
             line = (f"the page asked {message!r} in a prompt dialog; Stealthbox answered with its "
@@ -387,13 +457,29 @@ class Watcher:
             line = "the page asked whether to leave it (changes may not be saved); Stealthbox left it"
         try:
             dialog.accept(dialog.default_value if dialog.type == "prompt" else None)
-        except PlaywrightError:  # the person answered it while it was theirs, or the page closed
+        except PlaywrightError:  # the person answered it in the console, or the page closed
             line = f"the page's {dialog.type} dialog {message!r} was answered by the user or closed with its page"
         self.dialogs.append(line)
+
+    def _dismiss(self, dialog: Dialog) -> str:
+        message = _dialog_message(dialog)
+        try:
+            dialog.dismiss()
+        except PlaywrightError:  # the person answered it while it was theirs, or the page closed
+            return f"a {dialog.type} dialog the page opened while you were not acting, {message!r}, was answered " \
+                   f"by the user or closed with its page"
+        return (f"a {dialog.type} dialog the page opened while you were not acting, {message!r}, was dismissed "
+                f"(cancelled), not answered OK: if the task still needs what it asked, do that again")
 
     def take_dialogs(self) -> list[str]:
         lines, self.dialogs = self.dialogs, []
         return lines
+
+
+def _dialog_message(dialog: Dialog) -> str:
+    if dialog.type == "beforeunload":
+        return "leave the page? changes may not be saved"
+    return " ".join(dialog.message.split())[:DIALOG_SHOWN]
 
 
 def unique_file_name(folder: Path, name: str) -> str:

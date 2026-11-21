@@ -17,6 +17,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Protocol
 
 from patchright.sync_api import Browser, BrowserContext, Page, Playwright, sync_playwright
@@ -24,7 +25,7 @@ from patchright.sync_api import Error as PlaywrightError
 
 from stealthbox.agent.loop import Job, first_line, work
 from stealthbox.agent.notebook import Notebook
-from stealthbox.agent.page import Watcher, page_url, site_of
+from stealthbox.agent.page import Watcher, deliver_events, page_url, site_of
 from stealthbox.agent.types import ASK_CALLER, ASK_USER, CANCELLED, DONE, FAILED, Controls, Model, Outcome
 from stealthbox.config import Config
 from stealthbox.data import Data
@@ -40,6 +41,8 @@ BLANK = ("", "about:blank")
 NEW_TAB = ("This task's browser was closed since its last message (it sat idle, or Stealthbox restarted), so "
            "this message starts in a new tab: the pages open before are gone. Sign-ins made then are kept.")
 INTERNAL_ERROR = "Stealthbox hit an internal error, so this stopped here. Its log has the details."
+FILES_NOT_HANDED_OVER = ("This task's files could not be handed to the owner of the data folder, so on the computer "
+                         "running Stealthbox only an administrator may be able to open them")
 OBSERVED_TEXT_CHARACTERS = 5000
 # A domain written in a message: labels, a dot, letters for the top level; with a scheme
 # and path or without ("Open shop.example and ...", "https://www.shop.example/us/en/").
@@ -156,7 +159,7 @@ class TaskBrowser:
         self.awake: bool | None = None       # what the box was last told
         self.entered: tuple[str, float] | None = None   # the site the run's last `open` entered, and when
         # Across runs, so a dialog the page raises while the task waits on someone is held for them.
-        self.watcher = Watcher(self._acting)
+        self.watcher = Watcher()
         self.thread = threading.Thread(target=self._main, name=f"browser-{key}", daemon=True)
 
     # What other threads do
@@ -177,11 +180,6 @@ class TaskBrowser:
         a browser whose connection has gone, which the box may have closed since."""
         opened = self.box_browser
         return opened.rfb_socket if opened is not None and self.opened.is_set() else None
-
-    def _acting(self) -> bool:
-        """Whether the agent is working this browser: a run, not taken over by the user."""
-        controls = self.controls
-        return controls is not None and not controls.paused
 
     def stop_run(self) -> None:
         controls = self.controls
@@ -253,7 +251,7 @@ class TaskBrowser:
         if self.connection is None:
             return
         try:
-            self._round_trip()
+            deliver_events(self.connection)
         except PlaywrightError as error:
             self._drop_connection()
             if not self._kept_for_someone():
@@ -273,14 +271,6 @@ class TaskBrowser:
         return self.owner.watched(self.key) or (
             self.task_id is not None and self.services.store.state(self.task_id).state == WAITING)
 
-    def _round_trip(self) -> None:
-        try:
-            self.connection.new_browser_cdp_session().detach()
-        except ValueError as error:
-            # Patchright's detach races its own bookkeeping when the browser drops the session
-            # first ("list.remove(x): x not in list", 2026-11-14). The round trip was made.
-            logger.info("Browser %s: %s", self.key, error)
-
     def _drop_connection(self) -> None:
         connection, self.connection = self.connection, None
         self.opened.clear()
@@ -297,7 +287,7 @@ class TaskBrowser:
         browser opens on the egress of `site`."""
         if self.connection is not None:
             try:
-                self._round_trip()
+                deliver_events(self.connection)
             except PlaywrightError:
                 self._drop_connection()
         if self.connection is None:
@@ -450,6 +440,9 @@ class TaskBrowser:
             outcome = self.work_message(job)
             if self.shutting_down and outcome.kind == CANCELLED:
                 return  # the API is stopping: at its next start the run reads as interrupted
+            refused = services.data.hand_to_owner(PurePosixPath("tasks", task_id, "files"))
+            if refused is not None:
+                store.note(task_id, f"{FILES_NOT_HANDED_OVER}: {refused}.")
             report(store, task_id, message, outcome, services.console_link)
             self.page = self.surface.page
             self._report_egress(outcome)
@@ -511,8 +504,9 @@ class TaskBrowser:
     def _report_egress(self, outcome: Outcome) -> None:
         """What the page of the site the run entered shows, to the box's egress table, which
         moves the site to the other egress when a block settles it. Only while the run's page
-        is still on that site."""
-        if self.entered is None or self.page is None or self.page.is_closed():
+        is still on that site, and not past a dialog left for the person: it blocks every
+        script in its page."""
+        if self.entered is None or self.page is None or self.page.is_closed() or self.watcher.held:
             return
         site, since = self.entered
         try:

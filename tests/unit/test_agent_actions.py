@@ -112,7 +112,7 @@ def test_open_enters_the_front_page_then_the_page_named(text, expected):
 
 
 def test_open_needs_a_domain():
-    with pytest.raises(ValueError, match="open needs a domain"):
+    with pytest.raises(ValueError, match="write the plain address, or use search"):
         open_target("https://", allow_local_sites=True)
 
 

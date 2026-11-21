@@ -156,3 +156,9 @@ def test_a_hidden_tab_brought_to_the_front_is_painted_before_it_is_grabbed(grabb
     ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data")).screenshot()
     bring, wait, region = grabbed
     assert bring == "bring to front" and 400 <= wait <= 800 and region["width"] == 1920
+
+
+def test_the_wait_for_a_restored_window_is_the_configs(grabbed):
+    page = MinimizedWindow(grabbed)
+    ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data", window_restore_seconds=(1.0, 1.0))).screenshot()
+    assert grabbed[1] == 1000

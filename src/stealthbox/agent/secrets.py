@@ -28,7 +28,6 @@ LOGIN_NEW_PASSWORD = "{login.new_password}"
 # A username a person gave is one of these, whole: an email address, a handle, a word. The
 # dots and @ inside keep united.com one token, so "united" is not in it.
 USERNAME_TOKEN = re.compile(r"[\w.@+-]+")
-USERNAME_MIN_LENGTH = 3
 
 
 def types_into_password(run: Run, decision: Decision) -> bool:
@@ -90,10 +89,11 @@ def _type_login(run: Run, placeholder: str) -> str:
     return f"type {placeholder} (the {site} login saved in Stealthbox)"
 
 
-def named_in(messages: list[str], username: str) -> bool:
+def named_in(messages: list[str], username: str, shortest: int) -> bool:
     """Whether one of `messages` gives `username` whole, as a token of its own, and it is long
-    enough to be one: "a" or "den" is in nearly every message."""
-    if len(username) < USERNAME_MIN_LENGTH:
+    enough to be one (`shortest`, Config.username_min_length): "a" or "den" is in nearly every
+    message."""
+    if len(username) < shortest:
         return False
     wanted = username.lower()
     return any(token.strip(".").lower() == wanted for message in messages for token in USERNAME_TOKEN.findall(message))
@@ -105,7 +105,7 @@ def _asked_by_a_person(run: Run, username: str) -> bool:
     message asked for. What Stealthbox said, or a page, does not count."""
     messages = [run.job.message] + [entry["text"] for entry in run.job.conversation
                                     if entry["kind"] == "message" and entry["from"] in (CALLER, USER)]
-    return named_in(messages, username)
+    return named_in(messages, username, run.job.config.username_min_length)
 
 
 def _new_login_site(run: Run, url: str) -> str:

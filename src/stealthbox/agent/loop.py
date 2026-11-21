@@ -8,6 +8,7 @@ model (one message, no history), act, record the step.
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import logging
 import time
 from collections.abc import Callable
@@ -23,7 +24,8 @@ from stealthbox.agent.actions import BY_NAME, KEPT_ASIDE, REPLY, Decision, Run, 
 from stealthbox.agent.model import parse_answer
 from stealthbox.agent.notebook import Notebook, note_site, reflect
 from stealthbox.agent.page import (
-    Scan, Tabs, Watchdog, Watcher, cdp, facts, page_url, save_downloads, scan, script, site_of, target_id, zoom,
+    Scan, Tabs, Watchdog, Watcher, cdp, deliver_events, facts, page_url, save_downloads, scan, script, site_of,
+    target_id, zoom,
 )
 from stealthbox.agent.progress import Screens, Taken
 from stealthbox.agent.types import (
@@ -53,7 +55,7 @@ REPEATED = (" (the same action at the same place as your last two steps, on the 
             "working, so do something different)")
 THINKING_CHARACTERS = 4000
 ERROR_CHARACTERS = 200
-# The date the prompt gives, in the box's own timezone.
+# The date the prompt gives: the browser's, whose timezone is the exit address's, not the box's.
 TODAY = "%A %d %B %Y"
 # Steps whose page navigated under a call: tried again, as a closed tab is replaced.
 NAVIGATED = ("Execution context was destroyed", "navigat")
@@ -75,7 +77,7 @@ class Job:
     remembered: list[str]               # what the model kept with `remember` on earlier messages
     page: Page                          # the tab to start in (Patchright, sync API)
     # The browser's downloads and dialogs, kept by whoever holds the browser across its runs
-    # (a dialog between runs is held for the person until the agent acts again).
+    # (a dialog between runs is left for the person; the agent dismisses it when it starts).
     watcher: Watcher
     surface: Surface
     model: Model
@@ -100,14 +102,14 @@ def work(job: Job) -> Outcome:
     for name in ("shots", "files"):
         (job.folder / name).mkdir(mode=0o700, parents=True, exist_ok=True)
     job.watcher.watch(job.page.context)
-    # Left for the person while nobody was acting; the agent acts now.
-    job.watcher.answer_held()
+    dismissed = job.watcher.take_back(job.page, job.controls)
     watchdog = Watchdog(job.close_tab, job.config.watchdog_seconds)
     run = Run(job=job, page=job.page, watcher=job.watcher, watchdog=watchdog, tabs=Tabs(job.page, watchdog))
     try:
-        outcome = _steps(run)
+        outcome = _steps(run, dismissed)
     finally:
         watchdog.stop()
+        job.watcher.let_go()
     return _finish(run, outcome)
 
 
@@ -118,21 +120,26 @@ def _outcome(run: Run, kind: str, text: str, why: str | None = None) -> Outcome:
                    site=site_of(url) or None, remembered=tuple(run.memory), checked_sites=tuple(checked))
 
 
-def _steps(run: Run) -> Outcome:
+def _steps(run: Run, notices: list[str]) -> Outcome:
+    """`notices`: what the model is told on every step from here on."""
     job = run.job
     screens = Screens()
-    notices: list[str] = []
     first = StepsFile(job.folder).count() + 1
     troubles = 0
     for index in range(job.config.step_cap):
         if job.controls.paused:
             # The user is driving the browser. Hold here, then look again. The watchdog is
-            # disarmed after every step, so it never closes the tab the user is in.
+            # disarmed after every step, so it never closes the tab the user is in. The events
+            # keep coming in, so a dialog the person meets is known to be theirs.
             logger.info("Task %s: the user has taken over; holding", job.task_id)
+            run.watcher.let_go()
             while job.controls.paused and not job.controls.cancelled:
+                deliver_events(run.page.context.browser)
                 time.sleep(PAUSED_POLL_SECONDS)
+            if job.controls.cancelled:
+                return _outcome(run, CANCELLED, "Stopped before it was done.")
             notices.append(TAKEN_OVER)
-            run.watcher.answer_held()
+            notices.extend(run.watcher.take_back(run.page, job.controls))
         if job.controls.cancelled:
             return _outcome(run, CANCELLED, "Stopped before it was done.")
         try:
@@ -225,7 +232,8 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     viewport = facts(run.page)
     run.platform = viewport["platform"]
     text = prompt.build(prompt.Situation(
-        message=job.message, sender=job.sender, today=time.strftime(TODAY), conversation=job.conversation,
+        message=job.message, sender=job.sender, today=datetime.date(*viewport["today"]).strftime(TODAY),
+        conversation=job.conversation,
         notebook=job.notebook.context_for(site_of(url)), memory=[*job.remembered, *run.memory, *notices],
         step=len(run.history) + 1, stuck_steps=config.stuck_steps, recent=run.history[-config.recent_steps_shown:],
         last_read=run.last_read if run.history and run.history[-1].action == "read" else None,

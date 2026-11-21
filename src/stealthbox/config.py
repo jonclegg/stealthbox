@@ -84,6 +84,7 @@ class Config:
     read_links: int = 60
     image_candidates: int = 150              # save_images: the addresses a page offers that are tried
     image_load_seconds: float = 30.0         # save_images: the page loading the photos it had not loaded yet
+    username_min_length: int = 3             # a username a person gave, for a new password: "den" is in every message
     pause_scale: float = 1.0                 # the pauses between actions (agent/input.py); tests set 0
 
     # Browsers
@@ -110,6 +111,7 @@ class Config:
     pool_check_seconds: float = 10.0         # idle close, the memory guard, idle service workers
     window_min_width: int = 800              # a window shrunk below this is maximized again
     window_min_height: int = 500
+    window_restore_seconds: tuple[float, float] = (0.4, 0.8)   # a window coming back on screen once restored
     smoke_check_steps: int = 12              # steps the agent gets to work one site's bot check
     smoke_most_sites: int = 20               # sites one smoke test may visit
     # A front page's own scripts settling, and a check that shows a moment after the load.

@@ -74,8 +74,8 @@ def require_model_key(context: Context) -> None:
         raise ApiError(412, "the model key is not set", "stealthbox key")
 
 
-def check_id(value: str, what: str) -> str:
-    if not TASK_ID.match(value):
+def check_id(value: object, what: str) -> str:
+    if not isinstance(value, str) or not TASK_ID.match(value):
         raise ApiError(400, f"a {what} id is 6 to 64 letters, digits, - or _", None)
     return value
 
@@ -83,12 +83,16 @@ def check_id(value: str, what: str) -> str:
 async def create_task(request: web.Request) -> web.Response:
     context = context_of(request)
     task_id = check_id(request.match_info["id"], "task")
-    text, left_out = message_text(request, await read_object(request), "message")
+    body = await read_object(request)
+    message_id = body.get("message_id")
+    if message_id is not None:
+        message_id = check_id(message_id, "message")
+    text, left_out = message_text(request, body, "message")
     sender = sender_of(request)
 
     def create() -> tuple[dict, bool]:
         require_model_key(context)
-        accepted = context.store.create(task_id, text, sender)
+        accepted = context.store.create(task_id, text, sender, message_id)
         return accepted_view(context, task_id, accepted, left_out), accepted.new
     task, new = await asyncio.to_thread(create)
     return reply(task, 201 if new else 200)

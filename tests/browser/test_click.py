@@ -29,6 +29,16 @@ PICKER = """<a id="offer" href="#offer" style="display:block; width:300px; heigh
   root.innerHTML = '<div id="day" style="width:300px; height:100px" onclick="this.textContent = \\'picked\\'">5</div>';
 </script>"""
 
+# A consent overlay built as a web component over a page button: its backdrop is in its shadow root.
+OVERLAY = """<button id="behind" style="width:200px; height:60px" onclick="this.textContent = 'Clicked'">Behind</button>
+<consent-overlay style="position:fixed; inset:0"></consent-overlay>
+<script>
+  const overlay = document.querySelector('consent-overlay').attachShadow({mode: 'open'});
+  overlay.innerHTML = '<div style="position:fixed; inset:0; background:rgba(0,0,0,.4)"></div>' +
+    '<div style="position:fixed; left:0; right:0; bottom:0; height:100px; background:#fff">' +
+    '<button style="width:200px; height:60px">Accept all</button></div>';
+</script>"""
+
 
 def clicked(harness, html, x=100, y=30, path="/"):
     harness.surface.time_scale, harness.surface.jump = 0, True
@@ -77,6 +87,16 @@ def test_a_click_in_a_web_components_own_content_is_not_called_covered(harness):
     harness.run({"action": "click", "x": 100, "y": 30}, reply())
     assert harness.did()[0] == "click (100,30)"
     assert page.evaluate("document.querySelector('date-picker').shadowRoot.querySelector('#day').textContent") == "picked"
+
+
+def test_an_overlay_built_as_a_web_component_over_a_button_is_called_covering_it(harness):
+    page = harness.open("/")
+    page.set_content(OVERLAY)
+    harness.surface.time_scale, harness.surface.jump = 0, True
+    harness.run({"action": "click", "x": 100, "y": 30}, reply())
+    assert harness.did()[0].startswith('click (100,30) landed on consent-overlay, which covers the button#behind '
+                                       '"Behind"'), harness.did()[0]
+    assert page.inner_text("#behind") == "Behind"
 
 
 def test_a_click_that_focuses_a_text_field_says_what_it_holds(harness):

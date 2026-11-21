@@ -12,7 +12,7 @@ import pytest
 
 from stealthbox.box import browsers as browsers_module, cdp, displays, processes, resting
 from stealthbox.box.browsers import (
-    MAIN, PROFILE_COPY_SKIPS, Browser, Browsers, connected_unix_sockets, copy_profile, persistent_seed,
+    MAIN, PROFILE_COPY_SKIPS, SEED, TASK_KEY, Browser, Browsers, connected_unix_sockets, copy_profile, persistent_seed,
 )
 from stealthbox.box.displays import Display
 from stealthbox.box.egress import Egress
@@ -408,3 +408,9 @@ def test_the_connection_count_never_goes_below_zero(config):
     found.connect(item)
     found.disconnect(item)
     assert item.connections == 1
+
+
+@pytest.mark.parametrize("pattern, value", [(TASK_KEY, "s_task-one\n"), (SEED, "my-seed\n")])
+def test_a_trailing_newline_is_no_key_or_seed(pattern, value):
+    """`$` matches before a final newline, which then goes into a folder's name."""
+    assert not pattern.match(value) and pattern.match(value.rstrip("\n"))

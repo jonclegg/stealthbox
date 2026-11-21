@@ -165,7 +165,9 @@ A task as the API gives it:
 is null unless stopped after a run. `steps` is how many steps its runs have recorded.
 `files_folder` is where `result.files` are on the caller's computer (the data folder as the
 host names it, `STEALTHBOX_HOST_DATA`, which the box's compose file passes in; without it,
-the data folder itself). A question for the user's `url` is the console at the task from
+the data folder itself). A run hands what it saved to the data folder's owner as it ends,
+when the box runs as root with a folder someone else owns (never through a symlink); a
+change the system refuses is a `note`. Reading a task changes nothing on disk. A question for the user's `url` is the console at the task from
 the address that works now (the share's while shared), whatever it was when asked; the
 log keeps the one it had then. `entries` are there only when `after` was given.
 
@@ -206,7 +208,7 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 |---|---|---|
 | `GET /v1/health` | none | `{"ok": true}` once the API can take tasks |
 | `GET /v1/status` | device | ready, browser, model key set, console password set, share url, console url, version; no secret, so Settings shows it |
-| `PUT /v1/tasks/{id}` | device | `{"message": "..."}`: create the task and send its first message; the sender is `caller` for the token and `user` for a device. `201`, or `200` if it already exists with that message. `412` while the model key is not set |
+| `PUT /v1/tasks/{id}` | device | `{"message": "...", "message_id": "..."}`: create the task and send its first message, whose id is `message_id` (optional; the task's id when not given); the sender is `caller` for the token and `user` for a device. `201`, or `200` if it already exists with that message (and that message id, when given). `412` while the model key is not set |
 | `POST /v1/tasks/{id}/messages` | device | `{"id": "...", "text": "...", "answers": 7}`. `412` while the model key is not set |
 | `GET /v1/tasks/{id}?after=12&steps_after=3&wait=25` | device | the task; waits up to `wait` seconds (at most 25) for an entry after `after` or, when `steps_after` is given, a step after that many |
 | `GET /v1/tasks` | device | every task not closed, newest first, without entries |
@@ -325,9 +327,16 @@ for the site, for every later task).
 An address the model asks for (`open`, `goto`) or a page offers (`save_images`) is loaded
 only when it is the web: `http` or `https` to a public host, never another scheme and never
 this computer or its network (`STEALTHBOX_ALLOW_LOCAL_SITES=1`, for the tests' local sites
-only, lifts the second rule). Where search results and redirects lead is the browser's
-business. `save_images` takes the photos' bytes from the browser and never fetches them
-itself.
+only, lifts the second rule). Its part before the path must be plainly `host` or `host:port`
+in ASCII letters, digits, dots and hyphens, so the host judged is the host Chrome loads; the
+model is told to write the plain address or use `search`. Where search results and
+redirects lead is the browser's business. `save_images` takes the photos' bytes from the
+browser and never fetches them itself.
+
+A JavaScript dialog that opens while the agent acts is answered at once (OK, a prompt's
+suggested text) and the model is told. One that opens while it does not (the task waits on
+someone, the user has taken over) is left on screen for the person; if it is still open when
+the agent takes the browser back it is dismissed, never accepted, and the model is told.
 
 ### Limits
 
@@ -448,7 +457,7 @@ object: `{"ok": true, ...}` or `{"ok": false, "error": "...", "next": "..."}`.
 |---|---|
 | `start`, `stop`, `update` | the container (these run on the host) |
 | `status` | is it ready, what is set up, where the console is |
-| `chat "<message>" [--task <id>] [--message-id <id>] [--wait <seconds>]` | start a task (under `--task`'s id when it does not exist yet), or send a message to one; waits (75 seconds unless told) and prints the task. The same command again sends nothing twice when it names the task (and, for a follow-up, the message) |
+| `chat "<message>" [--task <id>] [--message-id <id>] [--wait <seconds>]` | start a task (under `--task`'s id when it does not exist yet, its first message under `--message-id`), or send a message to one; waits (75 seconds unless told) and prints the task. To make it safe to run twice, give it `--task` and `--message-id`: the same ids and text again send nothing. Without `--message-id`, the task's first message again is the create repeated while that message is at work or waits on its question, and a new message once it has a result or an answer |
 | `wait <task> [--seconds <n>]` | wait (75 seconds unless told) for the task to stop or ask |
 | `task <task>`, `tasks` | show one, list all |
 | `stop-task <task>`, `close <task>` | |

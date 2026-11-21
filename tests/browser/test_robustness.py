@@ -4,9 +4,10 @@ that never load or stop answering, a screen that cannot be read."""
 from __future__ import annotations
 
 import threading
+import time
 
 from stealthbox.agent.loop import work
-from stealthbox.agent.types import DONE, FAILED, SurfaceError
+from stealthbox.agent.types import ASK_USER, CANCELLED, DONE, FAILED, SurfaceError
 from stealthbox.tasks.log import BROWSER
 from tests.support.person import Person
 from tests.support.scripted_model import click, hint, reply, url_of
@@ -93,6 +94,93 @@ def test_a_dialog_that_opens_while_the_user_has_taken_over_is_theirs_to_answer(h
     assert answered and "error" not in answered[0], "the dialog was answered before the person could"
     assert page.inner_text("#result") == "Draft kept"
     assert "Stealthbox answered OK" not in " ".join(harness.did())
+
+
+PAY = "setTimeout(() => { window.answer = confirm('Pay $480?'); }, 50); 1"
+DISMISSED = "'Pay $480?', was dismissed"
+
+
+def test_a_confirm_opened_during_a_takeover_is_dismissed_at_hand_back_and_told(harness):
+    """It opened while the person had the browser: the agent never says OK to it."""
+    harness.open("/dialogs/")
+    seen = {}
+
+    def take_over(request):
+        harness.controls.paused = True
+
+        def person_acts():
+            person.value(PAY)
+            time.sleep(1.5)
+            seen["open while paused"] = person.dialog_open()
+            harness.controls.paused = False
+        threading.Thread(target=person_acts).start()
+        return {"action": "wait"}
+
+    def look(request):
+        seen["prompt"] = request.text
+        return reply()
+    with Person(harness.browser.cdp_url, "/dialogs/") as person:
+        outcome = harness.run(take_over, look)
+        assert person.value("window.answer") is False
+    assert outcome.kind == DONE
+    assert seen["open while paused"], "the dialog was answered while the person had the browser"
+    assert DISMISSED in seen["prompt"]
+    assert "answered OK" not in " ".join(harness.did())
+
+
+def test_a_confirm_opened_while_the_task_waits_on_the_user_is_dismissed_when_the_next_run_starts(harness):
+    harness.open("/dialogs/")
+    outcome = harness.run(reply("Please pay in the console.", "needs_user"))
+    assert outcome.kind == ASK_USER
+    with Person(harness.browser.cdp_url, "/dialogs/") as person:
+        person.value(PAY)
+        time.sleep(0.3)
+        # What the pool's worker does while its browser is idle: a round trip, which hands
+        # it the dialog's event.
+        harness.browser.new_browser_cdp_session().detach()
+        assert person.dialog_open(), "the dialog was answered while the task waited on the user"
+        seen = []
+        outcome = harness.run(lambda request: seen.append(request.text) or reply(), message="Done, carry on")
+        assert person.value("window.answer") is False
+    assert outcome.kind == DONE
+    assert DISMISSED in seen[0]
+
+
+def test_a_run_cancelled_during_a_takeover_leaves_its_dialog_to_the_person(harness):
+    harness.open("/dialogs/")
+    seen = {}
+
+    def take_over(request):
+        harness.controls.paused = True
+
+        def person_acts():
+            person.value(PAY)
+            time.sleep(1.0)
+            harness.controls.cancelled = True
+        threading.Thread(target=person_acts).start()
+        return {"action": "wait"}
+    with Person(harness.browser.cdp_url, "/dialogs/") as person:
+        outcome = harness.run(take_over)
+        assert outcome.kind == CANCELLED
+        assert person.dialog_open(), "the cancelled run answered the person's dialog"
+        harness.controls.paused = harness.controls.cancelled = False
+        harness.run(lambda request: seen.setdefault("prompt", request.text) and reply())
+        assert person.value("window.answer") is False
+    assert DISMISSED in seen["prompt"]
+
+
+def test_a_dialog_answered_after_a_runs_last_step_is_not_news_to_the_next_run(harness):
+    page = harness.open("/dialogs/")
+
+    def late_alert(step):
+        if step.action == "reply":
+            page.evaluate("() => { setTimeout(() => alert('Late notice'), 0); }")
+            page.wait_for_timeout(300)
+    harness.run(reply(), on_step=late_alert)
+    harness.steps.clear()
+    harness.run({"action": "wait"}, reply())
+    assert "Late notice" not in " ".join(harness.did())
+    assert "Late notice" not in harness.requests[-1].text
 
 
 def test_leaving_a_page_with_unsaved_changes_is_answered_and_told(harness, sites):

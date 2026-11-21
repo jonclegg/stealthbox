@@ -38,8 +38,8 @@ async def view_task(request: web.Request) -> web.StreamResponse:
     # the default ones (sign-in, the status, the key check).
     screen = await asyncio.get_running_loop().run_in_executor(context.opens, context.pool.viewer, task_id)
     if screen is None:
-        raise no_browser()
-    # Watched until this ends: a watched task keeps its browser.
+        raise no_browser()  # no watcher was counted
+    # Watched until this ends, whichever way it ends: a watched task keeps its browser.
     try:
         try:
             reader, writer = await asyncio.open_unix_connection(screen)

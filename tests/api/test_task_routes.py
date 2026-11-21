@@ -51,7 +51,31 @@ async def test_the_same_id_with_another_message_is_409(api, bearer, pool):
     assert pool.runs("task-one") == [2]
 
 
-@pytest.mark.parametrize("task_id", ["short", "has%20space", "x" * 65])
+async def test_a_create_may_name_its_first_messages_id_and_that_message_again_is_a_repeat(api, bearer, pool, store):
+    response = await api.put("/v1/tasks/task-one", json={"message": "Find the price", "message_id": "first-1"},
+                             headers=bearer)
+    assert response.status == 201, await response.text()
+    [first] = [entry for entry in store.entries("task-one") if entry["kind"] == "message"]
+    assert first["id"] == "first-1"
+    again = await api.put("/v1/tasks/task-one", json={"message": "Find the price", "message_id": "first-1"},
+                          headers=bearer)
+    assert again.status == 200
+    assert (await post_message(api, bearer, message_id="first-1", text="Find the price")).status == 200
+    other = await api.put("/v1/tasks/task-one", json={"message": "Find the price", "message_id": "first-2"},
+                          headers=bearer)
+    assert other.status == 409 and "first-1" in (await other.json())["error"]
+    assert pool.runs("task-one") == [2]
+
+
+@pytest.mark.parametrize("message_id", ["short", 7, "has space"])
+async def test_a_bad_first_message_id_is_400(api, bearer, message_id, store):
+    response = await api.put("/v1/tasks/task-one", json={"message": "Find the price", "message_id": message_id},
+                             headers=bearer)
+    assert response.status == 400 and "message id" in (await response.json())["error"]
+    assert store.tasks() == []
+
+
+@pytest.mark.parametrize("task_id", ["short", "has%20space", "x" * 65, "task-one%0A"])
 async def test_a_bad_task_id_is_400(api, bearer, task_id):
     response = await put(api, bearer, task_id=task_id, status=400)
     assert "task id" in (await response.json())["error"]

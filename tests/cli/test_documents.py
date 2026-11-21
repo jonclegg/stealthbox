@@ -386,3 +386,16 @@ def test_the_hand_off_lines_name_the_password_first_and_the_fresh_login_link():
     assert "needed only to reach the console" not in text
     assert "`stealthbox login-link <site>` for a new one" in text
     assert "When the owner names another address" in text and "`install.sh`" in text
+
+
+def test_the_command_the_document_says_is_safe_to_run_twice_is(run, api):
+    """Run three times against the real API, the line AGENTS.md shows starts one run."""
+    text = read("AGENTS.md")
+    assert "To make a command safe to run twice (your shell may stop it), give it `--task` and `--message-id`" in text
+    [words] = [words for _, words in command_lines(text) if "--message-id" in words and "--task" in words]
+    values = {"<goal>": "finish", "<your-task-id>": "doc-errand", "<your-message-id>": "doc-goal-1"}
+    filled = [values.get(word, word) for word in words]
+    assert filled != words
+    for _ in range(3):
+        assert run(*filled).code == 0
+    assert api.pool.runs("doc-errand") == [2]

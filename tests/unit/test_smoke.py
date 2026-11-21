@@ -6,6 +6,7 @@ from __future__ import annotations
 import stealthbox_botcheck as botcheck
 from patchright.sync_api import Error as PlaywrightError
 
+from stealthbox import data as data_module
 from stealthbox.agent.types import SurfaceError
 from stealthbox.box.browsers import TASK_KEY
 from stealthbox.config import Config
@@ -101,6 +102,28 @@ def test_a_bug_in_a_visit_is_that_sites_failure_and_the_next_site_is_still_visit
     assert [(result["site"], result["reached"]) for result in results] == [("shop.example", False),
                                                                          ("news.example", False)]
     assert results[0]["error"] == "Stealthbox hit an internal error on this site; its log has the details"
+
+
+class Shot:
+    jpeg = b"jpeg"
+
+
+class BrowserWithAScreenButNoTab(BrowserThatDiesOnANewTab):
+    def screenshot(self):
+        return Shot()
+
+
+def test_a_screenshot_is_handed_to_the_data_folders_owner_when_it_is_written(tmp_path, monkeypatch):
+    runner, pool = smoke(tmp_path)
+    given = []
+    monkeypatch.setattr(data_module.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(data_module.os, "chown", lambda path, uid, gid, **options: given.append(str(path)))
+    smoke_id = runner.start(["shop.example"])
+    pool.borrowed[0][1](BrowserWithAScreenButNoTab(PlaywrightError("Target page, context or browser has been closed")))
+    [result] = runner.get(smoke_id)["results"]
+    assert result["screenshot"] == f"smoke/{smoke_id}/shop.example.jpg"
+    assert given == [str(tmp_path / "data" / path) for path in ("smoke", f"smoke/{smoke_id}",
+                                                                 f"smoke/{smoke_id}/shop.example.jpg")]
 
 
 def test_an_unknown_smoke_test_is_none(tmp_path):

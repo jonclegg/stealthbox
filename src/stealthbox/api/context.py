@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import PurePosixPath, PureWindowsPath
 from urllib.parse import urlsplit
 
 from aiohttp import web
@@ -53,15 +53,10 @@ class Context:
         kind = PureWindowsPath if WINDOWS_PATH.match(host) else PurePosixPath
         return str(kind(host, *relative.parts))
 
-    def handed_out(self, relative: PurePosixPath) -> str:
-        """A path in the data folder the caller is told to open: the owner's, named as the
-        caller's computer names it."""
-        self.data.hand_to_owner(relative)
-        return self.on_host(relative)
-
     def files_folder(self, task_id: str) -> str:
-        """Where a task's saved files are, on the caller's computer."""
-        return self.handed_out(PurePosixPath("tasks", task_id, "files"))
+        """Where a task's saved files are, on the caller's computer. Its runs hand them to the
+        data folder's owner as they end (pool/browser.py)."""
+        return self.on_host(PurePosixPath("tasks", task_id, "files"))
 
     def device_of(self, request: web.Request) -> dict | None:
         return self.devices.find(request.cookies.get(COOKIE_NAME), request.headers.get("Host"))
