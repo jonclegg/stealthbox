@@ -1,0 +1,369 @@
+# Stealthbox 2: architecture
+
+Stealthbox is a browser with its own agent, in a box (a Docker container) on the owner's
+computer. A caller (a coding agent, a script, the owner) gives it a goal in a sentence. It
+works the goal in a real browser that websites treat like a person's, and answers. When a
+page needs the owner (a sign-in, a payment, a check it could not clear) it stops and the
+owner does that one step in the console, from any device.
+
+This document is the contract between the parts. Each part is built and tested against
+what is written here.
+
+## Rules for the whole codebase
+
+- **One handle.** A caller holds a task and nothing else. No sessions, no runs.
+- **One vocabulary.** Task states and outcomes below are the only status words, in the API,
+  the CLI, the console and the docs.
+- **One client.** Every command is the same program on macOS, Linux and Windows.
+- **Seams where tests need them, nowhere else.** The model, the screen and input, the
+  browser pool and the box are each behind a small protocol. The product has one
+  implementation of each; tests have a fake. No other indirection.
+- **Every lesson has a test.** A number, a wait or a workaround carried over from
+  Stealthbox 1 goes in `docs/lessons.md` with the test that guards it.
+- **Fail fast.** No silent fallbacks. `try/except` only where the outside world comes in
+  (HTTP, the model, the browser, the disk at startup).
+- Full words in names. Imports at the top. Settings and limits live in `config.py` and
+  nowhere else.
+
+## What is in and what is out
+
+In: the box, the agent, tasks, the CLI, the console (watch, take over, answer), saved
+logins, `stealthbox share` (a Cloudflare quick tunnel), the installers, the smoke test, one
+document for bots.
+
+Out (they stay in Stealthbox 1): site tools and the `/mcp` endpoint, MCP servers the agent
+calls, wallet and profiles, recordings, Google sign-in to the console, agent keys, the
+hosted tunnel, the main-browser tab manager.
+
+Reused as prebuilt downloads, never rebuilt here: the patched browser core, the bot-check
+module (`stealthbox_botcheck`), the patched llvmpipe.
+
+## Layout
+
+```
+pyproject.toml                 one Python project, package `stealthbox`
+src/stealthbox/
+  config.py                    every setting and limit, read once from the environment
+  data.py                      the data folder: paths, private (0600) and atomic writes
+  tasks/log.py                 a task's append-only log and the state folded from it
+  tasks/store.py               every task: create, message, answer, stop, wait, recover
+  agent/model.py               the Model protocol, the OpenRouter client, answer parsing
+  agent/prompt.py              the one message a step sends, built from named sections
+  agent/actions.py             the action table: name, arguments, handler, prompt line
+  agent/page.py                screenshot, scan, read, tab repair, downloads
+  agent/page_scripts/*.js      scripts run in the page, one file each
+  agent/selects.py             native and custom dropdowns
+  agent/input.py               human input: paths, typing, wheel, hold, drag
+  agent/search.py              web search (Bing)
+  agent/progress.py            screen difference, stuck, repeats, the limits
+  agent/secrets.py             saved-login placeholders, new passwords
+  agent/notebook.py            site notes, shipped guidance, recent runs, reflect
+  agent/images.py              saving a page's photos
+  agent/loop.py                work one message: look, decide, act, until an outcome
+  pool/box.py                  client for the box's control server
+  pool/browser.py              one browser: its worker thread, connection and queue
+  pool/pool.py                 a browser per task, limits, idle close, memory guard, cookies
+  api/app.py                   the HTTP application and its route table
+  api/auth.py                  API token, console password, devices
+  api/links.py                 one-time links
+  api/handlers/*.py            tasks, console, setup, logins, share, status, viewer
+  logins.py                    saved logins, encrypted
+  share.py                     the quick tunnel
+  smoke.py                     visit sites, screenshot each, report
+  cli.py                       the client
+  console/                     the console's pages, script and stylesheet (no build step)
+  box/                         the box's control server and browser launcher (see "The box")
+box/                           Dockerfile, compose file, supervisor, fonts
+bin/stealthbox, bin/stealthbox.cmd   host launcher: start, stop, update; forwards the rest
+install.sh, install.ps1
+AGENTS.md                      the one document for bots (also served at /agents.md)
+docs/                          architecture.md, lessons.md, release.md
+tests/unit, tests/api, tests/browser, tests/console, tests/cli, tests/box, tests/install
+tests/support/                 fakes and the local test sites
+e2e/, nightly/                 real model, real sites
+```
+
+Python 3.12. HTTP is aiohttp, in the API and in the box's control server. Browser
+automation is Patchright (pinned, with the driver patches). Tests are pytest.
+
+## Tasks
+
+A task is a goal in plain words and the conversation that follows it, in one browser.
+
+### The log
+
+Each task is `<data>/tasks/<id>/log.jsonl`: append-only, one JSON entry per line, each
+flushed to disk before the API answers. **The state is computed from the log and stored
+nowhere else.** Entries carry `seq` (1, 2, 3 ... within the task), `time` (seconds, UTC),
+`kind` and `from` (`caller`, `user`, `stealthbox`, `system`).
+
+| kind | from | fields |
+|---|---|---|
+| `created` | caller, user | |
+| `message` | caller, user | `id` (the sender's), `text`, `answers` (the question's seq, when it answers one) |
+| `started` | stealthbox | `message` (its seq) |
+| `question` | stealthbox | `message`, `for` (`user` or `caller`), `text`, `url` (where the user acts, or null), `cost_usd` |
+| `result` | stealthbox, system | `message`, `outcome`, `why`, `text`, `files`, `cost_usd` |
+| `stop` | caller, user | |
+| `paused`, `resumed` | user | |
+| `note` | system | `text` (the task's browser closed, a restart) |
+| `closed` | caller, user | the task leaves the lists and gives up its browser |
+
+A run's steps are not in the log. They are in `<data>/tasks/<id>/steps.jsonl` (one line a
+step: observation, action, what it did, why, seconds, cost, model) with screenshots in
+`<data>/tasks/<id>/shots/`, and files it saved in `<data>/tasks/<id>/files/`.
+
+### State
+
+```
+working   a message has no question or result yet (queued, running, or paused by the user)
+waiting   the last run ended in a question nobody has answered; waiting.for says who
+stopped   the last run ended in a result, or there was never a message
+```
+
+`result.outcome` is `done`, `failed` or `cancelled`. `result.why` says which kind of
+failure, so a caller can tell "gave up" from "broken":
+
+| why | meaning |
+|---|---|
+| `reported` | the agent itself said it could not do it |
+| `stuck` | too many steps in a row changed nothing on the page |
+| `step_cap` | the most steps one message gets |
+| `cost_cap` | the most money one message gets |
+| `model` | the model could not be reached, or the key is wrong or out of credit |
+| `browser` | the browser stopped answering |
+| `interrupted` | a restart cut the run off |
+| `error` | a bug |
+
+A task as the API gives it:
+
+```json
+{"id": "...", "state": "waiting", "paused": false, "site": "example.com",
+ "created": 1700000000.0, "updated": 1700000100.0, "seq": 7,
+ "waiting": {"for": "user", "text": "...", "url": "https://.../console#<id>", "seq": 7},
+ "result": null,
+ "entries": [ ...the entries after `after`... ]}
+```
+
+`waiting` is null unless waiting; `result` is null unless stopped after a run.
+
+### Rules
+
+- **The caller picks every id**: the task's (6 to 64 of letters, digits, `-`, `_`) and each
+  message's. The same request again does nothing the second time and answers as the first
+  did, so a caller retries freely.
+- **A message to a waiting task answers its question. The first answer wins**; the second
+  gets `409` naming who answered. The console's **Done, carry on** is such an answer.
+- A message to a working task queues behind the run in progress. A message to a stopped
+  task starts a new run in the same browser.
+- **Restarts are honest.** At startup a task whose log ends mid-work gets a `result`
+  `failed` / `interrupted` from `system`. Nothing restarts by itself. A question stays open.
+- **A waiting or watched task keeps its browser.** Idle stopped tasks give theirs up after
+  `idle_seconds`. When a task's browser was closed anyway, its next run logs a `note` and
+  tells the model it starts in a new tab.
+
+## The API
+
+Every response is JSON (pages and files aside). An error is
+`{"error": "<what failed>", "next": "<what to do, or null>"}` with a fitting status;
+never a bare 500 page. Who may call a route is declared in the route table:
+
+- `none`: anyone who can reach the port.
+- `token`: `Authorization: Bearer <api token>` (the file `<data>/api-token`, mode 0600).
+- `device`: a console sign-in cookie. Device routes also accept the token.
+- `code`: a one-time link's code.
+
+| Method and path | Who | What |
+|---|---|---|
+| `GET /v1/health` | none | `{"ok": true}` once the API can take tasks |
+| `GET /v1/status` | token | ready, browser, model key set, console password set, share url, console url, version |
+| `PUT /v1/tasks/{id}` | token | `{"message": "..."}`: create the task and send its first message. `201`, or `200` if it already exists with that message |
+| `POST /v1/tasks/{id}/messages` | device | `{"id": "...", "text": "...", "answers": 7}` |
+| `GET /v1/tasks/{id}?after=12&wait=25` | device | the task; waits up to `wait` seconds (at most 25) for an entry after `after` |
+| `GET /v1/tasks` | device | every task not closed, newest first, without entries |
+| `GET /v1/tasks/{id}/steps?after=0` | device | the steps after a step number |
+| `GET /v1/tasks/{id}/shots/{name}`, `/files/{path}` | device | a screenshot, a saved file |
+| `POST /v1/tasks/{id}/stop` | device | stop the run in progress; `result` `cancelled` |
+| `POST /v1/tasks/{id}/pause`, `/resume` | device | the user takes over; the agent holds after its current step, and looks again when handed back |
+| `POST /v1/tasks/{id}/close` | device | |
+| `GET /v1/changes?after=<n>&wait=25` | device | a counter that moves whenever any task changes, for the console's list |
+| `GET /viewer/{id}` (WebSocket) | device | the task's live browser (RFB over WebSocket) |
+| `POST /v1/links` | token | `{"kind": "key" or "password" or "login", "site": "..."}`: a one-time link, good 15 minutes |
+| `GET /link/{code}`, `POST /link/{code}` | code | the page behind a one-time link, and its form |
+| `GET /v1/logins`, `DELETE /v1/logins/{site}` | device | saved logins: site, username, when; never a password |
+| `POST /v1/share`, `DELETE /v1/share` | token | start or stop the quick tunnel |
+| `POST /v1/smoke`, `GET /v1/smoke/{id}` | token | visit sites and report |
+| `GET /console`, `POST /console/sign-in`, `POST /console/sign-out` | none | the console or its sign-in page |
+| `GET /v1/devices`, `POST /v1/devices/{id}/sign-out`, `POST /v1/password` | device | |
+| `GET /agents.md` | none | the document for bots |
+
+Long waits stop at 25 seconds: a Cloudflare tunnel ends a request at 100, and it holds
+server-sent events back, so there is no event stream.
+
+Console sign-in keeps Stealthbox 1's rules: scrypt password, 5 wrong tries lock a visitor
+out for 15 minutes, 30 across all visitors lock everyone, a device cookie lasts 30 days
+and is bound to the Host it was made for, a POST with a foreign Origin is refused. Setting
+a new password signs every device out.
+
+## The agent
+
+One message is worked by `agent.loop.work(message, surface, model, ...)`, which returns an
+`Outcome`:
+
+```
+Outcome(kind, text, why, files, cost_usd)
+kind: done | ask_user | ask_caller | failed | cancelled
+```
+
+`ask_user` becomes a `question` for the user, `ask_caller` a `question` for the caller,
+the rest a `result`.
+
+Each step: repair the tab, wait out a check page that clears by itself, take a
+screenshot, scan the page, decide (one model call), act, record the step. The model gets
+one message per step (text and the screenshot) with no chat history, and answers with one
+JSON object naming one action.
+
+### Seams
+
+```python
+class Model(Protocol):
+    def complete(self, request: ModelRequest) -> ModelAnswer: ...
+# ModelRequest(model, text, image_jpeg, max_tokens)   ModelAnswer(content, cost_usd, reasoning)
+
+class Surface(Protocol):                 # what the agent sees and touches
+    def screenshot(self) -> Screenshot: ...          # JPEG at CSS-pixel scale, with its size
+    def send(self, actions: list[dict]) -> Cursor: ... # input actions, in CSS pixels
+    def cursor(self) -> Cursor: ...
+```
+
+The product's `Surface` grabs the X display and sends real X11 input through the box. The
+tests' `Surface` uses the page's own screenshot and mouse, so the whole loop runs on a
+laptop with stock Chromium. The product's `Model` is OpenRouter; the tests' `Model` is a
+script.
+
+### Actions
+
+`click`, `hover`, `type`, `select`, `press`, `hold`, `drag`, `scroll`, `wait`, `back`,
+`search`, `open`, `goto`, `read`, `save_images`, `reply`. They are defined once, in
+`actions.py`, as a table; the prompt's action list and the answer check are generated from
+it. An answer may also carry `remember` (kept for the rest of the task) and `note` (kept
+for the site, for every later task).
+
+`reply` carries `status`: `done`, `needs_user`, `needs_input` or `failed`, which map to
+`done`, `ask_user`, `ask_caller` and `failed` / `reported`.
+
+### Limits
+
+All in `config.py`: 12 steps in a row with no change on the page ends the run `stuck`;
+400 steps a message; a stronger model for one step when stuck, never two in a row, at most
+8 a message; a cost cap a message; 3 model failures in a row; a 120-second watchdog on
+every browser call. The no-progress check runs before the model call, not after.
+
+### Secrets
+
+The model never sees a password. It types `{login.username}` and `{login.password}`, and
+Stealthbox types the saved values. Anything headed for a password field becomes the saved
+password, or an `ask_user` with a link to save one. A new account's password is made by
+Stealthbox, and only for an address the caller named. Payments are the user's:
+the agent asks the user to pay in the console.
+
+## The pool
+
+Every task gets its own browser: its own display, a copy of the main profile, and its
+cookies copied back when a run ends and when it closes, so a sign-in made in one task is
+there for the next. At most 3 at once; a fourth waits for the least recently used idle
+one to close. No new browser above 70% of the memory limit; above 85% an idle one is
+closed. A browser worker that dies ends the whole API process, so the supervisor restarts
+it: a box must never queue work it will not run.
+
+The main browser (the saved profile, on CDP port 9222) is for callers who drive the
+browser themselves. The console does not show it.
+
+```python
+class Pool(Protocol):
+    def run(self, task_id: str, message_seq: int) -> None: ...   # queue a message's run
+    def stop(self, task_id: str) -> None: ...
+    def pause(self, task_id: str) -> None: ...
+    def resume(self, task_id: str) -> None: ...
+    def close(self, task_id: str) -> None: ...
+    def viewer(self, task_id: str) -> tuple[str, int] | None: ...  # where its RFB server listens
+    def status(self) -> dict: ...
+```
+
+## The box
+
+One image. A supervisor (PID 1 is tini) starts the display, the window manager, the
+control server and the API, restarts the API when it exits, and reports ready only when
+the browser answers.
+
+The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because the agent,
+`examples/` and outside CDP clients depend on it:
+
+- CDP on 9222: `/json/*` and `/devtools/*`, byte for byte, with the socket address rewritten.
+- `POST /input`: `{"target": "<tab id>", "actions": [...]}` with `move`, `path`, `down`,
+  `up`, `click`, `wheel`, `type`, `key`, `sleep`, delivered as X11 events; answers with the
+  real cursor position.
+- `POST /sessions/{key}/open`, `/close`, `/awake`: a task's browser on its own display.
+- `GET /egress`, `POST /egress/report`: which way out a site gets, from the bot-check module.
+
+What decides how the browser looks to a site is carried over exactly, as data and as
+tested code: the persona assembly, the Chrome flags per persona, the fonts, the window
+model, the input timing, GeoIP timezone and locale, WebRTC and TCP handling, the
+Patchright driver patches. `docs/lessons.md` lists each with its test.
+
+## The console
+
+One page application with no build step, plus the sign-in page and the one-time pages,
+all on one stylesheet.
+
+- A list of tasks in three groups: **Needs you**, **Working**, **Earlier**.
+- A task: the live browser, what it is doing now, the conversation, the steps, and
+  **Take over**, **Hand back**, **Stop**, a message box.
+- When a task waits on the user: what it needs, a link that can be tapped, and
+  **Done, carry on**.
+- Settings: password, devices, saved logins, the share link.
+
+It reads `GET /v1/changes` and `GET /v1/tasks/{id}` with waits; there is no other channel.
+A link it shows always opens from where the person is: when the console is reached through
+a share, links use the share's address.
+
+## The client
+
+`stealthbox <command>`; every command takes `--json` and then prints exactly one JSON
+object: `{"ok": true, ...}` or `{"ok": false, "error": "...", "next": "..."}`.
+
+| Command | What |
+|---|---|
+| `start`, `stop`, `update` | the container (these run on the host) |
+| `status` | is it ready, what is set up, where the console is |
+| `chat "<message>" [--task <id>] [--wait <seconds>]` | start a task, or send a message to one; waits (100 seconds unless told) and prints the task |
+| `wait <task> [--seconds <n>]` | wait for the task to stop or ask |
+| `task <task>`, `tasks` | show one, list all |
+| `stop-task <task>`, `close <task>` | |
+| `share`, `unshare` | the console link for other devices |
+| `key`, `password` | one-time pages for the model key and the console password |
+| `logins`, `login-link <site>`, `forget-login <site>` | |
+| `smoke <site> ...` | prove it reaches the sites named |
+
+Exit codes: 0 done or waiting, 1 failed, 2 wrong usage, 3 the computer needs a container
+engine, 4 the user must do something. A failure always says what to do next. No command
+waits without a limit.
+
+## Tests
+
+| Folder | What runs | Needs |
+|---|---|---|
+| `tests/unit` | pure logic: the log, progress, answers, prompt, auth, links, logins, input timing, persona assembly | nothing |
+| `tests/api` | the HTTP API black-box, with a fake pool | nothing |
+| `tests/cli` | every command's output and exit code; `AGENTS.md` checked against the client | nothing |
+| `tests/browser` | the loop on a real Chromium against the local test sites, with a scripted model | Chromium |
+| `tests/console` | the console in a real browser against the API with a scripted agent | Chromium |
+| `tests/box` | inside the built image: input arrives as real events, the persona, the viewer, restart | the image |
+| `tests/install` | the installers on a clean machine | a container host |
+| `e2e/`, `nightly/` | real model, real sites: the twelve nightly tasks | a model key |
+
+`pytest` runs the first three. `pytest -m browser` adds the browser and console tests.
+The local test sites (`tests/support/sites`) are small pages that reproduce what real
+sites do: a shop with search, filters and a cart; forms with native and custom dropdowns;
+a sign-in; a new tab; a download; dialogs; frames and shadow roots; lookalikes of each
+kind of bot check.

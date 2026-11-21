@@ -1,0 +1,35 @@
+"""The seam between the API and the browsers."""
+
+from __future__ import annotations
+
+from typing import Protocol
+
+
+class Pool(Protocol):
+    def run(self, task_id: str, message: int) -> None:
+        """Queue a run for one of the task's messages. Returns at once; the run reports
+        to the task store (started, then a question or a result)."""
+        ...
+
+    def stop(self, task_id: str) -> None:
+        """End the task's run in progress; it reports a cancelled result."""
+        ...
+
+    def pause(self, task_id: str) -> None:
+        """Hold the run after its current step: the user is driving."""
+        ...
+
+    def resume(self, task_id: str) -> None: ...
+
+    def close(self, task_id: str) -> None:
+        """Give up the task's browser."""
+        ...
+
+    def viewer(self, task_id: str) -> tuple[str, int] | None:
+        """Host and port of the RFB server showing the task's browser, opening the
+        browser if the task has none; None when no browser can be opened right now."""
+        ...
+
+    def status(self) -> dict:
+        """{"ready": bool, "browsers": int, "waiting": int, "memory": float}"""
+        ...

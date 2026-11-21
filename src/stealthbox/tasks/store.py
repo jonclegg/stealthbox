@@ -1,0 +1,231 @@
+"""Every task: what callers, the user and the pool do to tasks, and how they wait on them.
+
+One lock guards all of it. Nothing here touches a browser: a request that needs a run
+comes back saying so (`Accepted.run`), and the caller hands that to the pool.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from stealthbox.data import Data
+from stealthbox.tasks.log import (
+    CALLER, CANCELLED, FAILED, INTERRUPTED, STEALTHBOX, STOPPED, SYSTEM, TASK_ID, USER, WAITING, WORKING,
+    State, TaskLog,
+)
+
+
+class NoSuchTask(Exception):
+    """No task has that id."""
+
+
+class Refused(Exception):
+    """The request conflicts with what the task's log already says."""
+
+
+@dataclass(frozen=True)
+class Accepted:
+    state: State
+    run: int | None             # the message a run must be queued for; None when the request was a repeat
+    new: bool                   # False when the request repeated one already made
+
+
+class TaskStore:
+    def __init__(self, data: Data, clock: Callable[[], float] = time.time):
+        self.data = data
+        self.clock = clock
+        self.logs: dict[str, TaskLog] = {}
+        self.changes = 0
+        self.changed = threading.Condition(threading.RLock())
+
+    def recover(self) -> list[str]:
+        """Read every task's log back after a start. A run a restart cut off ends as
+        failed: nothing restarts by itself, because half a checkout run twice is worse
+        than one stopped. Open questions stay open. Returns the tasks it ended."""
+        interrupted = []
+        with self.changed:
+            for folder in sorted(self.data.tasks.iterdir()):
+                log = TaskLog(folder / "log.jsonl")
+                if not log.entries:
+                    continue
+                self.logs[folder.name] = log
+                state = log.state()
+                for message in ([state.running] if state.running is not None else []) + list(state.queued):
+                    self._append(folder.name, "result", SYSTEM, message=message, outcome=FAILED, why=INTERRUPTED,
+                                 text="Stealthbox restarted while this was in progress, so it stopped here. "
+                                      "Nothing was retried. Send the message again to carry on.",
+                                 files=[], cost_usd=0.0)
+                    if folder.name not in interrupted:
+                        interrupted.append(folder.name)
+        return interrupted
+
+    # What callers and the user do
+
+    def create(self, task_id: str, text: str, sender: str) -> Accepted:
+        """A new task with its first message. The same id and message again is a repeat."""
+        if not TASK_ID.match(task_id):
+            raise Refused("a task id is 6 to 64 letters, digits, - or _")
+        self._check_text(text)
+        with self.changed:
+            if task_id in self.logs:
+                state = self.logs[task_id].state()
+                if state.message != text:
+                    raise Refused(f"task {task_id} already exists with a different message")
+                return Accepted(state=state, run=None, new=False)
+            self.logs[task_id] = TaskLog(self.data.task(task_id) / "log.jsonl")
+            self._append(task_id, "created", sender)
+            message = self._append(task_id, "message", sender, id=task_id, text=text, answers=None)
+            return Accepted(state=self.logs[task_id].state(), run=message["seq"], new=True)
+
+    def message(self, task_id: str, message_id: str, text: str, sender: str, answers: int | None = None) -> Accepted:
+        """A message to a task. To a waiting task it answers the question, and the first
+        answer wins; to a working task it waits its turn; to a stopped task it starts a
+        new run. The same id and text again is a repeat."""
+        if not TASK_ID.match(message_id):
+            raise Refused("a message id is 6 to 64 letters, digits, - or _")
+        self._check_text(text)
+        with self.changed:
+            log = self._log(task_id)
+            state = log.state()
+            for entry in log.entries:
+                if entry["kind"] == "message" and entry["id"] == message_id:
+                    if entry["text"] != text:
+                        raise Refused(f"message {message_id} was already sent with different text")
+                    return Accepted(state=state, run=None, new=False)
+            if state.closed:
+                raise Refused(f"task {task_id} is closed")
+            if state.state == WAITING:
+                if answers is not None and answers != state.waiting.seq:
+                    raise Refused(f"entry {answers} is not the question this task is waiting on")
+                answers = state.waiting.seq
+            elif answers is not None:
+                answered = next((entry for entry in log.entries
+                                 if entry["kind"] == "message" and entry.get("answers") == answers), None)
+                if answered is None:
+                    raise Refused(f"entry {answers} is not a question this task is waiting on")
+                raise Refused(f"the {answered['from']} already answered that question")
+            message = self._append(task_id, "message", sender, id=message_id, text=text, answers=answers)
+            return Accepted(state=log.state(), run=message["seq"], new=True)
+
+    def stop(self, task_id: str, sender: str) -> State:
+        """Stop what the task is doing. Messages no run has started end at once; a run in
+        progress ends when the pool reports it (State.running says there is one); a
+        question nobody answered is withdrawn."""
+        with self.changed:
+            state = self._log(task_id).state()
+            if state.state == STOPPED:
+                return state
+            self._append(task_id, "stop", sender)
+            if state.state == WAITING:
+                self._append(task_id, "result", SYSTEM, message=state.waiting.message, outcome=CANCELLED, why=None,
+                             text="Stopped while it was waiting.", files=[], cost_usd=0.0)
+            for message in state.queued:
+                self._append(task_id, "result", SYSTEM, message=message, outcome=CANCELLED, why=None,
+                             text="Stopped before it started.", files=[], cost_usd=0.0)
+            return self._log(task_id).state()
+
+    def pause(self, task_id: str) -> State:
+        with self.changed:
+            state = self._log(task_id).state()
+            if state.state != WORKING:
+                raise Refused("there is nothing running to take over")
+            if not state.paused:
+                self._append(task_id, "paused", USER)
+            return self._log(task_id).state()
+
+    def resume(self, task_id: str) -> State:
+        with self.changed:
+            if self._log(task_id).state().paused:
+                self._append(task_id, "resumed", USER)
+            return self._log(task_id).state()
+
+    def close(self, task_id: str, sender: str) -> State:
+        with self.changed:
+            state = self._log(task_id).state()
+            if state.state == WORKING:
+                raise Refused("stop the task before closing it")
+            if not state.closed:
+                self._append(task_id, "closed", sender)
+            return self._log(task_id).state()
+
+    # What the pool reports
+
+    def started(self, task_id: str, message: int) -> None:
+        with self.changed:
+            self._append(task_id, "started", STEALTHBOX, message=message)
+
+    def question(self, task_id: str, message: int, who: str, text: str, url: str | None,
+                 cost_usd: float, site: str | None) -> None:
+        if who not in (USER, CALLER):
+            raise ValueError("a question is for the user or the caller")
+        with self.changed:
+            self._append(task_id, "question", STEALTHBOX, message=message, **{"for": who}, text=text, url=url,
+                         cost_usd=cost_usd, site=site)
+
+    def result(self, task_id: str, message: int, outcome: str, why: str | None, text: str, files: list[str],
+               cost_usd: float, site: str | None) -> None:
+        with self.changed:
+            self._append(task_id, "result", STEALTHBOX, message=message, outcome=outcome, why=why, text=text,
+                         files=files, cost_usd=cost_usd, site=site)
+
+    def note(self, task_id: str, text: str) -> None:
+        with self.changed:
+            self._append(task_id, "note", SYSTEM, text=text)
+
+    # Reading and waiting
+
+    def state(self, task_id: str) -> State:
+        with self.changed:
+            return self._log(task_id).state()
+
+    def entries(self, task_id: str, after: int = 0) -> list[dict]:
+        with self.changed:
+            return list(self._log(task_id).after(after))
+
+    def tasks(self) -> list[tuple[str, State]]:
+        """Every task not closed, the one that changed last first."""
+        with self.changed:
+            states = [(task_id, log.state()) for task_id, log in self.logs.items()]
+        return sorted((pair for pair in states if not pair[1].closed), key=lambda pair: -pair[1].updated)
+
+    def wait(self, task_id: str, after: int, seconds: float) -> State:
+        """The task's state once it has an entry after `after`, or when the time is up."""
+        deadline = time.monotonic() + seconds
+        with self.changed:
+            log = self._log(task_id)
+            while len(log.entries) <= after:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.changed.wait(remaining)
+            return log.state()
+
+    def wait_for_change(self, after: int, seconds: float) -> int:
+        """The change counter once it has passed `after`, or when the time is up."""
+        deadline = time.monotonic() + seconds
+        with self.changed:
+            while self.changes <= after:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.changed.wait(remaining)
+            return self.changes
+
+    def _log(self, task_id: str) -> TaskLog:
+        if task_id not in self.logs:
+            raise NoSuchTask(task_id)
+        return self.logs[task_id]
+
+    def _append(self, task_id: str, kind: str, sender: str, **fields) -> dict:
+        entry = self.logs[task_id].append(kind, sender, self.clock(), **fields)
+        self.changes += 1
+        self.changed.notify_all()
+        return entry
+
+    @staticmethod
+    def _check_text(text: str) -> None:
+        if not isinstance(text, str) or not text.strip():
+            raise Refused("a message needs text")

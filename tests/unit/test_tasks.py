@@ -1,0 +1,386 @@
+"""Tasks: the log, the state folded from it, and the rules callers rely on."""
+
+from __future__ import annotations
+
+import json
+import stat
+import threading
+import time
+
+import pytest
+
+from stealthbox.data import Data
+from stealthbox.tasks.log import (
+    CALLER, CANCELLED, DONE, FAILED, INTERRUPTED, STOPPED, USER, WAITING, WORKING, TaskLog, fold, view,
+)
+from stealthbox.tasks.store import NoSuchTask, Refused, TaskStore
+
+
+@pytest.fixture
+def store(tmp_path):
+    return TaskStore(Data(tmp_path))
+
+
+def finish(store, task_id, message, text="Done."):
+    store.started(task_id, message)
+    store.result(task_id, message, DONE, None, text, [], 0.01, "example.com")
+
+
+def ask(store, task_id, message, who=USER, text="Sign in, please."):
+    store.started(task_id, message)
+    store.question(task_id, message, who, text, "http://127.0.0.1:8423/console#" + task_id, 0.01, "example.com")
+
+
+# Creating and repeating
+
+def test_a_new_task_is_working_and_needs_a_run(store):
+    accepted = store.create("task-one", "Find the price", CALLER)
+    assert accepted.new and accepted.run == 2
+    assert accepted.state.state == WORKING
+    assert accepted.state.queued == (2,) and accepted.state.running is None
+    assert accepted.state.message == "Find the price"
+
+
+def test_the_same_create_again_runs_nothing_and_answers_the_same(store):
+    first = store.create("task-one", "Find the price", CALLER)
+    again = store.create("task-one", "Find the price", CALLER)
+    assert not again.new and again.run is None
+    assert again.state == first.state
+    assert len(store.entries("task-one")) == 2
+
+
+def test_the_same_id_with_another_message_is_refused(store):
+    store.create("task-one", "Find the price", CALLER)
+    with pytest.raises(Refused, match="different message"):
+        store.create("task-one", "Buy it", CALLER)
+
+
+@pytest.mark.parametrize("task_id", ["short", "has space", "x" * 65, "../../etc", ""])
+def test_a_bad_task_id_is_refused(store, task_id):
+    with pytest.raises(Refused, match="task id"):
+        store.create(task_id, "Find the price", CALLER)
+
+
+@pytest.mark.parametrize("text", ["", "   ", None])
+def test_a_message_needs_text(store, text):
+    with pytest.raises(Refused, match="needs text"):
+        store.create("task-one", text, CALLER)
+
+
+def test_a_task_nobody_made_is_not_found(store):
+    with pytest.raises(NoSuchTask):
+        store.state("task-none")
+    with pytest.raises(NoSuchTask):
+        store.message("task-none", "message-1", "hello", CALLER)
+
+
+# A run's life
+
+def test_a_run_that_finishes_stops_the_task_with_its_result(store):
+    store.create("task-one", "Find the price", CALLER)
+    store.started("task-one", 2)
+    assert store.state("task-one").running == 2
+    store.result("task-one", 2, DONE, None, "It is $39.", ["prices.csv"], 0.012, "example.com")
+    state = store.state("task-one")
+    assert state.state == STOPPED and state.running is None
+    assert state.result.outcome == DONE and state.result.text == "It is $39."
+    assert state.result.files == ("prices.csv",) and state.result.cost_usd == 0.012
+    assert state.site == "example.com"
+
+
+def test_a_message_to_a_stopped_task_starts_a_new_run(store):
+    store.create("task-one", "Find the price", CALLER)
+    finish(store, "task-one", 2)
+    accepted = store.message("task-one", "message-2", "And the shipping?", CALLER)
+    assert accepted.new and accepted.run == 5
+    assert accepted.state.state == WORKING and accepted.state.result is None
+
+
+def test_a_message_to_a_working_task_waits_its_turn(store):
+    store.create("task-one", "Find the price", CALLER)
+    store.started("task-one", 2)
+    accepted = store.message("task-one", "message-2", "In blue", CALLER)
+    assert accepted.run == 4
+    assert accepted.state.running == 2 and accepted.state.queued == (4,)
+    store.result("task-one", 2, DONE, None, "Done.", [], 0.0, None)
+    assert store.state("task-one").state == WORKING
+    assert store.state("task-one").queued == (4,)
+
+
+def test_the_same_message_again_runs_nothing(store):
+    store.create("task-one", "Find the price", CALLER)
+    first = store.message("task-one", "message-2", "In blue", CALLER)
+    again = store.message("task-one", "message-2", "In blue", CALLER)
+    assert first.new and not again.new and again.run is None
+    with pytest.raises(Refused, match="different text"):
+        store.message("task-one", "message-2", "In red", CALLER)
+
+
+# Questions and answers
+
+def test_a_question_makes_the_task_wait_on_who_it_is_for(store):
+    store.create("task-one", "Download my bill", CALLER)
+    ask(store, "task-one", 2)
+    state = store.state("task-one")
+    assert state.state == WAITING
+    assert state.waiting.who == USER and state.waiting.text == "Sign in, please."
+    assert state.waiting.url.endswith("#task-one") and state.waiting.seq == 4
+
+
+def test_a_message_to_a_waiting_task_answers_its_question(store):
+    store.create("task-one", "Download my bill", CALLER)
+    ask(store, "task-one", 2)
+    accepted = store.message("task-one", "message-2", "Done, carry on", USER)
+    assert accepted.run == 5 and accepted.state.state == WORKING
+    assert store.entries("task-one")[-1]["answers"] == 4
+
+
+def test_the_first_answer_wins_and_the_second_is_told_who_answered(store):
+    store.create("task-one", "Download my bill", CALLER)
+    ask(store, "task-one", 2)
+    store.message("task-one", "from-console", "Done, carry on", USER, answers=4)
+    with pytest.raises(Refused, match="the user already answered"):
+        store.message("task-one", "from-agent", "carry on", CALLER, answers=4)
+    assert [entry["kind"] for entry in store.entries("task-one")].count("message") == 2
+
+
+def test_answers_must_name_the_open_question(store):
+    store.create("task-one", "Download my bill", CALLER)
+    ask(store, "task-one", 2)
+    with pytest.raises(Refused, match="not the question"):
+        store.message("task-one", "message-2", "carry on", CALLER, answers=3)
+    store.message("task-one", "message-3", "carry on", CALLER)
+    with pytest.raises(Refused, match="not a question"):
+        store.message("task-one", "message-4", "carry on", CALLER, answers=99)
+
+
+def test_two_answers_at_the_same_moment_run_once(store):
+    store.create("task-one", "Download my bill", CALLER)
+    ask(store, "task-one", 2)
+    outcomes = []
+    barrier = threading.Barrier(8)
+
+    def answer(number):
+        barrier.wait()
+        try:
+            outcomes.append(store.message("task-one", f"answer-{number}", "carry on", CALLER, answers=4).run)
+        except Refused:
+            outcomes.append(None)
+
+    threads = [threading.Thread(target=answer, args=(number,)) for number in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(outcome is not None for outcome in outcomes) == [False] * 7 + [True]
+
+
+def test_a_question_for_the_caller(store):
+    store.create("task-one", "Sign me in", CALLER)
+    ask(store, "task-one", 2, who=CALLER, text="What is the code they texted you?")
+    assert store.state("task-one").waiting.who == CALLER
+    assert view("task-one", store.state("task-one"))["waiting"]["for"] == CALLER
+
+
+# Stopping, taking over, closing
+
+def test_stop_ends_messages_no_run_started(store):
+    store.create("task-one", "Find the price", CALLER)
+    state = store.stop("task-one", CALLER)
+    assert state.state == STOPPED and state.result.outcome == CANCELLED
+    assert state.result.text == "Stopped before it started."
+
+
+def test_stop_leaves_a_run_in_progress_for_the_pool_to_end(store):
+    store.create("task-one", "Find the price", CALLER)
+    store.started("task-one", 2)
+    store.message("task-one", "message-2", "In blue", CALLER)
+    state = store.stop("task-one", USER)
+    assert state.state == WORKING and state.running == 2 and state.queued == ()
+    store.result("task-one", 2, CANCELLED, None, "Stopped.", [], 0.0, None)
+    assert store.state("task-one").state == STOPPED
+
+
+def test_stop_withdraws_a_question(store):
+    store.create("task-one", "Download my bill", CALLER)
+    ask(store, "task-one", 2)
+    state = store.stop("task-one", USER)
+    assert state.state == STOPPED and state.waiting is None
+    assert state.result.outcome == CANCELLED and state.result.text == "Stopped while it was waiting."
+
+
+def test_stop_on_a_stopped_task_does_nothing(store):
+    store.create("task-one", "Find the price", CALLER)
+    finish(store, "task-one", 2)
+    before = store.entries("task-one")
+    store.stop("task-one", CALLER)
+    assert store.entries("task-one") == before
+
+
+def test_taking_over_pauses_a_working_task_until_handed_back(store):
+    store.create("task-one", "Find the price", CALLER)
+    store.started("task-one", 2)
+    assert store.pause("task-one").paused
+    assert store.pause("task-one").paused
+    assert [entry["kind"] for entry in store.entries("task-one")].count("paused") == 1
+    assert not store.resume("task-one").paused
+
+
+def test_nothing_to_take_over_when_no_run_is_working(store):
+    store.create("task-one", "Find the price", CALLER)
+    finish(store, "task-one", 2)
+    with pytest.raises(Refused, match="nothing running"):
+        store.pause("task-one")
+
+
+def test_a_run_that_ends_while_paused_is_not_paused_any_more(store):
+    store.create("task-one", "Find the price", CALLER)
+    store.started("task-one", 2)
+    store.pause("task-one")
+    store.result("task-one", 2, DONE, None, "Done.", [], 0.0, None)
+    store.message("task-one", "message-2", "Again", CALLER)
+    assert not store.state("task-one").paused
+
+
+def test_a_closed_task_leaves_the_list_and_takes_no_messages(store):
+    store.create("task-one", "Find the price", CALLER)
+    store.create("task-two", "Find the hours", CALLER)
+    finish(store, "task-one", 2)
+    store.close("task-one", USER)
+    assert [task_id for task_id, _ in store.tasks()] == ["task-two"]
+    with pytest.raises(Refused, match="closed"):
+        store.message("task-one", "message-2", "Again", CALLER)
+
+
+def test_a_working_task_must_be_stopped_before_it_is_closed(store):
+    store.create("task-one", "Find the price", CALLER)
+    with pytest.raises(Refused, match="stop the task"):
+        store.close("task-one", USER)
+
+
+def test_tasks_list_the_one_that_changed_last_first(tmp_path):
+    now = [1000.0]
+    store = TaskStore(Data(tmp_path), clock=lambda: now[0])
+    store.create("task-one", "Find the price", CALLER)
+    now[0] = 2000.0
+    store.create("task-two", "Find the hours", CALLER)
+    assert [task_id for task_id, _ in store.tasks()] == ["task-two", "task-one"]
+    now[0] = 3000.0
+    store.started("task-one", 2)
+    assert [task_id for task_id, _ in store.tasks()] == ["task-one", "task-two"]
+
+
+# Restarts
+
+def test_a_restart_ends_work_in_progress_as_failed_and_keeps_questions(tmp_path):
+    before = TaskStore(Data(tmp_path))
+    before.create("task-running", "Check out", CALLER)
+    before.started("task-running", 2)
+    before.message("task-running", "message-2", "And a receipt", CALLER)
+    before.create("task-queued", "Find the price", CALLER)
+    before.create("task-waiting", "Download my bill", CALLER)
+    ask(before, "task-waiting", 2)
+    before.create("task-done", "Find the hours", CALLER)
+    finish(before, "task-done", 2)
+
+    after = TaskStore(Data(tmp_path))
+    assert sorted(after.recover()) == ["task-queued", "task-running"]
+    running = after.state("task-running")
+    assert running.state == STOPPED and running.result.outcome == FAILED and running.result.why == INTERRUPTED
+    assert "Nothing was retried" in running.result.text
+    assert [entry["from"] for entry in after.entries("task-running")[-2:]] == ["system", "system"]
+    assert after.state("task-queued").result.why == INTERRUPTED
+    assert after.state("task-waiting").state == WAITING
+    assert after.state("task-waiting").waiting.text == "Sign in, please."
+    assert after.state("task-done").result.outcome == DONE
+    assert TaskStore(Data(tmp_path)).recover() == []
+
+
+def test_a_line_a_crash_cut_short_is_dropped_and_the_log_goes_on(tmp_path):
+    store = TaskStore(Data(tmp_path))
+    store.create("task-one", "Find the price", CALLER)
+    path = tmp_path / "tasks" / "task-one" / "log.jsonl"
+    with open(path, "a") as handle:
+        handle.write('{"seq":3,"time":1.0,"kind":"sta')
+    again = TaskStore(Data(tmp_path))
+    again.recover()
+    again.started("task-one", 2)
+    entries = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [entry["seq"] for entry in entries] == [1, 2, 3, 4]
+    assert entries[2]["kind"] == "result" and entries[3]["kind"] == "started"
+
+
+def test_an_entry_is_on_disk_before_the_call_returns(tmp_path):
+    store = TaskStore(Data(tmp_path))
+    store.create("task-one", "Find the price", CALLER)
+    path = tmp_path / "tasks" / "task-one" / "log.jsonl"
+    assert len(path.read_text().splitlines()) == 2
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+
+# Waiting
+
+def test_wait_answers_as_soon_as_an_entry_arrives(store):
+    store.create("task-one", "Find the price", CALLER)
+    threading.Timer(0.1, lambda: store.started("task-one", 2)).start()
+    began = time.monotonic()
+    state = store.wait("task-one", after=2, seconds=5)
+    assert state.running == 2 and time.monotonic() - began < 2
+
+
+def test_wait_gives_up_when_the_time_is_up(store):
+    store.create("task-one", "Find the price", CALLER)
+    began = time.monotonic()
+    state = store.wait("task-one", after=2, seconds=0.2)
+    assert state.seq == 2 and 0.15 < time.monotonic() - began < 2
+
+
+def test_wait_does_not_wait_when_there_is_already_news(store):
+    store.create("task-one", "Find the price", CALLER)
+    began = time.monotonic()
+    store.wait("task-one", after=0, seconds=5)
+    assert time.monotonic() - began < 1
+
+
+def test_the_change_counter_moves_with_every_entry(store):
+    assert store.wait_for_change(after=0, seconds=0.05) == 0
+    store.create("task-one", "Find the price", CALLER)
+    assert store.changes == 2
+    threading.Timer(0.1, lambda: store.started("task-one", 2)).start()
+    assert store.wait_for_change(after=2, seconds=5) == 3
+
+
+# The log itself
+
+def test_the_log_refuses_an_entry_from_the_wrong_sender(tmp_path):
+    log = TaskLog(tmp_path / "log.jsonl")
+    log.append("created", CALLER, 1.0)
+    with pytest.raises(ValueError, match="cannot come from"):
+        log.append("result", CALLER, 2.0, message=2, outcome=DONE, text="x")
+    with pytest.raises(ValueError, match="cannot come from"):
+        log.append("paused", CALLER, 2.0)
+
+
+def test_fold_needs_the_created_entry_first():
+    with pytest.raises(ValueError, match="created"):
+        fold([])
+    with pytest.raises(ValueError, match="created"):
+        fold([{"seq": 1, "time": 1.0, "kind": "message", "from": CALLER, "id": "m", "text": "x"}])
+
+
+def test_a_task_with_no_message_yet_is_stopped_without_a_result():
+    state = fold([{"seq": 1, "time": 1.0, "kind": "created", "from": CALLER}])
+    assert state.state == STOPPED and state.result is None and state.message is None
+
+
+def test_the_view_is_the_documented_shape(store):
+    store.create("task-one", "Find the price", CALLER)
+    finish(store, "task-one", 2, "It is $39.")
+    task = view("task-one", store.state("task-one"), store.entries("task-one", after=3))
+    assert set(task) == {"id", "state", "paused", "site", "message", "created", "updated", "seq",
+                         "waiting", "result", "entries"}
+    assert task["state"] == "stopped" and task["waiting"] is None
+    assert task["result"] == {"outcome": "done", "why": None, "text": "It is $39.", "files": [], "cost_usd": 0.01}
+    assert [entry["kind"] for entry in task["entries"]] == ["result"]
+    assert "entries" not in view("task-one", store.state("task-one"))
