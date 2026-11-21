@@ -94,7 +94,7 @@ def current_block(task: dict) -> list[str]:
         heading = {"done": "Answer:", "failed": "Failed:", "cancelled": "Cancelled:"}[result["outcome"]]
         lines = [heading, "  " + indented(result["text"], "  ")]
         if result["files"]:
-            lines.append("Files:")
+            lines.append(f"Files, in {task['files_folder']}:")
             lines.extend(f"  {name}" for name in result["files"])
         return lines
     return []

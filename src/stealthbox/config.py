@@ -22,6 +22,9 @@ class ConfigError(Exception):
 class Config:
     # Where things are
     data_dir: Path
+    # The data folder as the computer running the box sees it: it is a folder there, mounted
+    # into the box, and a path inside the box means nothing to a caller. None: the same folder.
+    host_data_dir: Path | None = None
     # In the box the API listens on every interface of the container; compose publishes the
     # port on the host's loopback only.
     api_host: str = "0.0.0.0"
@@ -158,6 +161,7 @@ def _url(raw: str) -> str:
 
 _VARIABLES = {
     "data_dir": ("STEALTHBOX_DATA", Path),
+    "host_data_dir": ("STEALTHBOX_HOST_DATA", Path),
     "api_host": ("STEALTHBOX_API_HOST", str),
     "api_port": ("STEALTHBOX_API_PORT", int),
     "box_url": ("STEALTHBOX_BOX_URL", _url),

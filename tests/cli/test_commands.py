@@ -1,7 +1,5 @@
 """Every command that is not chat, in text and JSON, with its exit code."""
 
-import threading
-import time
 
 import pytest
 
@@ -114,19 +112,22 @@ def test_share_prints_the_console_link_and_carries_both_addresses(run, api):
     assert "https://example.trycloudflare.com/console" in run("share").out
 
 
-def test_share_without_a_console_password_exits_4(run, api):
+def test_share_without_a_console_password_gives_the_owner_a_link_through_it_to_choose_one(run, api):
+    """The owner is usually away from the computer: the share starts, and the password is chosen through it."""
     api.set_console_password(False)
     result = run("share", "--json")
-    assert result.code == 4
-    assert result.json == {"ok": False, "error": "the console has no password yet", "next": "stealthbox password"}
+    assert result.code == 0
+    body = result.json
+    assert body["console_url"] is None and body["password_url"].startswith("https://example.trycloudflare.com/link/")
+    assert body["next"].startswith(f"Send the owner {body['password_url']} in your message now")
+    assert "run `stealthbox share` again for the console's address" in body["next"]
+    assert api.share.url is not None
+    text = run("share").out
+    assert "has no password yet" in text and "Give the owner this link to choose it: https://example.trycloudflare.com/link/" in text
 
 
-def test_share_without_a_console_password_exits_4_in_text_mode_too(run, api):
-    api.set_console_password(False)
-    result = run("share")
-    assert (result.code, result.out) == (4, "")
-    assert result.err == "Error: the console has no password yet\nNext: stealthbox password\n"
-    assert api.share.url is None
+def test_a_login_link_says_how_to_get_one_through_the_share(run, api):
+    assert "then `stealthbox login-link shop.example.com` again" in run("login-link", "shop.example.com", "--json").json["next"]
 
 
 def test_unshare(run, api):
@@ -148,7 +149,9 @@ def test_key_and_password_print_a_link_and_forbid_asking_in_chat(run, api, comma
     assert body["url"].startswith(f"http://127.0.0.1:{api.port}/link/")
     assert f"never ask for the {secret} in chat" in body["next"]
     assert "Give the owner this link now" in body["next"]
-    assert "run `stealthbox share` first" in body["next"]      # a 127.0.0.1 link opens only here
+    # A 127.0.0.1 link opens only here: the bot is told exactly how to get one through the share.
+    assert (f"if the owner is elsewhere run `stealthbox share` (it works before there is a console password), then "
+            f"`stealthbox {command}` again, and give the owner the new link, which opens through the share") in body["next"]
     assert run(command).out.startswith(f"Give the owner this link: http://127.0.0.1:{api.port}/link/")
 
 
@@ -159,25 +162,10 @@ def test_a_link_that_works_anywhere_has_no_share_hint(run, api):
     assert "stealthbox share" not in body["next"]
 
 
-def test_key_wait_returns_when_the_key_is_set(run, api):
-    api.set_model_key(False)
-    threading.Timer(0.2, lambda: api.set_model_key(True)).start()
+def test_key_has_no_wait_one_way_to_check_is_status(run, api):
     result = run("key", "--wait", "5", "--json")
-    assert result.code == 0
-    body = result.json
-    assert body["model_key"] is True and body["url"].startswith(f"http://127.0.0.1:{api.port}/link/")
-    assert f"Give the owner this link: http://127.0.0.1:{api.port}/link/" in result.err   # progress goes to stderr
-
-
-def test_key_wait_times_out_with_exit_4(run, api):
-    api.set_model_key(False)
-    started = time.monotonic()
-    result = run("key", "--wait", "0.3", "--json")
-    assert time.monotonic() - started < 3
-    assert result.code == 4
-    body = result.json
-    assert body["ok"] is False and body["error"] == "the model key was not set within 0.3 seconds"
-    assert "stealthbox key" in body["next"] and body["url"].startswith("http://")
+    assert result.code == 2 and "--wait" in result.json["error"]
+    assert "stealthbox status" in run("key", "--json").json["next"]
 
 
 def test_login_link(run, api):
@@ -216,7 +204,7 @@ def test_smoke_reached(run, api):
     result = run("smoke", "example.com", "--json")
     assert result.code == 0
     body = result.json
-    assert body["state"] == "done" and body["results"][0]["screenshot"] == "/data/smoke/1/example.com.jpg"
+    assert body["state"] == "done" and body["results"][0]["screenshot"] == "/Users/owner/.stealthbox2/data/smoke/1/example.com.jpg"
     assert api.requests[0]["body"] == {"sites": ["example.com"]}
     assert "Reached 1 of 1 sites." in run("smoke", "example.com").out
 

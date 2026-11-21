@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import math
-import sys
 import time
 import urllib.parse
 import uuid
@@ -16,7 +15,8 @@ from stealthbox.client import guidance, render
 from stealthbox.client.api import Api
 from stealthbox.client.result import EXIT_FAILED, EXIT_OK, EXIT_OWNER, ClientError, Result, UsageError
 
-DEFAULT_WAIT_SECONDS = 100.0
+# A command returns inside a bot's shell limit of 90 to 120 seconds, with room to spare.
+DEFAULT_WAIT_SECONDS = 75.0
 POLL_SECONDS = 1.0
 
 
@@ -29,10 +29,6 @@ class Context:
 
 def quoted(value: str) -> str:
     return urllib.parse.quote(value, safe="")
-
-
-def progress(message: str) -> None:
-    print(message, file=sys.stderr, flush=True)
 
 
 def non_negative_seconds(raw: str) -> float:
@@ -121,13 +117,23 @@ def status(context: Context, arguments: argparse.Namespace) -> Result:
                       render.render_status(current, next_step))
     next_step = None
     if not current["console_password_set"]:
-        next_step = "The owner has no console password yet: before sharing, run `stealthbox password`."
+        next_step = ("The owner has no console password yet: run `stealthbox password` for a link to choose one; if "
+                     "the owner is away from this computer run `stealthbox share`, which gives a link through the "
+                     "share to choose it.")
     return Result(EXIT_OK, {**current, "next": next_step}, render.render_status(current, next_step))
 
 
 def share(context: Context, arguments: argparse.Namespace) -> Result:
     shared = context.api.post("/v1/share")
     url = shared["console_url"]
+    if url is None:
+        password_url = shared["password_url"]
+        minutes = context.link_seconds / 60
+        next_step = guidance.share_without_password_next(password_url, minutes)
+        text = (f"The console is shared, and has no password yet: nobody can open it until the owner chooses one.\n"
+                f"Give the owner this link to choose it: {password_url}\n"
+                f"Next: {next_step}")
+        return Result(EXIT_OK, {**shared, "next": next_step}, text)
     next_step = (f"Send the owner {url} in your message now; the console asks for the console password, which only "
                  f"the owner knows. Stop sharing with `stealthbox unshare` when they ask.")
     text = (f"The console is shared at {url}\n"
@@ -141,10 +147,11 @@ def unshare(context: Context, arguments: argparse.Namespace) -> Result:
     return Result(EXIT_OK, {"shared": False}, "Stopped sharing. The old link no longer works.")
 
 
-def one_time_link(context: Context, body: dict, what: str, secret_name: str, check_command: str) -> Result:
+def one_time_link(context: Context, body: dict, what: str, secret_name: str, check_command: str,
+                  this_command: str) -> Result:
     link = context.api.post("/v1/links", body)
     url = link["url"]
-    next_step = guidance.link_next(what, url, secret_name, check_command)
+    next_step = guidance.link_next(what, url, secret_name, check_command, this_command)
     minutes = context.link_seconds / 60
     text = (f"Give the owner this link: {url}\n"
             f"It works once and lasts {minutes:g} minutes. Never ask for the {secret_name} in chat.\n"
@@ -153,29 +160,13 @@ def one_time_link(context: Context, body: dict, what: str, secret_name: str, che
 
 
 def key(context: Context, arguments: argparse.Namespace) -> Result:
-    result = one_time_link(context, {"kind": "key"}, "paste the model key into it", "model key",
-                           "stealthbox status")
-    if arguments.wait is None:
-        return result
-    url = result.fields["url"]
-    progress(f"Give the owner this link: {url}")
-    deadline = time.monotonic() + arguments.wait
-    while not context.api.get("/v1/status")["model_key_set"]:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ClientError(
-                f"the model key was not set within {arguments.wait:g} seconds",
-                "Check the owner has the link, then run `stealthbox status`; if the key is still not set run "
-                "`stealthbox key` for a new link.", EXIT_OWNER, {"url": url})
-        time.sleep(min(POLL_SECONDS, remaining))
-    next_step = "Stealthbox can work tasks now: start one with `stealthbox chat \"<message>\"`."
-    return Result(EXIT_OK, {"url": url, "model_key": True, "next": next_step},
-                  f"The model key is set.\nNext: {next_step}")
+    return one_time_link(context, {"kind": "key"}, "paste the model key into it", "model key", "stealthbox status",
+                         "stealthbox key")
 
 
 def password(context: Context, arguments: argparse.Namespace) -> Result:
     return one_time_link(context, {"kind": "password"}, "choose the console password there", "console password",
-                         "stealthbox status")
+                         "stealthbox status", "stealthbox password")
 
 
 def logins(context: Context, arguments: argparse.Namespace) -> Result:
@@ -190,7 +181,8 @@ def logins(context: Context, arguments: argparse.Namespace) -> Result:
 
 def login_link(context: Context, arguments: argparse.Namespace) -> Result:
     return one_time_link(context, {"kind": "login", "site": arguments.site},
-                         f"save their login for {arguments.site} there", "password", "stealthbox logins")
+                         f"save their login for {arguments.site} there", "password", "stealthbox logins",
+                         f"stealthbox login-link {arguments.site}")
 
 
 def forget_login(context: Context, arguments: argparse.Namespace) -> Result:
@@ -264,10 +256,6 @@ def wait_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--seconds", type=non_negative_seconds, default=DEFAULT_WAIT_SECONDS)
 
 
-def key_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--wait", type=non_negative_seconds, default=None)
-
-
 def site_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("site")
 
@@ -285,10 +273,12 @@ def help_arguments(parser: argparse.ArgumentParser) -> None:
 COMMANDS = {command.name: command for command in [
     Command("status", "", "Is Stealthbox ready, what is set up, where the console is.", no_arguments, status),
     Command("chat", "\"<message>\" [--task <id>] [--wait <seconds>]",
-            "Start a task, or send a message to one, wait up to --wait seconds (default 100) and print the task.",
+            f"Start a task, or send a message to one, wait up to --wait seconds (default {DEFAULT_WAIT_SECONDS:g}) "
+            f"and print the task.",
             chat_arguments, chat),
     Command("wait", "<task> [--seconds <n>]",
-            "Keep waiting (default 100 seconds) for a task to stop or ask, and print it.", wait_arguments, wait),
+            f"Keep waiting (default {DEFAULT_WAIT_SECONDS:g} seconds) for a task to stop or ask, and print it.",
+            wait_arguments, wait),
     Command("task", "<task>", "Show one task: state, conversation, result or question, files, cost.",
             task_argument, task),
     Command("tasks", "", "List the tasks: id, state, site, first message, when.", no_arguments, tasks),
@@ -296,9 +286,7 @@ COMMANDS = {command.name: command for command in [
     Command("close", "<task>", "Close a task: it leaves the list and gives up its browser.", task_argument, close),
     Command("share", "", "Start the console link for other devices and print it.", no_arguments, share),
     Command("unshare", "", "Stop the console link for other devices.", no_arguments, unshare),
-    Command("key", "[--wait <seconds>]",
-            "Print a one-time link for the owner to set the model key; --wait waits until it is set.",
-            key_arguments, key),
+    Command("key", "", "Print a one-time link for the owner to set the model key.", no_arguments, key),
     Command("password", "", "Print a one-time link for the owner to set the console password.",
             no_arguments, password),
     Command("logins", "", "List the saved logins (site and username, never a password).", no_arguments, logins),
@@ -306,7 +294,8 @@ COMMANDS = {command.name: command for command in [
             site_argument, login_link),
     Command("forget-login", "<site>", "Delete the saved login for a site.", site_argument, forget_login),
     Command("smoke", "<site> ... [--seconds <n>] | --run <id>",
-            "Visit the sites, wait (default 100 seconds) and print which were reached and the screenshots.",
+            f"Visit the sites, wait (default {DEFAULT_WAIT_SECONDS:g} seconds) and print which were reached and the "
+            f"screenshots.",
             smoke_arguments, smoke),
     Command("help", "[<command>]", "Print usage; `help --json` prints the command list as JSON.",
             help_arguments, None),

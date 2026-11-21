@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import ast
 import logging
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from aiohttp.test_utils import TestServer
 from yarl import URL
 
 from stealthbox import VERSION
+from stealthbox.api.app import create_app
 from stealthbox.api.context import CONTEXT
+from stealthbox.data import write_private
 from stealthbox.tasks.log import DONE
 from tests.api.conftest import sign_in
 from tests.api.test_task_routes import put
@@ -64,13 +68,34 @@ async def test_agents_md_missing_is_a_clear_json_404(api, agents_document):
 
 # Smoke
 
-async def test_smoke_starts_and_reports(api, bearer, smoke):
+async def test_smoke_starts_and_reports(api, bearer, smoke, data):
     response = await api.post("/v1/smoke", json={"sites": ["Example.com", "https://shop.example.org/home"]},
                               headers=bearer)
     assert response.status == 202 and await response.json() == {"id": "smoke-1"}
     assert smoke.started == [["example.com", "shop.example.org"]]
     report = await api.get("/v1/smoke/smoke-1", headers=bearer)
-    assert await report.json() == {"id": "smoke-1", "state": "done", "results": [SMOKE_RESULT]}
+    # With no host folder set, the screenshot's path is the data folder's own.
+    screenshot = str(data.root / SMOKE_RESULT["screenshot"])
+    assert await report.json() == {"id": "smoke-1", "state": "done", "results": [{**SMOKE_RESULT, "screenshot": screenshot}]}
+
+
+async def test_paths_are_given_as_the_host_sees_the_data_folder(config, data, store, pool, share, logins, smoke,
+                                                               key_checks, agents_document, clock, aiohttp_client):
+    """The data folder is a folder on the host mounted into the box: a path inside the box
+    means nothing to a caller, so files and screenshots are named where the host has them."""
+    host = replace(config, host_data_dir=Path("/home/owner/.stealthbox2/data"))
+    write_private(data.model_key, b"sk-or-v1-test\n")
+    api = await aiohttp_client(TestServer(create_app(host, data, store, pool, share, logins, smoke,
+                                                     validate_key=key_checks, agents_document=agents_document,
+                                                     clock=clock)))
+    bearer = {"Authorization": f"Bearer {data.api_token.read_text().strip()}"}
+    task = await (await api.put("/v1/tasks/task-one", json={"message": "Find the price"}, headers=bearer)).json()
+    assert task["files_folder"] == "/home/owner/.stealthbox2/data/tasks/task-one/files"
+    listed = (await (await api.get("/v1/tasks", headers=bearer)).json())["tasks"][0]
+    assert listed["files_folder"] == task["files_folder"]
+    await api.post("/v1/smoke", json={"sites": ["example.com"]}, headers=bearer)
+    report = await (await api.get("/v1/smoke/smoke-1", headers=bearer)).json()
+    assert report["results"][0]["screenshot"] == "/home/owner/.stealthbox2/data/smoke/1/example.com.jpg"
 
 
 async def test_smoke_with_no_body_uses_the_default_sites(api, bearer, smoke):

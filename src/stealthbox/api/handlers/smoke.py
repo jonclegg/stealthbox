@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from aiohttp import web
 
 from stealthbox.api.http import ApiError, context_of, read_object, reply, site_of
@@ -19,8 +21,12 @@ async def start_smoke(request: web.Request) -> web.Response:
 
 
 async def get_smoke(request: web.Request) -> web.Response:
+    context = context_of(request)
     smoke_id = request.match_info["id"]
-    smoke = context_of(request).smoke.get(smoke_id)
+    smoke = context.smoke.get(smoke_id)
     if smoke is None:
         raise ApiError(404, f"no smoke test {smoke_id}", "stealthbox smoke <site>")
-    return reply({"id": smoke_id, **smoke})
+    # A screenshot's path on the caller's computer, where it can be opened.
+    results = [{**result, "screenshot": result["screenshot"] and context.on_host(Path(result["screenshot"]))}
+               for result in smoke["results"]]
+    return reply({"id": smoke_id, "state": smoke["state"], "results": results})

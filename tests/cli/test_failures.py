@@ -177,7 +177,7 @@ def test_usage_error_in_text_mode(run_process, api):
     [], ["frobnicate"], ["chat", ""], ["chat", "hi", "--wait", "-5"], ["chat", "hi", "--wait", "soon"],
     ["chat", "hi", "--bogus"], ["wait"], ["task"], ["stop-task"], ["close", "a", "b"], ["login-link"],
     ["forget-login"], ["smoke"], ["smoke", "a.com", "--run", "x"], ["status", "extra"], ["help", "nothing"],
-    ["key", "--wait", "-1"],
+    ["key", "--wait", "5"],
 ])
 def test_wrong_usage_exits_2_and_says_so_as_json(run, api, arguments):
     result = run(*arguments, "--json")

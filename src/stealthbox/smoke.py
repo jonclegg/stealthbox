@@ -99,7 +99,7 @@ class Smoke:
             shot = browser.surface.screenshot()
             path = folder / f"{site}.jpg"
             path.write_bytes(shot.jpeg)
-            result["screenshot"] = str(path)
+            result["screenshot"] = str(path.relative_to(services.data.root))
         except SurfaceError as error:
             result["error"] = result["error"] or f"no screenshot: {first_line(error)}"
         # Every tab this visit opened, not just its own: the agent may move to another while it

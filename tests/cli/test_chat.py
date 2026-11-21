@@ -23,8 +23,10 @@ def test_done_json(run, api, fixed_ids):
     assert (body["task"]["state"], body["task"]["result"]["outcome"]) == ("stopped", "done")
     assert body["task"]["result"]["text"] == "The answer is 42."
     assert body["task"]["result"]["files"] == ["report.txt"]
+    assert body["task"]["files_folder"] == f"/Users/owner/.stealthbox2/data/tasks/{TASK_ID}/files"
     assert body["next"] == (
-        "The answer is in task.result.text. The saved files are listed in task.result.files. To follow up run "
+        "The answer is in task.result.text. The saved files are listed in task.result.files, in the folder "
+        "task.files_folder on this computer. To follow up run "
         f"`stealthbox chat --task {TASK_ID} \"<message>\"`; when you are finished run `stealthbox close {TASK_ID}`.")
 
 
@@ -44,7 +46,8 @@ def test_done_text(run, api, fixed_ids):
     result = run("chat", "finish")
     assert (result.code, result.err) == (0, "")
     assert result.out.startswith(f"Task {TASK_ID}\nState: stopped (done)\n")
-    assert "Answer:\n  The answer is 42.\nFiles:\n  report.txt\n" in result.out
+    assert (f"Answer:\n  The answer is 42.\nFiles, in /Users/owner/.stealthbox2/data/tasks/{TASK_ID}/files:\n"
+            f"  report.txt\n") in result.out
     assert api.token not in result.out + result.err
 
 

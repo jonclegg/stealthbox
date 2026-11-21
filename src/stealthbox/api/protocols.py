@@ -24,6 +24,6 @@ class Smoke(Protocol):
 
     def get(self, smoke_id: str) -> dict | None:
         """`{"state": "running" | "done", "results": [...]}`, one result per site so far: `site`,
-        `reached`, `screenshot` (a path, or None) and `error` (or None). None when there is no
-        smoke test with that id."""
+        `reached`, `screenshot` (its path inside the data folder, or None) and `error` (or None).
+        None when there is no smoke test with that id."""
         ...

@@ -11,6 +11,7 @@ import sys
 import threading
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from aiohttp import web
@@ -29,6 +30,7 @@ from tests.support.scripted_runs import ScriptedRuns
 BASE_TIME = 1_700_000_000.0
 CONSOLE_PASSWORD = "correct horse battery staple"
 SHARE_ADDRESS = "https://example.trycloudflare.com"
+HOST_DATA = Path("/Users/owner/.stealthbox2/data")
 
 
 class StepClock:
@@ -49,8 +51,9 @@ class RealApi:
         self.listener.bind(("127.0.0.1", 0))
         self.port = self.listener.getsockname()[1]
         # A long wait ends at the API's own cap, so waits are short; the client still asks for up to 25 seconds.
-        self.config = Config(data_dir=folder / "data", api_port=self.port, longest_wait_seconds=0.4,
-                             password_scrypt_n=2 ** 10)
+        # The data folder as the launcher tells the box the host sees it: paths the client prints are there.
+        self.config = Config(data_dir=folder / "data", host_data_dir=HOST_DATA, api_port=self.port,
+                             longest_wait_seconds=0.4, password_scrypt_n=2 ** 10)
         self.data = Data(self.config.data_dir)
         self.store = TaskStore(self.data, clock=StepClock())
         self.pool = FakePool(self.store)

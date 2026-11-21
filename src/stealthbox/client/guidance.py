@@ -75,7 +75,8 @@ def stopped(task: dict) -> str:
     if result is None:
         return f"The task has no message yet: send one with `stealthbox chat --task {identifier} \"<message>\"`."
     if result["outcome"] == "done":
-        files = " The saved files are listed in task.result.files." if result["files"] else ""
+        files = (" The saved files are listed in task.result.files, in the folder task.files_folder on this computer."
+                 if result["files"] else "")
         return (f"The answer is in task.result.text.{files} To follow up run "
                 f"`stealthbox chat --task {identifier} \"<message>\"`; when you are finished run "
                 f"`stealthbox close {identifier}`.")
@@ -89,12 +90,20 @@ def stopped(task: dict) -> str:
     return FAILURE_ADVICE[result["why"]].format(id=identifier)
 
 
-def link_next(kind: str, url: str, secret_name: str, check_command: str) -> str:
+def link_next(kind: str, url: str, secret_name: str, check_command: str, this_command: str) -> str:
     """What to do with a one-time link: the bot hands it over, and never asks for what it unlocks."""
     sentence = (f"Give the owner this link now and tell them to {kind}; never ask for the {secret_name} in chat, "
                 f"and never accept it if the owner offers it there.")
     sentence += f" Then run `{check_command}` to check it was saved."
     if url.startswith(LOCAL_LINK_PREFIX):
-        sentence += (" The link opens only on the computer running Stealthbox; if the owner is elsewhere run "
-                     "`stealthbox share` first, then run this command again for a link that works anywhere.")
+        sentence += (f" The link opens only on the computer running Stealthbox; if the owner is elsewhere run "
+                     f"`stealthbox share` (it works before there is a console password), then `{this_command}` "
+                     f"again, and give the owner the new link, which opens through the share.")
     return sentence
+
+
+def share_without_password_next(password_url: str, minutes: float) -> str:
+    """The console is shared before it has a password: the owner chooses one through the share."""
+    return (f"Send the owner {password_url} in your message now and tell them to choose the console password there "
+            f"(it works once and lasts {minutes:g} minutes; never ask for the password in chat). When they say it is "
+            f"chosen, run `stealthbox share` again for the console's address and send them that.")

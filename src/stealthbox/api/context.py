@@ -37,6 +37,14 @@ class Context:
     agents_document: Path
     waiters: ThreadPoolExecutor          # requests that wait on a task: one thread each, kept off the event loop
 
+    def on_host(self, relative: Path) -> str:
+        """Where a path inside the data folder is on the computer the caller runs on."""
+        return str((self.config.host_data_dir or self.data.root) / relative)
+
+    def files_folder(self, task_id: str) -> str:
+        """Where a task's saved files are, on the caller's computer."""
+        return self.on_host(Path("tasks") / task_id / "files")
+
     def device_of(self, request: web.Request) -> dict | None:
         return self.devices.find(request.cookies.get(COOKIE_NAME), request.headers.get("Host"))
 

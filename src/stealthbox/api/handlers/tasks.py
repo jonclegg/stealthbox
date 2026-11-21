@@ -35,7 +35,8 @@ def accepted_reply(context: Context, task_id: str, accepted: Accepted) -> web.Re
     """Answer a create or a message, and hand the run it needs to the pool."""
     if accepted.run is not None:
         context.pool.run(task_id, accepted.run)
-    return reply(view(task_id, accepted.state, context.store.steps_of(task_id)), 201 if accepted.new else 200)
+    return reply(view(task_id, accepted.state, context.store.steps_of(task_id), context.files_folder(task_id)),
+                 201 if accepted.new else 200)
 
 
 def message_text(request: web.Request, body: dict, name: str) -> str:
@@ -88,7 +89,7 @@ def current(context: Context, task_id: str, entries_after: int | None = None) ->
     store = context.store
     with store.changed:
         entries = store.entries(task_id, entries_after) if entries_after is not None else None
-        return view(task_id, store.state(task_id), store.steps_of(task_id), entries)
+        return view(task_id, store.state(task_id), store.steps_of(task_id), context.files_folder(task_id), entries)
 
 
 async def get_task(request: web.Request) -> web.Response:
@@ -104,7 +105,9 @@ async def get_task(request: web.Request) -> web.Response:
 
 
 async def list_tasks(request: web.Request) -> web.Response:
-    return reply({"tasks": [view(task_id, state, steps) for task_id, state, steps in context_of(request).store.tasks()]})
+    context = context_of(request)
+    return reply({"tasks": [view(task_id, state, steps, context.files_folder(task_id))
+                            for task_id, state, steps in context.store.tasks()]})
 
 
 async def get_changes(request: web.Request) -> web.Response:

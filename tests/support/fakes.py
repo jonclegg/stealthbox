@@ -9,7 +9,7 @@ from pathlib import Path
 
 SHARE_ADDRESS = "https://fake-name-here.trycloudflare.com"
 CLOUDFLARED_OUTPUT = ("INF Requesting new quick Tunnel", f"INF |  {SHARE_ADDRESS}  |")
-SMOKE_RESULT = {"site": "example.com", "reached": True, "screenshot": "/data/smoke/1/example.com.jpg",
+SMOKE_RESULT = {"site": "example.com", "reached": True, "screenshot": "smoke/1/example.com.jpg",
                 "error": None}
 
 

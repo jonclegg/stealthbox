@@ -10,6 +10,7 @@ import pytest
 from stealthbox.api.context import CONTEXT
 from stealthbox.share import Share
 from tests.api.conftest import sign_in
+from tests.api.test_links import NEW_PASSWORD
 from tests.support.fakes import SHARE_ADDRESS, fake_cloudflared
 
 pytestmark = pytest.mark.usefixtures("password_set")
@@ -23,7 +24,8 @@ def arguments_of(share: Share) -> list[str]:
 async def test_starting_the_share_runs_cloudflared_at_the_api_and_reports_its_address(api, bearer, share, config):
     response = await api.post("/v1/share", headers=bearer)
     assert response.status == 200
-    assert await response.json() == {"url": SHARE_ADDRESS, "console_url": f"{SHARE_ADDRESS}/console"}
+    assert await response.json() == {"url": SHARE_ADDRESS, "console_url": f"{SHARE_ADDRESS}/console",
+                                     "password_url": None}
     assert arguments_of(share) == [f"tunnel --url http://127.0.0.1:{config.api_port}"]
 
 
@@ -138,9 +140,21 @@ async def test_stopping_twice_is_harmless(config, tmp_path, started):
     assert await share.stop() is False
 
 
-async def test_sharing_without_a_console_password_is_412_and_starts_nothing(api, bearer, share, data):
+async def test_sharing_without_a_console_password_gives_a_link_through_the_share_to_choose_one(
+        api, bearer, share, data):
+    """The owner away from the computer sets the password through the share; until then the
+    share opens nothing, because with no password there is no way in."""
     data.console_password.unlink()
     response = await api.post("/v1/share", headers=bearer)
-    assert response.status == 412
-    assert await response.json() == {"error": "the console has no password yet", "next": "stealthbox password"}
-    assert share.process is None and arguments_of(share) == []
+    assert response.status == 200
+    shared = await response.json()
+    assert shared["url"] == SHARE_ADDRESS and shared["console_url"] is None
+    assert shared["password_url"].startswith(f"{SHARE_ADDRESS}/link/")
+    host = {"Host": SHARE_ADDRESS.removeprefix("https://")}
+    path = shared["password_url"].removeprefix(SHARE_ADDRESS)
+    page = await api.get(path, headers=host)
+    assert page.status == 200 and "Choose a console password" in await page.text()
+    chosen = await api.post(path, headers=host, data={"password": NEW_PASSWORD, "again": NEW_PASSWORD})
+    assert chosen.status == 200 and data.console_password.exists()
+    again = await (await api.post("/v1/share", headers=bearer)).json()
+    assert again == {"url": SHARE_ADDRESS, "console_url": f"{SHARE_ADDRESS}/console", "password_url": None}

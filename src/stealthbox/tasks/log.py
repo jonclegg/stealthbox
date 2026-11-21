@@ -127,13 +127,14 @@ def fold(entries: list[dict]) -> State:
                  seq=entries[-1]["seq"], running=running, queued=queued)
 
 
-def view(task_id: str, state: State, steps: int, entries: list[dict] | None = None) -> dict:
-    """The task as the API gives it: `steps` is how many steps its runs have recorded, and
-    `entries` are there when the caller asked for some."""
+def view(task_id: str, state: State, steps: int, files_folder: str, entries: list[dict] | None = None) -> dict:
+    """The task as the API gives it: `steps` is how many steps its runs have recorded,
+    `files_folder` where its saved files are on the caller's computer, and `entries` are
+    there when the caller asked for some."""
     task = {
         "id": task_id, "state": state.state, "paused": state.paused, "closed": state.closed, "site": state.site,
         "message": state.message, "created": state.created, "updated": state.updated, "seq": state.seq,
-        "steps": steps, "waiting": None, "result": None,
+        "steps": steps, "files_folder": files_folder, "waiting": None, "result": None,
     }
     if state.waiting is not None:
         task["waiting"] = {"for": state.waiting.who, "text": state.waiting.text, "url": state.waiting.url,
