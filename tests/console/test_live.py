@@ -114,8 +114,8 @@ def test_the_view_stays_in_sight_with_the_phone_keyboard_up(console, server, scr
     page.wait_for_function("document.getElementById('view').getBoundingClientRect().bottom <= 420")
     view = page.locator("#view").bounding_box()
     DIAGNOSTIC = page.evaluate("[...document.querySelectorAll('body *')].filter(n=>n.getBoundingClientRect().height>0 && n.getBoundingClientRect().top<420).map(n=>n.tagName+'#'+n.id+' '+n.className+' '+Math.round(n.getBoundingClientRect().top)+'+'+Math.round(n.getBoundingClientRect().height)+' '+(n.children.length?'':n.textContent.slice(0,40))).slice(0,80)", isolated_context=False)
-    DIAGNOSTIC = "\n".join(DIAGNOSTIC)
-    assert view["y"] >= 0 and view["y"] + view["height"] <= 420 and view["height"] >= 200, (view, "LAYOUT\n" + DIAGNOSTIC)
+    print("LAYOUT\n" + "\n".join(DIAGNOSTIC))
+    assert view["y"] >= 0 and view["y"] + view["height"] <= 420 and view["height"] >= 200, view
     expect(page.locator("#task-message")).to_be_hidden()
     expect(page.locator("#banner")).to_be_hidden()
     page.keyboard.type("ok")
