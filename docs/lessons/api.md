@@ -1,0 +1,103 @@
+# Lessons carried into the API
+
+Each rule says why it exists and which test guards it. Tests are in `tests/api/`.
+
+## Waiting
+
+| Rule | Why | Test |
+|---|---|---|
+| A wait ends at `longest_wait_seconds` (25) whatever the caller asked for | A Cloudflare tunnel ends a request at 100 seconds | `test_a_wait_with_no_news_ends_at_the_cap_not_at_what_was_asked`, `test_changes_with_nothing_new_returns_the_same_counter_at_the_cap` |
+| No server-sent events: long polls only | A quick tunnel holds an event stream back until it ends, so the share link would never see an event | `test_a_wait_returns_early_when_news_arrives`, `test_changes_waits_for_the_next_change` |
+| Waits run on their own thread pool, off the event loop, sized for many at once | Callers wait together (a console per device, several bots); a blocked loop would stop every other request | `test_many_requests_can_wait_at_once_and_all_hear_the_news`, `test_the_event_loop_is_free_while_requests_wait` |
+| A wait on an unknown task is an immediate 404 | A caller must not hang on a typo | `test_a_wait_on_a_task_that_does_not_exist_is_404_at_once` |
+| A task's state and entries are read together, so `seq` is the last entry sent | A caller uses `seq` as its next `after`; a gap or repeat loses or doubles an entry | `test_a_task_carries_its_entries_after_a_number` |
+
+## Errors
+
+| Rule | Why | Test |
+|---|---|---|
+| Every error is JSON `{"error", "next"}`, including 404, 405 and a bare 500 | A dropped or HTML error becomes Cloudflare's bare 502 and tells the caller nothing | `test_every_failure_is_json_with_error_and_next`, `test_nothing_undeclared_is_served`, `test_a_wrong_method_is_a_json_405` |
+| An unhandled exception is a generic 500, logged with its route's pattern, never its path | A path can hold a one-time code; a message can hold anything | `test_an_unhandled_error_is_a_json_500_with_no_details_and_is_logged`, `test_a_one_time_code_is_never_in_a_log_line` |
+| An odd `Authorization` header is a 401, not a crash | A header with bytes outside ASCII once broke the compare | `test_an_authorization_header_with_odd_bytes_is_refused_not_a_crash`, `test_the_token_is_compared_exactly` |
+| The token never appears in an error body | Errors are shown to people and pasted into chats | `test_the_token_never_appears_in_an_error` |
+
+## Who may call
+
+| Rule | Why | Test |
+|---|---|---|
+| Authorisation is declared per route and enforced in one function | Two if-chains of 120 and 215 lines let the rule drift | `test_the_table_is_the_documented_routes`, `test_every_route_in_the_architecture_document_is_in_the_table`, `test_each_route_lets_in_only_its_declared_callers`, `test_the_router_serves_only_what_the_table_declares` |
+| A signed-in console cannot do what needs the token (links, share, smoke, status) | A stolen phone must not hand out links or start the tunnel | `test_the_console_cannot_make_links`, `test_the_share_needs_the_token`, `test_status_needs_the_token` |
+| A POST, or a WebSocket, with a foreign `Origin` is refused, whatever it carries | Browsers send `Origin` on every POST and socket; a page on another site must not borrow a cookie | `test_a_post_from_another_website_is_refused_whatever_it_carries`, `test_a_socket_from_another_website_is_refused_even_with_the_cookie`, `test_a_sign_in_form_from_another_website_is_refused`, `test_a_link_form_from_another_website_is_refused_and_the_link_survives`, `test_the_origin_rule` |
+| A request with no `Origin` passes | A navigation, or not a browser at all | `test_a_get_with_a_foreign_origin_is_a_navigation_and_still_needs_its_cookie` |
+| Pages say `Referrer-Policy: same-origin`, not `no-referrer` | With no referrer a form posts `Origin: null`, which the rule above refuses | `test_the_pages_cannot_be_framed_or_cached`, `test_the_origin_rule` |
+| Nothing is cached; nothing is framed | The share goes through Cloudflare's CDN | `test_everything_is_marked_private_and_unframeable` |
+| A Host header proves nothing: no sign-in is waived for `localhost`, and no password means no way in | A forged `Host: localhost` must not open the console | `test_with_no_password_there_is_no_way_in_even_with_a_forged_localhost` |
+
+## The console password, devices, and the lockout
+
+| Rule | Why | Test |
+|---|---|---|
+| scrypt (n = `password_scrypt_n`, r = 8, p = 1), only the hash kept, mode 0600; each hash records its own cost | A leaked file must not give the password, and a cost change must not break old hashes | `test_the_password_is_kept_only_as_a_private_scrypt_hash` |
+| 5 wrong tries lock that visitor for 15 minutes; a locked visitor is refused before the password is looked at | Guessing must be slow, and a lock that the right password lifts is no lock | `test_five_wrong_tries_lock_that_visitor_for_fifteen_minutes` |
+| One visitor's guesses lock only that visitor | A share address is public (certificate logs list it); a stranger must not lock the owner out | `test_a_strangers_guesses_lock_out_only_the_stranger` |
+| The visitor is the address Cloudflare saw (`Cf-Connecting-Ip`) on a share, else the socket's | Through a tunnel every connection comes from the tunnel | `test_a_strangers_guesses_lock_out_only_the_stranger` |
+| 30 wrong tries from everyone within 15 minutes lock everyone | Bounds guessing from many addresses | `test_thirty_wrong_tries_from_everywhere_lock_everyone_for_fifteen_minutes`, `test_wrong_tries_older_than_the_lockout_do_not_add_up_across_everyone` |
+| A right password clears that visitor's count; a new password lifts every lock | The owner is not punished for typos, and a reset is the way out of a lock | `test_a_right_password_clears_that_visitors_count`, `test_a_new_password_lifts_every_lock` |
+| Changing the password needs the current one, and that check counts toward the lockout | A stolen signed-in phone must not be able to guess the password through the change form | `test_changing_the_password_needs_the_current_one_and_a_strong_new_one`, `test_the_current_password_check_counts_toward_the_lockout` |
+| Strength: at least 8 characters, 5 distinct characters, none of the guessable words, at least 50 bits ("Fair"); the page's meter is the same rule | Two copies of a rule drift | `test_password_strength`, `test_the_password_page_scores_passwords_exactly_as_the_server_does` |
+| A device cookie works only on the Host it was made for, for 30 days | A cookie carried to another address (a lookalike, an old share) must not work there | `test_a_device_cookie_works_only_on_the_host_it_was_made_for`, `test_a_device_lasts_thirty_days_and_then_is_signed_out` |
+| Only a hash of each cookie is kept | A copy of the devices file must sign nobody in | `test_devices_outlive_a_restart_and_the_cookie_is_never_stored` |
+| The cookie is `HttpOnly; SameSite=Lax` | Lax, not Strict: a link opened from Messages is a cross-site navigation, and Strict would leave the cookie off it | `test_the_right_password_signs_in_with_a_cookie_that_lasts_thirty_days` |
+| The cookie is `Secure` through a share, behind an `X-Forwarded-Proto: https` proxy, and on the owner's https address | A tunnel's proxy hands the API plain http | `test_the_cookie_is_secure_when_the_browser_came_over_https`, `test_the_cookie_is_secure_on_the_owners_https_address` |
+| A new password signs every device out (this browser gets a fresh cookie) | A reset is how a lost phone is cut off | `test_a_new_password_signs_every_device_out_and_this_one_gets_a_fresh_cookie` |
+| Stopping the share signs out the devices that came through it | Its address never comes back, so those cookies are of no use | `test_stopping_the_share_ends_the_process_and_signs_out_the_devices_that_came_through_it` |
+
+## One-time links
+
+| Rule | Why | Test |
+|---|---|---|
+| A link is good for `link_seconds` (15 minutes) | A link in a chat should not work next week | `test_a_link_expires_after_fifteen_minutes_with_a_page_that_says_so` |
+| A link works once, even when requests race for it | Two taps, or a retry, must not save twice | `test_requests_racing_over_http_for_one_link_get_one_winner`, `test_threads_racing_for_one_link_get_one_winner`, `test_a_link_works_once` |
+| A form that fails (bad key, weak password, blank field) does not use the link up | The person fixes the typo on the same page | `test_a_key_openrouter_refuses_is_not_saved_and_the_link_still_works`, `test_a_password_link_refuses_a_weak_or_mismatched_password_and_stays_good` |
+| A new password voids every outstanding link | A stale reset link must not set the password again | `test_a_new_password_signs_every_device_out_and_voids_every_outstanding_link` |
+| The key is checked with OpenRouter before it is saved, and saved 0600 | A mistyped key should not be kept, and a key is a secret | `test_a_good_key_is_checked_saved_privately_and_the_page_says_go_back_to_the_console`, `test_a_key_openrouter_refuses_is_not_saved_and_the_link_still_works` |
+| The key page opens only on this computer or through the link's own address | Another website that points its own name at this computer must not be able to swap in a key of its own | `test_the_key_page_opens_only_on_this_computer_or_through_the_links_own_address`, `test_the_key_page_opens_on_the_owners_address` |
+| The password and login pages work through the share | The person setting them is usually away from the computer | `test_the_other_pages_open_through_a_share` |
+| A login link saves for the site it was made for, whatever the form says | A page must not be able to talk Stealthbox into replacing another site's login | `test_the_site_a_login_link_was_made_for_is_the_site_saved_whatever_the_form_says` |
+| Pages escape every value | A site name or a message is page text, not markup | `test_markup_in_a_site_or_message_is_escaped` |
+| Pages tell the person to go back to the console and press "Done, carry on" | The person is at the console; the agent is not the one being talked to | `test_the_login_page_names_the_site_and_never_echoes_a_password`, `test_a_good_key_is_checked_saved_privately_and_the_page_says_go_back_to_the_console` |
+| Links start from the owner's address, else the share, else this computer | A run must never fail for lack of a share, and a link must open from where the person is | `test_links_start_from_the_owners_address_else_the_share_else_this_computer`, `test_links_are_made_from_the_owners_address_else_the_share_else_this_computer` |
+
+## Tasks
+
+| Rule | Why | Test |
+|---|---|---|
+| A create or a message repeated is 200 and runs nothing more | A caller retries freely | `test_the_same_create_again_is_200_and_runs_nothing_more`, `test_a_message_sent_twice_is_201_then_200_and_runs_once` |
+| The first answer wins; the second is a 409 naming who answered | The console's "Done, carry on" and a caller can both answer; two runs would be worse than one | `test_the_first_answer_wins_and_the_second_is_told_who_answered` |
+| A message is from the `user` when the console sends it and the `caller` when the token does | The model must be able to tell who said what | `test_who_sent_a_message_is_the_user_for_the_console_and_the_caller_for_the_token` |
+| After a restart a cut-off run is failed `interrupted`, nothing restarts, and a question stays open | Half a checkout run twice is worse than one stopped | `test_a_restart_ends_the_run_it_cut_off_and_keeps_open_questions` |
+| A step the agent is still writing is left for the next read | A last line with no newline is a write in progress | `test_a_step_still_being_written_is_left_for_the_next_read` |
+
+## Files
+
+| Rule | Why | Test |
+|---|---|---|
+| Screenshots, files and the console's own files are served only from under their folder: `..`, absolute paths, `%2F`, a NUL byte and a link that leads out are all "no such file" | The data folder holds the token, the key and every login | `test_paths_cannot_climb_out_of_the_tasks_folder`, `test_file_inside_refuses_everything_outside_the_folder`, `test_the_console_files_cannot_be_climbed_out_of` |
+| A task's files download instead of opening, and carry `nosniff` | A saved web page opened on the console's address would run as part of the console | `test_a_file_is_served_as_a_download_and_may_be_in_a_folder` |
+| The app page and the one-time page templates are not served as files | The app is for a signed-in device | `test_the_stylesheet_and_script_are_served_to_anyone_but_the_app_page_and_templates_are_not` |
+
+## The share and the viewer
+
+| Rule | Why | Test |
+|---|---|---|
+| The tunnel's address is read from cloudflared's output, never `api.trycloudflare.com` | That name is the service cloudflared asks, and appears in its error lines | `test_the_address_is_not_taken_from_cloudflareds_own_service_name` |
+| A share that died on its own is not reported | Its address is dead; links must fall back | `test_a_share_that_died_on_its_own_is_not_reported` |
+| The app stops the tunnel when it closes | A child process must not outlive the API | `test_closing_the_app_stops_the_tunnel` |
+| The viewer answers with the `binary` subprotocol | A browser drops a socket whose server picks none of the subprotocols it offered (noVNC offers `binary`) | `test_bytes_go_both_ways_between_the_browser_and_the_screen` |
+| The screen is connected before the socket is upgraded | A dead screen is then a JSON 502, not a socket that opens and closes | `test_a_screen_that_does_not_answer_is_502`, `test_a_task_with_no_browser_to_show_is_503` |
+
+## For whoever starts the server
+
+- Pass `access_log=None` to `web.run_app`: the access log would write `/link/<code>` paths.
+- aiohttp's listen backlog is 128. The old server's 5 overflowed with twenty callers and reset connections; do not lower it.
+- Call `TaskStore.recover()` before `create_app`.

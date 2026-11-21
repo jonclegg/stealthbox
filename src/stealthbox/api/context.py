@@ -1,0 +1,75 @@
+"""What the handlers hold: the services the API is built from."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from aiohttp import web
+
+from stealthbox.api.auth import COOKIE_NAME, ApiToken, ConsolePassword, Devices, hostname_of, is_loopback
+from stealthbox.api.links import Links
+from stealthbox.api.protocols import Logins, Smoke
+from stealthbox.config import Config
+from stealthbox.data import Data
+from stealthbox.pool.types import Pool
+from stealthbox.share import Share
+from stealthbox.tasks.store import TaskStore
+
+
+@dataclass
+class Context:
+    config: Config
+    data: Data
+    store: TaskStore
+    pool: Pool
+    share: Share
+    logins: Logins
+    smoke: Smoke
+    token: ApiToken
+    password: ConsolePassword
+    devices: Devices
+    links: Links
+    validate_key: Callable[[str, float], None]
+    agents_document: Path
+    waiters: ThreadPoolExecutor          # requests that wait on a task: one thread each, kept off the event loop
+
+    def device_of(self, request: web.Request) -> dict | None:
+        return self.devices.find(request.cookies.get(COOKIE_NAME), request.headers.get("Host"))
+
+    def sign_in_device(self, request: web.Request, response: web.StreamResponse) -> None:
+        """Give this browser a new device cookie."""
+        token = self.devices.sign_in(request.headers.get("Host", ""), request.headers.get("User-Agent"))
+        # Lax, not Strict: a link opened from Messages is a cross-site navigation, and Strict
+        # would leave the cookie off it.
+        response.set_cookie(COOKIE_NAME, token, max_age=self.config.device_days * 24 * 3600, path="/",
+                            httponly=True, samesite="Lax", secure=self._reached_over_https(request))
+
+    def set_password(self, password: str) -> None:
+        """A new console password voids every link and signs every device out."""
+        self.password.set(password)
+        self.links.void()
+        self.devices.sign_out_everyone()
+
+    def key_page_hosts(self) -> set[str]:
+        """The names the key page may be reached through besides this computer: the ones its
+        link was made with. Another website that points its own name at this computer must
+        not be able to swap in a key of its own."""
+        addresses = [self.config.public_url, self.share.url]
+        return {hostname_of(urlsplit(address).netloc) for address in addresses if address}
+
+    def may_open_key_page(self, host_header: str | None) -> bool:
+        return is_loopback(host_header) or hostname_of(host_header) in self.key_page_hosts()
+
+    def _reached_over_https(self, request: web.Request) -> bool:
+        host = request.headers.get("Host", "")
+        public = self.config.public_url
+        return (request.headers.get("X-Forwarded-Proto") == "https"
+                or hostname_of(host).endswith(".trycloudflare.com")
+                or (public is not None and public.startswith("https://") and urlsplit(public).netloc == host))
+
+
+CONTEXT = web.AppKey("context", Context)

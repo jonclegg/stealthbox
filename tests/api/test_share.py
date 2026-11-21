@@ -1,0 +1,135 @@
+"""The quick tunnel, with a fake cloudflared, and where links start from."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import replace
+
+import pytest
+
+from stealthbox.api.context import CONTEXT
+from stealthbox.share import Share
+from tests.api.conftest import SHARE_ADDRESS, fake_cloudflared, sign_in
+
+
+def arguments_of(share: Share) -> list[str]:
+    path = f"{share.command[0]}.arguments"
+    return open(path).read().splitlines() if os.path.exists(path) else []
+
+
+async def test_starting_the_share_runs_cloudflared_at_the_api_and_reports_its_address(api, bearer, share, config):
+    response = await api.post("/v1/share", headers=bearer)
+    assert response.status == 200
+    assert await response.json() == {"url": SHARE_ADDRESS, "console_url": f"{SHARE_ADDRESS}/console"}
+    assert arguments_of(share) == [f"tunnel --url http://127.0.0.1:{config.api_port}"]
+
+
+async def test_the_address_is_not_taken_from_cloudflareds_own_service_name(config, tmp_path):
+    lines = ("ERR failed to request quick Tunnel: Post https://api.trycloudflare.com/tunnel", f"INF {SHARE_ADDRESS}")
+    share = Share(config, command=[str(fake_cloudflared(tmp_path, lines))])
+    assert await share.start() == SHARE_ADDRESS
+    await share.stop()
+
+
+async def test_the_status_reports_the_share_and_the_console_address_to_use(api, bearer):
+    before = await (await api.get("/v1/status", headers=bearer)).json()
+    assert before["share_url"] is None and before["console_url"] == "http://127.0.0.1:8423/console"
+    await api.post("/v1/share", headers=bearer)
+    after = await (await api.get("/v1/status", headers=bearer)).json()
+    assert after["share_url"] == SHARE_ADDRESS and after["console_url"] == f"{SHARE_ADDRESS}/console"
+
+
+async def test_starting_twice_runs_one_tunnel(api, bearer, share):
+    first = await (await api.post("/v1/share", headers=bearer)).json()
+    process = share.process
+    second = await (await api.post("/v1/share", headers=bearer)).json()
+    assert first == second and share.process is process
+    assert len(arguments_of(share)) == 1
+
+
+async def test_stopping_the_share_ends_the_process_and_signs_out_the_devices_that_came_through_it(
+        api, bearer, share):
+    await api.post("/v1/share", headers=bearer)
+    through_share = await sign_in(api, host=SHARE_ADDRESS.removeprefix("https://"))
+    here = await sign_in(api)
+    process = share.process
+    response = await api.delete("/v1/share", headers=bearer)
+    assert await response.json() == {"stopped": True}
+    assert process.returncode is not None
+    assert (await (await api.get("/v1/status", headers=bearer)).json())["share_url"] is None
+    assert (await api.get("/v1/tasks", headers=through_share)).status == 401
+    assert (await api.get("/v1/tasks", headers=here)).status == 200
+
+
+async def test_stopping_when_there_is_no_share_says_so(api, bearer):
+    assert await (await api.delete("/v1/share", headers=bearer)).json() == {"stopped": False}
+
+
+async def test_a_share_that_died_on_its_own_is_not_reported(api, bearer, share):
+    await api.post("/v1/share", headers=bearer)
+    share.process.kill()
+    await share.process.wait()
+    assert (await (await api.get("/v1/status", headers=bearer)).json())["share_url"] is None
+    assert share.base_url() == "http://127.0.0.1:8423"
+
+
+async def test_the_share_needs_the_token(api, device):
+    assert (await api.post("/v1/share", headers=device)).status == 403
+    assert (await api.delete("/v1/share", headers=device)).status == 403
+    assert (await api.post("/v1/share")).status == 401
+
+
+async def test_without_cloudflared_the_answer_says_where_to_get_it(api, bearer, config, share):
+    share.command = ("/nowhere/cloudflared",)
+    response = await api.post("/v1/share", headers=bearer)
+    body = await response.json()
+    assert response.status == 502 and "not installed" in body["error"]
+    assert "developers.cloudflare.com" in body["next"]
+
+
+async def test_a_cloudflared_that_exits_without_an_address_is_a_502(api, bearer, share, tmp_path):
+    script = fake_cloudflared(tmp_path, ("ERR no luck",))
+    script.write_text(script.read_text().replace("time.sleep(60)", "sys.exit(3)"))
+    share.command = (str(script),)
+    response = await api.post("/v1/share", headers=bearer)
+    body = await response.json()
+    assert response.status == 502 and "exit code 3" in body["error"] and body["next"]
+    assert share.url is None
+
+
+async def test_a_cloudflared_that_never_gives_an_address_is_killed_after_the_time_allowed(
+        api, bearer, config, tmp_path):
+    slow = Share(replace(config, share_start_seconds=0.3), command=[str(fake_cloudflared(tmp_path, ("INF waiting",)))])
+    api.app[CONTEXT].share = slow
+    response = await api.post("/v1/share", headers=bearer)
+    assert response.status == 502 and "no address in" in (await response.json())["error"]
+    assert slow.url is None
+
+
+def test_links_start_from_the_owners_address_else_the_share_else_this_computer(config):
+    share = Share(config)
+    assert share.base_url() == "http://127.0.0.1:8423"
+    assert share.console_link("task-one") == "http://127.0.0.1:8423/console#task-one"
+    share.address, share.process = SHARE_ADDRESS, type("Running", (), {"returncode": None})()
+    assert share.base_url() == SHARE_ADDRESS
+    assert share.console_link("task-one") == f"{SHARE_ADDRESS}/console#task-one"
+    owner = Share(replace(config, public_url="https://box.example.com", api_port=9000))
+    owner.address, owner.process = SHARE_ADDRESS, share.process
+    assert owner.base_url() == "https://box.example.com"
+    assert Share(replace(config, api_port=9000)).base_url() == "http://127.0.0.1:9000"
+
+
+async def test_closing_the_app_stops_the_tunnel(api, bearer, share):
+    await api.post("/v1/share", headers=bearer)
+    process = share.process
+    await api.close()
+    assert process.returncode is not None
+
+
+@pytest.mark.parametrize("started", [False, True])
+async def test_stopping_twice_is_harmless(config, tmp_path, started):
+    share = Share(config, command=[str(fake_cloudflared(tmp_path))])
+    if started:
+        await share.start()
+        assert await share.stop() is True
+    assert await share.stop() is False

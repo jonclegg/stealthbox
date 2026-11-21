@@ -1,0 +1,35 @@
+:root { --ground: #f5f5f4; --panel: #fff; --line: #d6d6d4; --ink: #111; --muted: #555; --accent: #1f4fd8;
+        --good: #2a6e48; --fair: #9a6b12; --bad: #b3261e; }
+@media (prefers-color-scheme: dark) {
+  :root { --ground: #111112; --panel: #1a1a1c; --line: #38383b; --ink: #f5f5f5; --muted: #b3b3b6;
+          --accent: #8aa8ff; --good: #7fca9c; --fair: #d6a84a; --bad: #f08d83; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink);
+       font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 34rem; margin: 8vh auto; padding: 0 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 24px; }
+h1 { font-size: 1.3rem; margin: 0 0 8px; }
+p { margin: 0 0 14px; color: var(--muted); }
+label { display: block; font-weight: 600; margin: 16px 0 6px; }
+input { width: 100%; padding: 10px 12px; font: inherit; color: var(--ink); background: var(--ground);
+        border: 1px solid var(--line); border-radius: 8px; }
+button { margin-top: 16px; min-height: 44px; padding: 0 18px; font: inherit; font-weight: 600; color: #fff;
+         background: var(--accent); border: 0; border-radius: 8px; cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+a { color: var(--accent); }
+.hint { font-size: 14px; margin: 6px 0 0; }
+.hint.before { margin: -2px 0 8px; }
+.good { color: var(--good); }
+.bad { color: var(--bad); }
+.field { position: relative; }
+.field input { padding-right: 68px; }
+.field .show { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); margin: 0; min-height: 0;
+               padding: 4px 10px; font-size: 14px; color: var(--accent); background: none; }
+.field .tick { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); color: var(--good);
+               font-weight: 700; visibility: hidden; }
+.field .tick.on { visibility: visible; }
+.strength { display: flex; align-items: center; gap: 10px; margin-top: 8px; min-height: 20px; }
+.segments { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.segments i { height: 4px; border-radius: 2px; background: var(--line); }
+.verdict { font-size: 14px; font-weight: 600; min-width: 6.5em; text-align: right; }
