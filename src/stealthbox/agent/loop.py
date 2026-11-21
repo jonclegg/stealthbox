@@ -140,7 +140,7 @@ def _steps(run: Run) -> Outcome:
             # in 3 minutes (16.11.2026).
             troubles += 1
             if troubles >= job.config.dead_tabs_in_a_row:
-                return _outcome(run, FAILED, f"The browser stopped answering: {_first_line(error)}", BROWSER)
+                return _outcome(run, FAILED, f"The browser stopped answering: {first_line(error)}", BROWSER)
             continue
         finally:
             # Armed only while the step works the browser: whatever way it ended, not while
@@ -152,8 +152,9 @@ def _steps(run: Run) -> Outcome:
     return _outcome(run, FAILED, f"I stopped after {job.config.step_cap} steps, the most one message gets.", STEP_CAP)
 
 
-def _first_line(error: Exception) -> str:
-    return (str(error).splitlines() or [""])[0][:ERROR_CHARACTERS]
+def first_line(error: BaseException) -> str:
+    """An error's first line, short, for a log line or a step: the rest is a stack or a call log."""
+    return (str(error).splitlines() or [type(error).__name__])[0][:ERROR_CHARACTERS]
 
 
 def _screenshot(run: Run) -> Screenshot | None:
@@ -274,7 +275,7 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     try:
         decision = secrets.settle(run, decision)
     except PlaywrightError as error:  # the page navigated or closed under the check; the next step looks again
-        record(decision, f"action failed: {_first_line(error)}", cost, thinking)
+        record(decision, f"action failed: {first_line(error)}", cost, thinking)
         return None
     taken.action, taken.text = decision.action, decision.text
     if decision.action == "hold":
@@ -296,7 +297,7 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
         did = outside(run, decision) or BY_NAME[decision.action].handler(run, decision)
     except (PlaywrightError, SurfaceError) as error:
         # One bad action does not end the run; the next step looks again.
-        did = f"action failed: {_first_line(error)}"
+        did = f"action failed: {first_line(error)}"
     if progress.repeats(run.history, taken):
         # Two sites were lost this way: the same click 20 times over.
         did += REPEATED

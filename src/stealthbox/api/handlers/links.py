@@ -9,7 +9,7 @@ from aiohttp import web
 
 from stealthbox.api.auth import GUESSABLE, password_refusal
 from stealthbox.api.handlers.console import form_text, html_response
-from stealthbox.api.http import CALLER_KEY, ApiError, LinkGone, context_of, read_object, reply, site_of
+from stealthbox.api.http import CALLER_KEY, ApiError, LinkGone, context_of, read_object, reply, checked_site
 from stealthbox.api.links import KEY, KINDS, LOGIN, PASSWORD, Link
 from stealthbox.api.openrouter import KeyRejected
 from stealthbox.api.pages import Markup, page, problem
@@ -24,7 +24,7 @@ async def make_link(request: web.Request) -> web.Response:
     kind = body.get("kind")
     if kind not in KINDS:
         raise ApiError(400, f'"kind" is one of {", ".join(KINDS)}', None)
-    link = context.links.issue(kind, site_of(body.get("site")) if kind == LOGIN else None)
+    link = context.links.issue(kind, checked_site(body.get("site")) if kind == LOGIN else None)
     return reply({"url": f"{context.share.base_url()}/link/{link.code}", "kind": kind, "site": link.site,
                   "expires_in_seconds": int(context.config.link_seconds)}, 201)
 

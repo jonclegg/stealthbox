@@ -30,7 +30,8 @@ from typing import Protocol
 
 from stealthbox.config import Config
 from stealthbox.pool.box import Box, BoxError, session_key
-from stealthbox.pool.browser import AWAKE, CLOSE, OPEN, Chore, Owner, RunMessage, first_line
+from stealthbox.agent.loop import first_line
+from stealthbox.pool.browser import AWAKE, CLOSE, OPEN, Chore, Owner, RunMessage
 from stealthbox.tasks.log import STOPPED, WAITING
 from stealthbox.tasks.store import TaskStore
 

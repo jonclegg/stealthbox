@@ -18,11 +18,11 @@ import threading
 import stealthbox_botcheck as botcheck
 from patchright.sync_api import Error as PlaywrightError
 
-from stealthbox.agent.loop import Job
+from stealthbox.agent.loop import Job, first_line
 from stealthbox.agent.page import scan
 from stealthbox.agent.types import Controls, SurfaceError
 from stealthbox.pool.box import BoxError
-from stealthbox.pool.browser import Services, TaskBrowser, first_line
+from stealthbox.pool.browser import Services, TaskBrowser
 from stealthbox.pool.pool import TaskPool
 from stealthbox.tasks.log import CALLER
 

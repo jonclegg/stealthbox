@@ -30,7 +30,6 @@ from stealthbox.config import Config
 from stealthbox.data import Data, write_private
 
 COOKIE_NAME = "stealthbox_console"
-LOOPBACK_NAMES = ("127.0.0.1", "localhost", "::1")
 # Refused anywhere in a password, whatever its length.
 GUESSABLE = ("password", "stealthbox", "qwerty", "123456", "abcdef", "letmein", "iloveyou")
 SCRYPT_BLOCK_SIZE, SCRYPT_PARALLELISM = 8, 1
@@ -250,10 +249,6 @@ def hostname_of(host_header: str | None) -> str:
     if host.startswith("["):
         return host[1:host.find("]")] if "]" in host else host[1:]
     return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
-
-
-def is_loopback(host_header: str | None) -> bool:
-    return hostname_of(host_header) in LOOPBACK_NAMES
 
 
 def origin_allowed(host_header: str | None, origin: str | None, public_url: str | None) -> bool:

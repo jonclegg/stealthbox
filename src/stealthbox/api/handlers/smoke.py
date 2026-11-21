@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 
 from aiohttp import web
 
-from stealthbox.api.http import ApiError, context_of, read_object, reply, site_of
+from stealthbox.api.http import ApiError, context_of, read_object, reply, checked_site
 
 MOST_SITES = 20
 
@@ -16,7 +16,7 @@ async def start_smoke(request: web.Request) -> web.Response:
     sites = body.get("sites", [])
     if not isinstance(sites, list) or len(sites) > MOST_SITES:
         raise ApiError(400, f'"sites" is a list of at most {MOST_SITES} sites', None)
-    smoke_id = context_of(request).smoke.start([site_of(site) for site in sites])
+    smoke_id = context_of(request).smoke.start([checked_site(site) for site in sites])
     return reply({"id": smoke_id}, 202)
 
 

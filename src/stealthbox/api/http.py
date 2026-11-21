@@ -84,7 +84,7 @@ def number_query(request: web.Request, name: str, default: float, whole: bool = 
     return value
 
 
-def site_of(value: object) -> str:
+def checked_site(value: object) -> str:
     """A site's name from what the caller gave: `example.com`, or an address on it."""
     if not isinstance(value, str):
         raise ApiError(400, "a site name is needed, such as example.com", None)

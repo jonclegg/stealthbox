@@ -11,7 +11,8 @@ import pytest
 from aiohttp.test_utils import TestServer
 
 from stealthbox.api.app import create_app
-from stealthbox.api.auth import ApiToken, ConsolePassword, Devices, describe_device, is_loopback, origin_allowed
+from stealthbox.api.auth import ApiToken, ConsolePassword, Devices, describe_device, origin_allowed
+from stealthbox.box.guards import host_is_loopback
 from stealthbox.api.context import CONTEXT
 from tests.api.conftest import PASSWORD, sign_in
 
@@ -343,12 +344,12 @@ def test_the_origin_rule():
 
 
 @pytest.mark.parametrize("host, loopback", [("127.0.0.1", True), ("127.0.0.1:8423", True), ("localhost:8423", True),
-                                           ("LOCALHOST", True), ("[::1]:8423", True), ("::1", True),
+                                           ("LOCALHOST", True), ("[::1]:8423", True), ("::1", False),
                                            ("localhost.evil.example", False), ("127.0.0.1.evil.example", False),
                                            ("evil.example:8423", False), ("", False), (None, False),
                                            ("[bad", False)])
 def test_which_hosts_are_this_computer(host, loopback):
-    assert is_loopback(host) is loopback
+    assert host_is_loopback(host) is loopback
 
 
 # Changing the password

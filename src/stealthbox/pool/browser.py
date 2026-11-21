@@ -22,7 +22,7 @@ from typing import Protocol
 from patchright.sync_api import Browser, BrowserContext, Page, Playwright, sync_playwright
 from patchright.sync_api import Error as PlaywrightError
 
-from stealthbox.agent.loop import Job, work
+from stealthbox.agent.loop import Job, first_line, work
 from stealthbox.agent.notebook import Notebook
 from stealthbox.agent.page import Watcher, page_url, site_of
 from stealthbox.agent.types import ASK_CALLER, ASK_USER, CANCELLED, DONE, FAILED, Controls, Model, Outcome
@@ -40,7 +40,6 @@ BLANK = ("", "about:blank")
 NEW_TAB = ("This task's browser was closed since its last message (it sat idle, or Stealthbox restarted), so "
            "this message starts in a new tab: the pages open before are gone. Sign-ins made then are kept.")
 INTERNAL_ERROR = "Stealthbox hit an internal error, so this stopped here. Its log has the details."
-ERROR_CHARACTERS = 200
 OBSERVED_TEXT_CHARACTERS = 5000
 # A domain written in a message: labels, a dot, letters for the top level; with a scheme
 # and path or without ("Open shop.example and ...", "https://www.shop.example/us/en/").
@@ -133,10 +132,6 @@ def conversation(entries: list[dict], message: int) -> list[dict]:
     """What the model is shown as said before a message: the entries before it, and the
     notes logged for its run."""
     return [entry for entry in entries if entry["seq"] < message or entry["kind"] == "note"]
-
-
-def first_line(error: BaseException) -> str:
-    return (str(error).splitlines() or [type(error).__name__])[0][:ERROR_CHARACTERS]
 
 
 class TaskBrowser:

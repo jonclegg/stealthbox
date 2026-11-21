@@ -11,8 +11,9 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from stealthbox.api.auth import COOKIE_NAME, ApiToken, ConsolePassword, Devices, hostname_of, is_loopback
+from stealthbox.api.auth import COOKIE_NAME, ApiToken, ConsolePassword, Devices, hostname_of
 from stealthbox.api.links import Links
+from stealthbox.box.guards import host_is_loopback
 from stealthbox.api.protocols import Smoke
 from stealthbox.config import Config
 from stealthbox.data import Data
@@ -81,7 +82,7 @@ class Context:
         return {hostname_of(urlsplit(address).netloc) for address in addresses if address}
 
     def may_open_key_page(self, host_header: str | None) -> bool:
-        return is_loopback(host_header) or hostname_of(host_header) in self.key_page_hosts()
+        return host_is_loopback(host_header) or hostname_of(host_header) in self.key_page_hosts()
 
     def _reached_over_https(self, request: web.Request) -> bool:
         host = request.headers.get("Host", "")
