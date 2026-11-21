@@ -23,6 +23,9 @@ class ConfigError(Exception):
 class Config:
     # Where things are
     data_dir: Path
+    # In the box the API listens on every interface of the container; compose publishes the
+    # port on the host's loopback only.
+    api_host: str = "0.0.0.0"
     api_port: int = 8423
     box_url: str = "http://127.0.0.1:9222"
     public_url: str | None = None            # STEALTHBOX_URL: the address the owner opens the console at
@@ -45,7 +48,6 @@ class Config:
     watchdog_seconds: float = 120.0          # the longest one browser call may take
     dead_tabs_in_a_row: int = 5
     screenshot_tries: int = 5
-    check_wait_seconds: float = 15.0         # a check page that clears by itself
     still_waits: int = 3                     # waits on an unchanged screen before the model is told; twice that escalates
 
     # One step's waits and sizes
@@ -76,6 +78,18 @@ class Config:
     idle_seconds: float = 1800.0
     memory_no_new_browser: float = 0.70
     memory_close_one: float = 0.85
+    # Copying the profile and starting Chrome on a new display: seconds on a fast machine,
+    # minutes on a slow one with several starting at once.
+    browser_open_seconds: float = 180.0
+    box_call_seconds: float = 30.0           # any other call to the box's control server
+    box_ready_seconds: float = 5.0           # asking whether the box is ready, for status
+    # How often an idle worker reads what its browser sent: sync Patchright reads the driver
+    # only during a call, and an idle browser's events piled up to 2.6 GB over a night.
+    browser_check_seconds: float = 3.0
+    pool_check_seconds: float = 10.0         # idle close, the memory guard, idle service workers
+    window_min_width: int = 800              # a window shrunk below this is maximized again
+    window_min_height: int = 500
+    smoke_check_steps: int = 12              # steps the agent gets to work one site's bot check
 
     # Waiting
     longest_wait_seconds: float = 25.0       # under a Cloudflare tunnel's 100-second limit
@@ -144,6 +158,7 @@ def _url(raw: str) -> str:
 
 _VARIABLES = {
     "data_dir": ("STEALTHBOX_DATA", Path),
+    "api_host": ("STEALTHBOX_API_HOST", str),
     "api_port": ("STEALTHBOX_API_PORT", int),
     "box_url": ("STEALTHBOX_BOX_URL", _url),
     "public_url": ("STEALTHBOX_URL", _url),

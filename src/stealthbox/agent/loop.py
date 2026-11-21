@@ -107,8 +107,9 @@ def work(job: Job) -> Outcome:
 
 def _outcome(run: Run, kind: str, text: str, why: str | None = None) -> Outcome:
     url = run.history[-1].url if run.history else ""
+    checked = sorted({site_of(taken.url) for taken in run.history if taken.blocks} - {""})
     return Outcome(kind=kind, text=text, why=why, files=tuple(run.files), cost_usd=run.cost_usd,
-                   site=site_of(url) or None, remembered=tuple(run.memory))
+                   site=site_of(url) or None, remembered=tuple(run.memory), checked_sites=tuple(checked))
 
 
 def _steps(run: Run) -> Outcome:

@@ -304,10 +304,10 @@ def test_a_line_a_crash_cut_short_is_dropped_and_the_log_goes_on(tmp_path):
         handle.write('{"seq":3,"time":1.0,"kind":"sta')
     again = TaskStore(Data(tmp_path))
     again.recover()
-    again.started("task-one", 2)
+    again.note("task-one", "The task's browser was closed.")
     entries = [json.loads(line) for line in path.read_text().splitlines()]
     assert [entry["seq"] for entry in entries] == [1, 2, 3, 4]
-    assert entries[2]["kind"] == "result" and entries[3]["kind"] == "started"
+    assert entries[2]["kind"] == "result" and entries[3]["kind"] == "note"
 
 
 def test_an_entry_is_on_disk_before_the_call_returns(tmp_path):
