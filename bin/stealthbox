@@ -1,0 +1,645 @@
+#!/bin/sh
+# The stealthbox command on macOS and Linux (POSIX sh).
+#
+#   stealthbox start | stop | update [--json]   these run here, on the host
+#   stealthbox <anything else>                  goes into the box, to the client, unchanged
+#
+# Exit codes: 0 ok (also "still going"), 1 failed, 2 wrong usage, 3 this computer needs a
+# container engine, 4 the owner must do something. A stop that needs a person prints a line
+# starting STEALTHBOX_NEEDS: docker or STEALTHBOX_NEEDS: user. With --json, stdout is exactly
+# one JSON object: {"ok": true, ...} or {"ok": false, "error": ..., "next": ...}.
+#
+# Nothing here waits without a limit, and nothing here runs longer than about 90 seconds: a
+# download or a first start that takes longer carries on in the background and the command
+# says which command to run to check again.
+#
+# Settings (environment): STEALTHBOX_HOME (default ~/.stealthbox2), STEALTHBOX_DATA_DIR
+# (default $STEALTHBOX_HOME/data), STEALTHBOX_CONTAINER (default stealthbox2),
+# STEALTHBOX_HOST_KIND (a host kind of box/compose.yml, also read from box/.env),
+# STEALTHBOX_START_SECONDS (default 85; the time every command may take), STEALTHBOX_COMMAND_SECONDS
+# (25; the time one docker query may take), STEALTHBOX_POLL_SECONDS (2), STEALTHBOX_TICK_SECONDS (0.2).
+set -u
+
+EXIT_FAILED=1
+EXIT_USAGE=2
+EXIT_ENGINE=3
+EXIT_OWNER=4
+
+JSON=no
+COMMAND_NAME=
+
+# ---------------------------------------------------------------- output
+
+json_escape() {
+  # Backslash and quote first, then tabs and carriage returns, then the lines joined with \n.
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e "s/$(printf '\t')/\\\\t/g" -e "s/$(printf '\r')/\\\\r/g" \
+    | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }'
+}
+
+json_string() {
+  printf '"%s"' "$(json_escape "$1")"
+}
+
+# A JSON string, or null for an empty value.
+json_text_or_null() {
+  if [ -n "$1" ]; then json_string "$1"; else printf 'null'; fi
+}
+
+progress() {
+  [ "$JSON" = yes ] || printf '%s\n' "$1"
+}
+
+# succeed TEXT FIELDS: FIELDS is the inside of the JSON object after "ok": true.
+succeed() {
+  if [ "$JSON" = yes ]; then
+    printf '{"ok": true, %s}\n' "$2"
+  else
+    printf '%s\n' "$1"
+  fi
+  exit 0
+}
+
+# stop_with CODE NEEDS ERROR NEXT: NEEDS is docker, user or empty.
+stop_with() {
+  code=$1 needs=$2 error=$3 next=$4
+  if [ -n "$needs" ]; then
+    printf 'STEALTHBOX_NEEDS: %s\n' "$needs" >&2
+  fi
+  printf 'Error: %s\n' "$error" >&2
+  [ -z "$next" ] || printf 'Next: %s\n' "$next" >&2
+  if [ "$JSON" = yes ]; then
+    needs_field=
+    [ -z "$needs" ] || needs_field=", \"needs\": $(json_string "$needs")"
+    printf '{"ok": false, "error": %s, "next": %s%s}\n' "$(json_string "$error")" "$(json_text_or_null "$next")" "$needs_field"
+  fi
+  exit "$code"
+}
+
+fail() {
+  stop_with "$EXIT_FAILED" "" "$1" "$2"
+}
+
+usage_error() {
+  stop_with "$EXIT_USAGE" "" "wrong usage: $1" "stealthbox --help"
+}
+
+needs_docker() {
+  stop_with "$EXIT_ENGINE" docker "$1" "$2"
+}
+
+needs_user() {
+  stop_with "$EXIT_OWNER" user "$1" "$2"
+}
+
+# ---------------------------------------------------------------- time
+
+now() {
+  date +%s
+}
+
+# run_limited SECONDS OUTPUT_FILE COMMAND...: the command's output goes to the file. Returns
+# its exit status, or 124 when the time ran out (the command is killed).
+run_limited() {
+  limit=$1 output=$2
+  shift 2
+  "$@" >"$output" 2>&1 </dev/null &
+  command_pid=$!
+  deadline=$(($(now) + limit))
+  while kill -0 "$command_pid" 2>/dev/null; do
+    if [ "$(now)" -ge "$deadline" ]; then
+      kill "$command_pid" 2>/dev/null
+      wait "$command_pid" 2>/dev/null
+      return 124
+    fi
+    sleep "$TICK_SECONDS"
+  done
+  wait "$command_pid"
+}
+
+# The seconds left of this command's own limit.
+seconds_left() {
+  left=$((START_DEADLINE - $(now)))
+  [ "$left" -gt 0 ] || left=0
+  printf '%s' "$left"
+}
+
+# ---------------------------------------------------------------- jobs
+# A job is a long command (an image download, a build) that carries on after this command
+# returns. Its output is <jobs>/<name>.log and, when it ends, its exit status is in
+# <jobs>/<name>.status.
+
+job_state() {
+  if [ -f "$JOBS_DIR/$1.status" ]; then
+    if [ "$(cat "$JOBS_DIR/$1.status")" = 0 ]; then printf 'done'; else printf 'failed'; fi
+  elif [ -f "$JOBS_DIR/$1.pid" ] && kill -0 "$(cat "$JOBS_DIR/$1.pid")" 2>/dev/null; then
+    printf 'running'
+  else
+    printf 'none'
+  fi
+}
+
+job_start() {
+  name=$1
+  shift
+  mkdir -p "$JOBS_DIR"
+  rm -f "$JOBS_DIR/$name.status" "$JOBS_DIR/$name.pid"
+  # Ignoring HUP, and a session of its own where there is setsid, so the end of the shell
+  # that started it (an agent's tool call) does not stop it half done.
+  detach=
+  ! command -v setsid >/dev/null 2>&1 || detach=setsid
+  # shellcheck disable=SC2016  # the inner script is single-quoted on purpose
+  $detach sh -c 'trap "" HUP; log=$1; status=$2; shift 2; "$@" >"$log" 2>&1 </dev/null; code=$?; echo "$code" >"$status.tmp"; mv "$status.tmp" "$status"' \
+    sh "$JOBS_DIR/$name.log" "$JOBS_DIR/$name.status" "$@" >/dev/null 2>&1 </dev/null &
+  printf '%s\n' "$!" >"$JOBS_DIR/$name.pid"
+}
+
+# Waits for the job to end, within what is left of this command's time.
+job_wait() {
+  while [ "$(job_state "$1")" = running ] && [ "$(seconds_left)" -gt 0 ]; do
+    sleep "$POLL_SECONDS"
+  done
+}
+
+job_log_tail() {
+  tail -n 8 "$JOBS_DIR/$1.log" 2>/dev/null
+}
+
+# ---------------------------------------------------------------- setup
+
+resolve_path() {
+  target=$1
+  while [ -L "$target" ]; do
+    link=$(readlink "$target")
+    case $link in
+      /*) target=$link ;;
+      *) target=$(dirname "$target")/$link ;;
+    esac
+  done
+  printf '%s/%s' "$(cd "$(dirname "$target")" && pwd)" "$(basename "$target")"
+}
+
+setup() {
+  if [ -z "${HOME:-}" ]; then
+    fail "HOME is not set" "Set HOME to the owner's home folder and run the command again."
+  fi
+  real_path=$(resolve_path "$0")
+  APP_DIR=$(dirname "$(dirname "$real_path")")
+  BOX_DIR=$APP_DIR/box
+  HOME_DIR=${STEALTHBOX_HOME:-$HOME/.stealthbox2}
+  CONTAINER=${STEALTHBOX_CONTAINER:-stealthbox2}
+  JOBS_DIR=$HOME_DIR/jobs
+  APPLICATIONS_DIR=${STEALTHBOX_APPLICATIONS_DIR:-/Applications}
+  POLL_SECONDS=${STEALTHBOX_POLL_SECONDS:-2}
+  COMMAND_SECONDS=${STEALTHBOX_COMMAND_SECONDS:-25}
+  TICK_SECONDS=${STEALTHBOX_TICK_SECONDS:-0.2}
+  START_DEADLINE=$(($(now) + ${STEALTHBOX_START_SECONDS:-85}))
+  # The data folder, from the environment or box/.env as compose reads it; a leading ~/ is
+  # spelled out because compose does not expand it.
+  DATA_DIR=$(setting STEALTHBOX_DATA_DIR)
+  case $DATA_DIR in
+    '') DATA_DIR=$HOME_DIR/data ;;
+    \~/*) DATA_DIR=$HOME/${DATA_DIR#\~/} ;;
+  esac
+  STEALTHBOX_DATA_DIR=$DATA_DIR
+  export STEALTHBOX_DATA_DIR
+  # OrbStack's docker command lives outside the usual PATH.
+  case ":$PATH:" in
+    *":$HOME/.orbstack/bin:"*) ;;
+    *) PATH="$HOME/.orbstack/bin:$PATH" ;;
+  esac
+  export PATH
+  # With OrbStack installed Stealthbox uses its engine for its own commands only; the
+  # owner's default Docker context (Docker Desktop, Colima) is left alone.
+  if [ -z "${DOCKER_CONTEXT:-}" ] && [ -z "${DOCKER_HOST:-}" ] && orbstack_installed; then
+    DOCKER_CONTEXT=orbstack
+    export DOCKER_CONTEXT
+  fi
+  mkdir -p "$HOME_DIR"
+}
+
+orbstack_installed() {
+  [ "$(uname -s)" = Darwin ] && { [ -d "$APPLICATIONS_DIR/OrbStack.app" ] || [ -d "$HOME/Applications/OrbStack.app" ]; }
+}
+
+# The value of a setting in box/.env (the last line that sets it, without a trailing comment).
+dotenv_value() {
+  [ -f "$BOX_DIR/.env" ] || return 0
+  sed -n "s/^[[:space:]]*$1=[[:space:]]*\\([^#]*[^#[:space:]]\\)[[:space:]]*\\(#.*\\)\\{0,1\\}\$/\\1/p" "$BOX_DIR/.env" | tail -n 1
+}
+
+# The environment first, then box/.env.
+setting() {
+  eval "environment_value=\${$1:-}"
+  if [ -n "$environment_value" ]; then
+    printf '%s' "$environment_value"
+  else
+    dotenv_value "$1"
+  fi
+}
+
+# ---------------------------------------------------------------- the container engine
+
+engine_name() {
+  case "$(uname -s)" in
+    Darwin) printf 'OrbStack (a free container engine for macOS)' ;;
+    *) printf 'Docker Engine' ;;
+  esac
+}
+
+installer_command() {
+  printf 'STEALTHBOX_INSTALL_DOCKER=yes sh %s/install.sh' "$APP_DIR"
+}
+
+# The engine must be on PATH, be Docker's and answer within the limit; otherwise this stops
+# the command with the kind of stop it is.
+ensure_engine() {
+  if ! command -v docker >/dev/null 2>&1; then
+    needs_docker "this computer has no container engine, and Stealthbox runs in one" \
+      "Ask the owner whether to install $(engine_name). If they agree run: $(installer_command)  Nothing has been installed or changed yet."
+  fi
+  if docker --version 2>/dev/null | grep -qi podman; then
+    needs_user "the docker command here is Podman's Docker emulation, which cannot run Stealthbox" \
+      "Ask the owner to replace it with Docker Engine: remove podman-docker (sudo dnf remove podman-docker, or sudo apt-get remove podman-docker), install Docker Engine from https://docs.docker.com/engine/install/, then run stealthbox start."
+  fi
+  engine_log=$HOME_DIR/engine.log
+  run_limited "$COMMAND_SECONDS" "$engine_log" docker info
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    engine_not_answering "$status"
+  fi
+  if ! docker compose version >/dev/null 2>&1; then
+    needs_docker "the container engine has no docker compose" \
+      "Ask the owner whether to add it: run $(installer_command) (it installs the Docker Compose plugin), or install it from https://docs.docker.com/compose/install/linux/ and run stealthbox start."
+  fi
+  if [ "$(docker info --format '{{.OSType}}' 2>/dev/null)" = windows ]; then
+    needs_user "Docker is set to Windows containers, and Stealthbox needs Linux containers" \
+      "Ask the owner to switch Docker to Linux containers (the Docker icon, Switch to Linux containers), then run stealthbox start."
+  fi
+}
+
+engine_not_answering() {
+  case $1 in
+    124) fail "docker info did not answer within $COMMAND_SECONDS seconds" "Ask the owner to restart the container engine, then run stealthbox start." ;;
+  esac
+  message=$(tail -n 3 "$engine_log")
+  case "$message" in
+    *"permission denied"*)
+      needs_user "this user may not use Docker (permission denied on its socket)" \
+        "Ask the owner to run in their own terminal: sudo usermod -aG docker \"\$USER\"  then log out and back in, and run stealthbox start." ;;
+  esac
+  if [ "$(uname -s)" = Darwin ]; then
+    start_engine_app
+    return 0
+  fi
+  needs_user "the container engine is installed but not running" \
+    "Ask the owner to run in their own terminal: sudo systemctl enable --now docker  then run stealthbox start."
+}
+
+# macOS: open the engine's app and wait for it, within this command's time.
+start_engine_app() {
+  if [ -d "$APPLICATIONS_DIR/OrbStack.app" ] || [ -d "$HOME/Applications/OrbStack.app" ]; then
+    app=OrbStack
+  else
+    app=Docker
+  fi
+  progress "Opening $app and waiting for its engine..."
+  open -a "$app" >/dev/null 2>&1
+  while [ "$(seconds_left)" -gt 5 ]; do
+    if run_limited "$COMMAND_SECONDS" "$engine_log" docker info; then
+      return 0
+    fi
+    sleep "$POLL_SECONDS"
+  done
+  needs_user "$app was opened but its container engine is not running yet" \
+    "Ask the owner to open $app from Applications and finish its first-run setup (it may ask for their Mac password), then run stealthbox start."
+}
+
+# ---------------------------------------------------------------- the host kind
+
+host_kind() {
+  forced=$(setting STEALTHBOX_HOST_KIND)
+  if [ -n "$forced" ]; then
+    printf '%s' "$forced"
+    return 0
+  fi
+  case "$(uname -s)" in
+    Darwin) printf 'mac' ;;
+    *)
+      # A GPU that Mesa drives, on the render node's kernel driver. NVIDIA's own driver is
+      # not one: without such a GPU the browser renders in software.
+      driver=$(basename "$(readlink "${STEALTHBOX_DRM_DIR:-/sys/class/drm}/renderD128/device/driver" 2>/dev/null)" 2>/dev/null)
+      case "$driver" in
+        i915|xe|amdgpu|radeon|nouveau) printf 'linux-gpu' ;;
+        *) printf 'linux' ;;
+      esac ;;
+  esac
+}
+
+# The block of one host kind in box/compose.yml, with its four-space indent removed. Exit
+# status 1 when there is no such kind.
+host_kind_block() {
+  awk -v kind="$1" '
+    /^x-host-kinds:/ { inside = 1; next }
+    inside && /^[^ #]/ { inside = 0 }
+    inside && /^  [^ ]/ {
+      reading = 0
+      if (substr($0, 1, length(kind) + 3) == "  " kind ":") {
+        found = 1
+        reading = (substr($0, length(kind) + 4) == "")
+      }
+      next
+    }
+    inside && reading && NF { sub(/^    /, ""); print }
+    END { exit found ? 0 : 1 }
+  ' "$BOX_DIR/compose.yml"
+}
+
+host_kind_names() {
+  awk '/^x-host-kinds:/ { inside = 1; next } inside && /^[^ #]/ { inside = 0 } inside && /^  [a-z]/ { sub(/:.*/, ""); sub(/^  /, ""); printf "%s ", $0 }' "$BOX_DIR/compose.yml"
+}
+
+# Compose loads box/compose.override.yml by itself. The Windows persona is no override.
+write_override() {
+  kind=$1
+  if ! block=$(host_kind_block "$kind"); then
+    fail "STEALTHBOX_HOST_KIND is $kind, and box/compose.yml has no such host kind" \
+      "Set it to one of: $(host_kind_names)in the environment or in $BOX_DIR/.env, then run stealthbox start."
+  fi
+  override=$BOX_DIR/compose.override.yml
+  if [ -z "$block" ]; then
+    rm -f "$override"
+    return 0
+  fi
+  {
+    printf '# Written by stealthbox start for the host kind %s. Change the kind with STEALTHBOX_HOST_KIND.\n' "$kind"
+    printf '%s\n' "$block"
+  } >"$override.tmp"
+  mv "$override.tmp" "$override"
+}
+
+# ---------------------------------------------------------------- start
+
+create_dotenv() {
+  [ -f "$BOX_DIR/.env" ] && return 0
+  # It may come to hold a proxy's password.
+  (umask 077 && cp "$BOX_DIR/.env.example" "$BOX_DIR/.env")
+  progress "Created $BOX_DIR/.env with the default settings."
+}
+
+# Sets IMAGE and IMAGE_SOURCE (pull or build). A release install runs that release's
+# prebuilt image; a clone builds its own; a STEALTHBOX_IMAGE of the owner's is used as given.
+choose_image() {
+  configured=$(setting STEALTHBOX_IMAGE)
+  if [ -n "$configured" ] && [ "$configured" != stealthbox2:local ]; then
+    IMAGE=$configured
+    IMAGE_SOURCE=pull
+  elif [ -f "$APP_DIR/.release" ]; then
+    IMAGE=${STEALTHBOX_IMAGE_REPOSITORY:-ghcr.io/jonclegg/stealthbox2}:$(cat "$APP_DIR/.release")
+    IMAGE_SOURCE=pull
+  else
+    IMAGE=stealthbox2:local
+    IMAGE_SOURCE=build
+  fi
+  STEALTHBOX_IMAGE=$IMAGE
+  export STEALTHBOX_IMAGE
+}
+
+# A failure in a log that only the owner can fix: stop with the right words.
+check_log_for_owner_problems() {
+  case "$(cat "$1" 2>/dev/null)" in
+    *"no space left on device"*|*"No space left on device"*)
+      needs_user "there is no disk space left for Stealthbox's image" \
+        "Ask the owner to free some disk space (the image is about 2 GB, and the box needs a few more while it runs), then run stealthbox start." ;;
+    *"port is already allocated"*|*"address already in use"*|*"ports are not available"*)
+      cdp_port=$(setting STEALTHBOX_CDP_PORT)
+      api_port=$(setting STEALTHBOX_API_PORT)
+      needs_user "port ${cdp_port:-9222} or ${api_port:-8423} is already in use by another program on this computer" \
+        "Ask the owner to stop that program, or to agree to other ports: set STEALTHBOX_CDP_PORT=9333 and STEALTHBOX_API_PORT=8433 in $BOX_DIR/.env, then run stealthbox start." ;;
+  esac
+}
+
+still_going() {
+  succeed "$1
+Next: $2" "\"state\": \"starting\", \"detail\": $(json_string "$1"), \"next\": $(json_string "$2")"
+}
+
+# Makes the image exist on this computer, or returns the "still going" answer.
+ensure_image() {
+  if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    rm -f "$JOBS_DIR"/image.status "$JOBS_DIR"/image.pid
+    return 0
+  fi
+  state=$(job_state image)
+  if [ "$state" = failed ]; then
+    check_log_for_owner_problems "$JOBS_DIR/image.log"
+    log_tail=$(job_log_tail image)
+    rm -f "$JOBS_DIR/image.status"
+    fail "could not get the image $IMAGE: $log_tail" \
+      "Check the internet connection, then run stealthbox start again to retry."
+  fi
+  if [ "$state" != running ]; then
+    case $IMAGE_SOURCE in
+      pull)
+        progress "Downloading the Stealthbox image $IMAGE (about 2 GB the first time)..."
+        job_start image docker pull "$IMAGE" ;;
+      build)
+        progress "Building the Stealthbox image on this computer (several minutes the first time)..."
+        job_start image docker compose build ;;
+    esac
+  fi
+  job_wait image
+  case "$(job_state image)" in
+    running) still_going "the image $IMAGE is still downloading" \
+      "Run stealthbox start again in a minute; it returns as soon as the box is ready." ;;
+    failed) ensure_image ;;
+  esac
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "the image $IMAGE is not on this computer after its download ended" \
+    "Run stealthbox start again to retry."
+}
+
+container_state() {
+  docker inspect -f '{{.State.Status}}' "$CONTAINER" 2>/dev/null
+}
+
+# What the box says of itself, as the client prints it (exit status 4 while the model key
+# is unset is still an answer).
+box_status() {
+  run_limited "$COMMAND_SECONDS" "$HOME_DIR/status.json" docker exec "$CONTAINER" stealthbox-client status --json
+  cat "$HOME_DIR/status.json"
+}
+
+json_flag() {
+  printf '%s' "$1" | grep -Eo "\"$2\": *(true|false)" | grep -Eo '(true|false)$' | head -n 1
+}
+
+# Sets READY_REPLY to the client's status and returns 0 once the box is ready; returns 1 when
+# this command's time is up first.
+wait_until_ready() {
+  while :; do
+    case "$(container_state)" in
+      exited|dead)
+        log_tail=$(docker logs --tail 12 "$CONTAINER" 2>&1)
+        fail "the box stopped right after it started: $log_tail" \
+          "Run stealthbox start again; if it stops again tell the owner and send them this error." ;;
+    esac
+    READY_REPLY=$(box_status)
+    if [ "$(json_flag "$READY_REPLY" ready)" = true ]; then
+      return 0
+    fi
+    if [ "$(seconds_left)" -le 0 ]; then
+      return 1
+    fi
+    sleep "$POLL_SECONDS"
+  done
+}
+
+start() {
+  ensure_engine
+  [ -f "$BOX_DIR/compose.yml" ] || fail "there is no $BOX_DIR/compose.yml" "Run the installer again."
+  cd "$BOX_DIR" || fail "cannot enter $BOX_DIR" "Run the installer again."
+  kind=$(host_kind)
+  write_override "$kind"
+  create_dotenv
+  mkdir -p "$DATA_DIR"
+  choose_image
+  ensure_image
+  progress "Starting the box (host kind: $kind)..."
+  [ "$(seconds_left)" -gt 0 ] || still_going "the image is ready and the box is not started yet" "Run stealthbox start again."
+  run_limited "$(seconds_left)" "$HOME_DIR/up.log" docker compose up -d
+  up_status=$?
+  if [ "$up_status" -eq 124 ]; then
+    still_going "docker compose up is still working" "Run stealthbox start again to check."
+  elif [ "$up_status" -ne 0 ]; then
+    check_log_for_owner_problems "$HOME_DIR/up.log"
+    fail "docker compose could not start the box: $(tail -n 5 "$HOME_DIR/up.log")" \
+      "Fix what the error says and run stealthbox start again; if it is unclear tell the owner and send them this error."
+  fi
+  if ! wait_until_ready; then
+    still_going "the box is up and its browser is not ready yet" \
+      "Run stealthbox start again to check; it returns as soon as the box is ready."
+  fi
+  report_ready "$READY_REPLY"
+}
+
+report_ready() {
+  console_url=$(printf '%s' "$1" | sed -n 's/.*"console_url": *"\([^"]*\)".*/\1/p')
+  missing_names=
+  missing_json=
+  next=
+  next_text="stealthbox chat \"<what to do>\""
+  if [ "$(json_flag "$1" model_key_set)" = false ]; then
+    missing_names="the model key"
+    missing_json='"model_key"'
+    next="stealthbox key"
+  fi
+  if [ "$(json_flag "$1" console_password_set)" = false ]; then
+    missing_names="${missing_names:+$missing_names and }the console password"
+    missing_json="${missing_json:+$missing_json, }\"console_password\""
+    next=${next:-stealthbox password}
+  fi
+  text="Stealthbox is ready. Console: $console_url"
+  if [ -n "$next" ]; then
+    text="$text
+Still missing: $missing_names.
+Next: $next"
+  else
+    text="$text
+Next: $next_text"
+  fi
+  succeed "$text" "\"state\": \"ready\", \"console_url\": $(json_string "$console_url"), \"missing\": [$missing_json], \"next\": $(json_string "${next:-$next_text}")"
+}
+
+# ---------------------------------------------------------------- stop
+
+stop() {
+  if ! command -v docker >/dev/null 2>&1 || ! run_limited "$COMMAND_SECONDS" "$HOME_DIR/engine.log" docker info; then
+    succeed "Stealthbox is not running: the container engine is not either." \
+      "\"state\": \"stopped\", \"next\": \"stealthbox start\""
+  fi
+  cd "$BOX_DIR" || fail "cannot enter $BOX_DIR" "Run the installer again."
+  run_limited "$(seconds_left)" "$HOME_DIR/down.log" docker compose down
+  down_status=$?
+  if [ "$down_status" -eq 124 ]; then
+    succeed "The box is still stopping (browsers write their profile first).
+Next: Run stealthbox stop again to check." \
+      "\"state\": \"stopping\", \"next\": \"Run stealthbox stop again to check.\""
+  fi
+  if [ "$down_status" -ne 0 ]; then
+    fail "docker compose could not stop the box: $(tail -n 5 "$HOME_DIR/down.log")" \
+      "Run stealthbox stop again; if it fails again tell the owner and send them this error."
+  fi
+  succeed "Stealthbox stopped. Its data and browser profile are kept; stealthbox start brings it back.
+Next: stealthbox start" "\"state\": \"stopped\", \"next\": \"stealthbox start\""
+}
+
+# ---------------------------------------------------------------- update
+
+update() {
+  if [ "$APP_DIR" != "$HOME_DIR/app" ]; then
+    fail "this launcher runs from $APP_DIR, which is not the installed copy in $HOME_DIR/app" \
+      "Run the installer: curl -fsSL https://raw.githubusercontent.com/jonclegg/stealthbox/main/install.sh | sh"
+  fi
+  [ -f "$APP_DIR/install.sh" ] || fail "there is no $APP_DIR/install.sh" "Run the installer again."
+  if [ "$JSON" = yes ]; then
+    exec sh "$APP_DIR/install.sh" --json
+  fi
+  exec sh "$APP_DIR/install.sh"
+}
+
+# ---------------------------------------------------------------- forwarding
+
+# Every other command runs in the box, in the client, with its arguments exactly as given.
+forward() {
+  for argument in "$@"; do
+    [ "$argument" != --json ] || JSON=yes
+  done
+  if ! command -v docker >/dev/null 2>&1; then
+    needs_docker "this computer has no container engine, and Stealthbox runs in one" \
+      "Ask the owner whether to install $(engine_name). If they agree run: $(installer_command)"
+  fi
+  if ! run_limited "$COMMAND_SECONDS" "$HOME_DIR/inspect.log" docker inspect -f '{{.State.Running}}' "$CONTAINER" \
+    || [ "$(cat "$HOME_DIR/inspect.log")" != true ]; then
+    fail "Stealthbox is not running" "stealthbox start"
+  fi
+  exec docker exec "$CONTAINER" stealthbox-client "$@"
+}
+
+# ---------------------------------------------------------------- the command line
+
+launcher_help() {
+  cat <<'EOF'
+Usage: stealthbox <command> [--json]
+
+Run here, on the host:
+  start    Start the box and wait (up to about 85 seconds) until it is ready.
+  stop     Stop the box. Its data and browser profile are kept.
+  update   Install the latest release, keep the previous copy and the settings, and restart.
+
+Every other command goes into the box, to the client: run `stealthbox help` for the list.
+With --json the command prints exactly one JSON object.
+Exit codes: 0 ok, 1 failed, 2 wrong usage, 3 this computer needs a container engine, 4 the owner must do something.
+EOF
+}
+
+main() {
+  case ${1:-} in
+    '') JSON=no; usage_error "no command given" ;;
+    -h|--help) launcher_help; exit 0 ;;
+    start|stop|update)
+      COMMAND_NAME=$1
+      shift
+      for argument in "$@"; do
+        case $argument in
+          --json) JSON=yes ;;
+          *) usage_error "$COMMAND_NAME takes only --json, not $argument" ;;
+        esac
+      done
+      setup
+      "$COMMAND_NAME" ;;
+    *)
+      setup
+      forward "$@" ;;
+  esac
+}
+
+main "$@"

@@ -1,0 +1,86 @@
+# Tests, shell and PowerShell checks and an image build, on every pull request and every push to main.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Stealthbox with its test dependencies
+        run: pip install -e ".[test,box]"
+      - name: Run the fast tests
+        # tests/install runs the launcher and installer against fake docker, curl and engine installers.
+        run: python -m pytest tests/unit tests/api tests/cli tests/install
+
+  browser-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Stealthbox with its test dependencies
+        run: pip install -e ".[test,box]"
+      - name: Install Patchright's Chromium
+        run: python -m patchright install --with-deps chromium
+      - name: Run the browser tests that exist
+        # Not every folder exists yet; the job runs the ones that do.
+        run: |
+          folders=""
+          for folder in tests/browser tests/console tests/stack; do
+            if [ -d "$folder" ]; then folders="$folders $folder"; fi
+          done
+          python -m pytest -m browser $folders
+
+  shell:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck the launcher, the installer and the clean-machine scripts
+        run: shellcheck -s sh bin/stealthbox install.sh tests/install/on-a-clean-machine/*.sh tests/install/on-a-clean-machine/machine/entrypoint.sh
+      - name: Run them under dash and BusyBox ash as well as bash
+        run: |
+          sudo apt-get install -y -qq dash busybox >/dev/null
+          for shell in dash "busybox ash" bash; do
+            $shell -n bin/stealthbox
+            $shell -n install.sh
+          done
+
+  powershell:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the PowerShell scripts parse
+        shell: pwsh
+        run: |
+          foreach ($script in "install.ps1", "bin/stealthbox.ps1") {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors | ForEach-Object { Write-Error "${script}: $_" }; exit 1 }
+          }
+
+  image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: box/Dockerfile
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=ci
+          cache-to: type=gha,scope=ci,mode=max

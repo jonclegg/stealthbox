@@ -1,0 +1,444 @@
+# The stealthbox command on Windows (Windows PowerShell 5.1 and PowerShell 7), the same
+# commands, output and exit codes as bin/stealthbox on macOS and Linux:
+#
+#   stealthbox start | stop | update [--json]   these run here, on the host
+#   stealthbox <anything else>                  goes into the box, to the client, unchanged
+#
+# Exit codes: 0 ok (also "still going"), 1 failed, 2 wrong usage, 3 this computer needs a
+# container engine, 4 the owner must do something. A stop that needs a person prints a line
+# starting STEALTHBOX_NEEDS: docker or STEALTHBOX_NEEDS: user. With --json, stdout is exactly
+# one JSON object: {"ok": true, ...} or {"ok": false, "error": ..., "next": ...}.
+#
+# No command waits without a limit, and none runs longer than about 90 seconds: a download
+# or a first start that takes longer carries on in the background and the command says which
+# command to run to check again.
+#
+# Arguments: they reach the client exactly as given. This script receives them as they are
+# (they are never parsed by cmd.exe) and hands them to docker.exe quoted by the rules of
+# CommandLineToArgvW. stealthbox.cmd, which cmd.exe needs, passes them on with %*, and cmd.exe
+# itself splits an unquoted & | < > ^ before this script sees it: from cmd.exe put double
+# quotes around such an argument, or run this script directly:
+#   powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\.stealthbox2\bin\stealthbox.ps1" chat "a & b"
+#
+# Settings (environment): STEALTHBOX_HOME (default ~\.stealthbox2), STEALTHBOX_DATA_DIR
+# (default $STEALTHBOX_HOME\data), STEALTHBOX_CONTAINER (default stealthbox2),
+# STEALTHBOX_START_SECONDS (default 85; the time every command may take),
+# STEALTHBOX_COMMAND_SECONDS (25; the time one docker query may take), STEALTHBOX_POLL_SECONDS (2).
+
+# Windows PowerShell 5.1 turns a native command's stderr into a terminating error under
+# "Stop", even redirected, and docker writes there when the engine is down.
+$ErrorActionPreference = "Continue"
+
+$ExitFailed = 1
+$ExitUsage = 2
+$ExitEngine = 3
+$ExitOwner = 4
+$script:Json = $false
+
+function Say([string]$text) {
+    if (-not $script:Json) { [Console]::Out.WriteLine($text) }
+}
+
+function Write-Result($fields) {
+    [Console]::Out.WriteLine((ConvertTo-Json -InputObject $fields -Compress -Depth 4))
+}
+
+function Stop-With([int]$code, [string]$needs, [string]$problem, [string]$next) {
+    if ($needs) { [Console]::Error.WriteLine("STEALTHBOX_NEEDS: $needs") }
+    [Console]::Error.WriteLine("Error: $problem")
+    if ($next) { [Console]::Error.WriteLine("Next: $next") }
+    if ($script:Json) {
+        $fields = [ordered]@{ ok = $false; error = $problem; next = $(if ($next) { $next } else { $null }) }
+        if ($needs) { $fields["needs"] = $needs }
+        Write-Result $fields
+    }
+    exit $code
+}
+
+function Stop-Failed([string]$problem, [string]$next) { Stop-With $ExitFailed "" $problem $next }
+function Stop-NeedsDocker([string]$problem, [string]$next) { Stop-With $ExitEngine "docker" $problem $next }
+function Stop-NeedsUser([string]$problem, [string]$next) { Stop-With $ExitOwner "user" $problem $next }
+
+function Stop-Ok([string]$text, $fields) {
+    if ($script:Json) {
+        $result = [ordered]@{ ok = $true }
+        foreach ($name in $fields.Keys) { $result[$name] = $fields[$name] }
+        Write-Result $result
+    } else {
+        [Console]::Out.WriteLine($text)
+    }
+    exit 0
+}
+
+function Stop-StillGoing([string]$detail, [string]$next) {
+    Stop-Ok "$detail`nNext: $next" ([ordered]@{ state = "starting"; detail = $detail; next = $next })
+}
+
+# ---------------------------------------------------------------- time and processes
+
+function Get-SecondsLeft {
+    $left = [int][Math]::Floor(($script:Deadline - (Get-Date)).TotalSeconds)
+    if ($left -lt 0) { return 0 }
+    return $left
+}
+
+# One argument quoted by the rules of CommandLineToArgvW, which every Windows program reads.
+function ConvertTo-WindowsArgument([string]$value) {
+    if ($value -ne "" -and $value -notmatch '[\s"]') { return $value }
+    $escaped = $value -replace '(\\*)"', '$1$1\"'
+    $escaped = $escaped -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
+
+function Join-WindowsArguments([string[]]$arguments) {
+    return (($arguments | ForEach-Object { ConvertTo-WindowsArgument $_ }) -join " ")
+}
+
+# Runs a program with its output captured. Code is its exit code, or 124 when the time ran
+# out (it is killed).
+function Invoke-Limited([string[]]$arguments, [int]$seconds) {
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $script:Docker
+    $info.Arguments = Join-WindowsArguments $arguments
+    $info.WorkingDirectory = $script:BoxDirectory
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $process = [System.Diagnostics.Process]::Start($info)
+    $outputTask = $process.StandardOutput.ReadToEndAsync()
+    $errorTask = $process.StandardError.ReadToEndAsync()
+    if (-not $process.WaitForExit($seconds * 1000)) {
+        $process.Kill()
+        return [pscustomobject]@{ Code = 124; Output = "" }
+    }
+    $process.WaitForExit()
+    return [pscustomobject]@{ Code = $process.ExitCode; Output = ($outputTask.Result + $errorTask.Result).Trim() }
+}
+
+# A job is a long command (an image download, a build) that carries on after this command
+# returns. Its output is <jobs>\<name>.log and, when it ends, its exit code is in <jobs>\<name>.status.
+function Get-DetachedState([string]$name) {
+    $status = Join-Path $script:JobsDirectory "$name.status"
+    $processFile = Join-Path $script:JobsDirectory "$name.pid"
+    if (Test-Path $status) {
+        if ([int](Get-Content $status -TotalCount 1) -eq 0) { return "done" } else { return "failed" }
+    }
+    if (Test-Path $processFile) {
+        if (Get-Process -Id ([int](Get-Content $processFile -TotalCount 1)) -ErrorAction SilentlyContinue) { return "running" }
+    }
+    return "none"
+}
+
+function Start-Detached([string]$name, [string[]]$arguments) {
+    New-Item -ItemType Directory -Force -Path $script:JobsDirectory | Out-Null
+    $log = Join-Path $script:JobsDirectory "$name.log"
+    $status = Join-Path $script:JobsDirectory "$name.status"
+    Remove-Item -Force -ErrorAction SilentlyContinue $status, (Join-Path $script:JobsDirectory "$name.pid")
+    $quoted = ($arguments | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join " "
+    $command = "& '$($script:Docker -replace "'", "''")' $quoted *> '$log'; Set-Content -Path '$status' -Value `$LASTEXITCODE"
+    $process = Start-Process -FilePath powershell.exe -ArgumentList "-NoProfile -Command `"$command`"" -WindowStyle Hidden -PassThru
+    Set-Content -Path (Join-Path $script:JobsDirectory "$name.pid") -Value $process.Id
+}
+
+function Wait-Detached([string]$name) {
+    while ((Get-DetachedState $name) -eq "running" -and (Get-SecondsLeft) -gt 0) { Start-Sleep -Seconds $script:PollSeconds }
+}
+
+function Get-DetachedLogTail([string]$name) {
+    $log = Join-Path $script:JobsDirectory "$name.log"
+    if (Test-Path $log) { return ((Get-Content $log -Tail 8) -join "`n") }
+    return ""
+}
+
+# ---------------------------------------------------------------- setup
+
+function Set-Up {
+    $script:HomeDirectory = if ($env:STEALTHBOX_HOME) { $env:STEALTHBOX_HOME } else { Join-Path $HOME ".stealthbox2" }
+    $script:AppDirectory = Join-Path $script:HomeDirectory "app"
+    $script:BoxDirectory = Join-Path $script:AppDirectory "box"
+    $script:JobsDirectory = Join-Path $script:HomeDirectory "jobs"
+    $script:Container = if ($env:STEALTHBOX_CONTAINER) { $env:STEALTHBOX_CONTAINER } else { "stealthbox2" }
+    $script:PollSeconds = if ($env:STEALTHBOX_POLL_SECONDS) { [int]$env:STEALTHBOX_POLL_SECONDS } else { 2 }
+    $script:CommandSeconds = if ($env:STEALTHBOX_COMMAND_SECONDS) { [int]$env:STEALTHBOX_COMMAND_SECONDS } else { 25 }
+    $startSeconds = if ($env:STEALTHBOX_START_SECONDS) { [int]$env:STEALTHBOX_START_SECONDS } else { 85 }
+    $script:Deadline = (Get-Date).AddSeconds($startSeconds)
+    # compose.yml reads the data folder from here, and Windows has no HOME for it to fall back on.
+    $dataDirectory = Get-Setting "STEALTHBOX_DATA_DIR"
+    if (-not $dataDirectory) { $dataDirectory = Join-Path $script:HomeDirectory "data" }
+    $env:STEALTHBOX_DATA_DIR = $dataDirectory
+    New-Item -ItemType Directory -Force -Path $script:HomeDirectory | Out-Null
+    $docker = Get-Command docker -CommandType Application -ErrorAction SilentlyContinue
+    $script:Docker = if ($docker) { $docker.Source } else { $null }
+}
+
+function Get-InstallerCommand {
+    return "`$env:STEALTHBOX_INSTALL_DOCKER = `"yes`"; powershell -NoProfile -ExecutionPolicy Bypass -File `"$($script:AppDirectory)\install.ps1`""
+}
+
+function Assert-Engine {
+    if (-not $script:Docker) {
+        Stop-NeedsDocker "this computer has no container engine, and Stealthbox runs in one" `
+            "Ask the owner whether to install Docker Desktop (it needs WSL 2). If they agree run: $(Get-InstallerCommand)  Nothing has been installed or changed yet."
+    }
+    $answer = Invoke-Limited @("info", "--format", "{{.OSType}}") $script:CommandSeconds
+    if ($answer.Code -eq 124) {
+        Stop-Failed "docker info did not answer within $($script:CommandSeconds) seconds" "Ask the owner to restart Docker Desktop, then run stealthbox start."
+    }
+    if ($answer.Code -ne 0) {
+        Start-DockerDesktop
+        $answer = Invoke-Limited @("info", "--format", "{{.OSType}}") $script:CommandSeconds
+    }
+    if ($answer.Output -eq "windows") {
+        Stop-NeedsUser "Docker is set to Windows containers, and Stealthbox needs Linux containers" `
+            "Ask the owner to right-click the Docker icon in the taskbar, choose Switch to Linux containers, then run stealthbox start."
+    }
+    if ((Invoke-Limited @("compose", "version") $script:CommandSeconds).Code -ne 0) {
+        Stop-NeedsDocker "the container engine has no docker compose" `
+            "Ask the owner to update Docker Desktop (it includes compose), then run stealthbox start."
+    }
+}
+
+# Opens Docker Desktop and waits for its engine, within this command's time.
+function Start-DockerDesktop {
+    $application = Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.exe"
+    if (Test-Path $application) {
+        Say "Opening Docker Desktop and waiting for its engine..."
+        Start-Process $application
+        while ((Get-SecondsLeft) -gt 5) {
+            if ((Invoke-Limited @("info") $script:CommandSeconds).Code -eq 0) { return }
+            Start-Sleep -Seconds $script:PollSeconds
+        }
+    }
+    Stop-NeedsUser "Docker Desktop is installed but its engine is not running" `
+        "Ask the owner to open Docker Desktop from the Start menu and finish its first-run setup (accept the terms; if it asks to install or update WSL, allow it and restart Windows), then run stealthbox start."
+}
+
+function Get-DotenvValue([string]$name) {
+    $file = Join-Path $script:BoxDirectory ".env"
+    if (-not (Test-Path $file)) { return "" }
+    $found = ""
+    foreach ($line in Get-Content $file) {
+        if ($line -match "^\s*$name=\s*([^#]*?)\s*(#.*)?$") { $found = $Matches[1] }
+    }
+    return $found
+}
+
+function Get-Setting([string]$name) {
+    $fromEnvironment = [Environment]::GetEnvironmentVariable($name)
+    if ($fromEnvironment) { return $fromEnvironment }
+    return Get-DotenvValue $name
+}
+
+# ---------------------------------------------------------------- start
+
+# A failure in a log that only the owner can fix: stop with the right words.
+function Test-LogForOwnerProblems([string]$text) {
+    if ($text -match "(?i)no space left on device") {
+        Stop-NeedsUser "there is no disk space left for Stealthbox's image" `
+            "Ask the owner to free some disk space (the image is about 2 GB, and the box needs a few more while it runs), then run stealthbox start."
+    }
+    if ($text -match "port is already allocated|address already in use|ports are not available") {
+        $cdp = Get-Setting "STEALTHBOX_CDP_PORT"; if (-not $cdp) { $cdp = "9222" }
+        $api = Get-Setting "STEALTHBOX_API_PORT"; if (-not $api) { $api = "8423" }
+        Stop-NeedsUser "port $cdp or $api is already in use by another program on this computer" `
+            "Ask the owner to stop that program, or to agree to other ports: set STEALTHBOX_CDP_PORT=9333 and STEALTHBOX_API_PORT=8433 in $($script:BoxDirectory)\.env, then run stealthbox start."
+    }
+}
+
+# Sets Image and ImageSource (pull or build): a release install runs that release's prebuilt
+# image; a clone builds its own; a STEALTHBOX_IMAGE of the owner's is used as given.
+function Select-Image {
+    $configured = Get-Setting "STEALTHBOX_IMAGE"
+    $releaseFile = Join-Path $script:AppDirectory ".release"
+    if ($configured -and $configured -ne "stealthbox2:local") {
+        $script:Image = $configured; $script:ImageSource = "pull"
+    } elseif (Test-Path $releaseFile) {
+        $repository = if ($env:STEALTHBOX_IMAGE_REPOSITORY) { $env:STEALTHBOX_IMAGE_REPOSITORY } else { "ghcr.io/jonclegg/stealthbox2" }
+        $script:Image = "${repository}:$((Get-Content $releaseFile -TotalCount 1).Trim())"; $script:ImageSource = "pull"
+    } else {
+        $script:Image = "stealthbox2:local"; $script:ImageSource = "build"
+    }
+    $env:STEALTHBOX_IMAGE = $script:Image
+}
+
+function Assert-Image {
+    $statusFile = Join-Path $script:JobsDirectory "image.status"
+    if ((Invoke-Limited @("image", "inspect", $script:Image) $script:CommandSeconds).Code -eq 0) {
+        Remove-Item -Force -ErrorAction SilentlyContinue $statusFile, (Join-Path $script:JobsDirectory "image.pid")
+        return
+    }
+    $state = Get-DetachedState "image"
+    if ($state -eq "failed") {
+        $tail = Get-DetachedLogTail "image"
+        Test-LogForOwnerProblems $tail
+        Remove-Item -Force $statusFile
+        Stop-Failed "could not get the image $($script:Image): $tail" "Check the internet connection, then run stealthbox start again to retry."
+    }
+    if ($state -ne "running") {
+        if ($script:ImageSource -eq "pull") {
+            Say "Downloading the Stealthbox image $($script:Image) (about 2 GB the first time)..."
+            Start-Detached "image" @("pull", $script:Image)
+        } else {
+            Say "Building the Stealthbox image on this computer (several minutes the first time)..."
+            Start-Detached "image" @("compose", "build")
+        }
+    }
+    Wait-Detached "image"
+    if ((Get-DetachedState "image") -eq "running") {
+        Stop-StillGoing "the image $($script:Image) is still downloading" "Run stealthbox start again in a minute; it returns as soon as the box is ready."
+    }
+    Assert-Image
+}
+
+function Wait-UntilReady {
+    while ($true) {
+        $state = Invoke-Limited @("inspect", "-f", "{{.State.Status}}", $script:Container) $script:CommandSeconds
+        if ($state.Output -eq "exited" -or $state.Output -eq "dead") {
+            $log = (Invoke-Limited @("logs", "--tail", "12", $script:Container) $script:CommandSeconds).Output
+            Stop-Failed "the box stopped right after it started: $log" "Run stealthbox start again; if it stops again tell the owner and send them this error."
+        }
+        $answer = Invoke-Limited @("exec", $script:Container, "stealthbox-client", "status", "--json") $script:CommandSeconds
+        try { $status = ConvertFrom-Json -InputObject $answer.Output -ErrorAction Stop } catch { $status = $null }
+        if ($status -and $status.ready -eq $true) { return $status }
+        if ((Get-SecondsLeft) -le 0) { return $null }
+        Start-Sleep -Seconds $script:PollSeconds
+    }
+}
+
+function Start-Box {
+    Assert-Engine
+    if (-not (Test-Path (Join-Path $script:BoxDirectory "compose.yml"))) {
+        Stop-Failed "there is no $($script:BoxDirectory)\compose.yml" "Run the installer again."
+    }
+    # The Windows persona is no override file; one left by another host kind goes.
+    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $script:BoxDirectory "compose.override.yml")
+    $dotenv = Join-Path $script:BoxDirectory ".env"
+    if (-not (Test-Path $dotenv)) {
+        Copy-Item (Join-Path $script:BoxDirectory ".env.example") $dotenv
+        Say "Created $dotenv with the default settings."
+    }
+    New-Item -ItemType Directory -Force -Path $env:STEALTHBOX_DATA_DIR | Out-Null
+    Select-Image
+    Assert-Image
+    Say "Starting the box (host kind: windows)..."
+    if ((Get-SecondsLeft) -le 0) { Stop-StillGoing "the image is ready and the box is not started yet" "Run stealthbox start again." }
+    $up = Invoke-Limited @("compose", "up", "-d") (Get-SecondsLeft)
+    if ($up.Code -eq 124) { Stop-StillGoing "docker compose up is still working" "Run stealthbox start again to check." }
+    if ($up.Code -ne 0) {
+        Test-LogForOwnerProblems $up.Output
+        Stop-Failed "docker compose could not start the box: $($up.Output)" `
+            "Fix what the error says and run stealthbox start again; if it is unclear tell the owner and send them this error."
+    }
+    $status = Wait-UntilReady
+    if (-not $status) {
+        Stop-StillGoing "the box is up and its browser is not ready yet" "Run stealthbox start again to check; it returns as soon as the box is ready."
+    }
+    Write-Ready $status
+}
+
+function Write-Ready($status) {
+    $missing = @()
+    $names = @()
+    $next = $null
+    if ($status.model_key_set -eq $false) { $missing += "model_key"; $names += "the model key"; $next = "stealthbox key" }
+    if ($status.console_password_set -eq $false) {
+        $missing += "console_password"
+        $names += "the console password"
+        if (-not $next) { $next = "stealthbox password" }
+    }
+    $text = "Stealthbox is ready. Console: $($status.console_url)"
+    if ($next) {
+        $text += "`nStill missing: $($names -join ' and ').`nNext: $next"
+    } else {
+        $next = 'stealthbox chat "<what to do>"'
+        $text += "`nNext: $next"
+    }
+    Stop-Ok $text ([ordered]@{ state = "ready"; console_url = $status.console_url; missing = @($missing); next = $next })
+}
+
+# ---------------------------------------------------------------- stop and update
+
+function Stop-Box {
+    if (-not $script:Docker -or (Invoke-Limited @("info") $script:CommandSeconds).Code -ne 0) {
+        Stop-Ok "Stealthbox is not running: the container engine is not either." ([ordered]@{ state = "stopped"; next = "stealthbox start" })
+    }
+    $down = Invoke-Limited @("compose", "down") (Get-SecondsLeft)
+    if ($down.Code -eq 124) {
+        Stop-Ok "The box is still stopping (browsers write their profile first).`nNext: Run stealthbox stop again to check." `
+            ([ordered]@{ state = "stopping"; next = "Run stealthbox stop again to check." })
+    }
+    if ($down.Code -ne 0) {
+        Stop-Failed "docker compose could not stop the box: $($down.Output)" "Run stealthbox stop again; if it fails again tell the owner and send them this error."
+    }
+    Stop-Ok "Stealthbox stopped. Its data and browser profile are kept; stealthbox start brings it back.`nNext: stealthbox start" `
+        ([ordered]@{ state = "stopped"; next = "stealthbox start" })
+}
+
+function Update-Box {
+    $installer = Join-Path $script:AppDirectory "install.ps1"
+    if (-not (Test-Path $installer)) { Stop-Failed "there is no $installer" "Run the installer again." }
+    $installerArguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $installer)
+    if ($script:Json) { $installerArguments += "--json" }
+    & powershell.exe @installerArguments
+    exit $LASTEXITCODE
+}
+
+# ---------------------------------------------------------------- forwarding
+
+# Every other command runs in the box, in the client, with its arguments exactly as given.
+function Send-ToBox([string[]]$arguments) {
+    if ($arguments -contains "--json") { $script:Json = $true }
+    if (-not $script:Docker) {
+        Stop-NeedsDocker "this computer has no container engine, and Stealthbox runs in one" `
+            "Ask the owner whether to install Docker Desktop (it needs WSL 2). If they agree run: $(Get-InstallerCommand)"
+    }
+    $running = Invoke-Limited @("inspect", "-f", "{{.State.Running}}", $script:Container) $script:CommandSeconds
+    if ($running.Code -ne 0 -or $running.Output -ne "true") { Stop-Failed "Stealthbox is not running" "stealthbox start" }
+    # No redirection: the client's output goes straight to this one's, and so does its exit code.
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $script:Docker
+    $info.Arguments = Join-WindowsArguments (@("exec", $script:Container, "stealthbox-client") + $arguments)
+    $info.UseShellExecute = $false
+    $process = [System.Diagnostics.Process]::Start($info)
+    $process.WaitForExit()
+    exit $process.ExitCode
+}
+
+function Show-Help {
+    $text = @"
+Usage: stealthbox <command> [--json]
+
+Run here, on the host:
+  start    Start the box and wait (up to about 85 seconds) until it is ready.
+  stop     Stop the box. Its data and browser profile are kept.
+  update   Install the latest release, keep the previous copy and the settings, and restart.
+
+Every other command goes into the box, to the client: run ``stealthbox help`` for the list.
+With --json the command prints exactly one JSON object.
+Exit codes: 0 ok, 1 failed, 2 wrong usage, 3 this computer needs a container engine, 4 the owner must do something.
+"@
+    [Console]::Out.WriteLine($text)
+}
+
+function Invoke-Stealthbox([string[]]$arguments) {
+    if ($arguments.Count -eq 0) { Stop-With $ExitUsage "" "wrong usage: no command given" "stealthbox --help" }
+    $command = $arguments[0]
+    if ($command -ceq "-h" -or $command -ceq "--help") { Show-Help; exit 0 }
+    if ($command -ceq "start" -or $command -ceq "stop" -or $command -ceq "update") {
+        foreach ($argument in $arguments[1..($arguments.Count)]) {
+            if ($null -eq $argument) { continue }
+            if ($argument -ceq "--json") { $script:Json = $true } else { Stop-With $ExitUsage "" "wrong usage: $command takes only --json, not $argument" "stealthbox --help" }
+        }
+        Set-Up
+        switch ($command) {
+            "start" { Start-Box }
+            "stop" { Stop-Box }
+            "update" { Update-Box }
+        }
+    }
+    Set-Up
+    Send-ToBox $arguments
+}
+
+Invoke-Stealthbox @($args)

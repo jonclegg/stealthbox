@@ -1,0 +1,273 @@
+"""AGENTS.md and README.md are checked against the client that exists: every `stealthbox ...` command
+line in them, every flag, every argument, every JSON field name and every setting they mention. A
+document that tells a bot something the client cannot do fails here."""
+
+import re
+import shlex
+from pathlib import Path
+
+import pytest
+
+from tests.cli.test_golden import message
+from tests.install.conftest import RELEASE, Sandbox
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+DOCUMENTS = ["AGENTS.md", "README.md"]
+MAXIMUM_AGENT_DOCUMENT_LINES = 120
+
+# Code spans in the documents that look like field names and are not.
+NOT_FIELDS = {"stealthbox", "page.mouse", "app", "app.previous", "data", "stealthbox_botcheck"}
+# Words that are values, not fields: the states and outcomes of a task, who a question is for, the
+# states and kinds of stop that the launcher and installer report.
+VALUES = {"working", "waiting", "stopped", "done", "failed", "cancelled", "user", "caller", "docker",
+          "installing", "starting", "ready", "stopping", "true", "false", "null",
+          "reported", "stuck", "step_cap", "cost_cap", "model", "browser", "interrupted", "error"}
+LAUNCHER_COMMANDS = {"start", "stop", "update"}
+
+
+def read(name: str) -> str:
+    return (REPOSITORY / name).read_text()
+
+
+# ---------------------------------------------------------------- what the client has
+
+class Spec:
+    """One command's usage, read from the `arguments` string `stealthbox help --json` prints."""
+
+    def __init__(self, arguments: str):
+        self.flags = set(re.findall(r"--[a-z][a-z-]*", arguments)) | {"--json"}
+        self.value_flags = set(re.findall(r"(--[a-z][a-z-]*) <", arguments))
+        required = re.sub(r"\[[^\]]*\]", "", arguments.split(" | ")[0])
+        positional = re.findall(r"<[^>]+>", required)
+        # "<site> ... | --run <id>": either the sites or the run, so neither is required alone.
+        self.minimum = 0 if " | " in arguments else len(positional)
+        self.maximum = None if "..." in required else len(positional)
+        if "[<" in arguments and not positional and arguments.startswith("[<"):
+            self.maximum = 1
+
+
+@pytest.fixture
+def commands(run):
+    listing = run("help", "--json").json
+    specs = {entry["name"]: Spec(entry["arguments"]) for entry in listing["commands"]}
+    assert set(listing["launcher_commands"]) == LAUNCHER_COMMANDS
+    for name in LAUNCHER_COMMANDS:
+        specs[name] = Spec("")
+    return specs
+
+
+def command_lines(text: str) -> list[tuple[str, list[str]]]:
+    """(the line, its words after `stealthbox`) for every stealthbox command in a document."""
+    found = []
+    candidates = []
+    for block in re.findall(r"```[a-z]*\n(.*?)```", text, re.S):
+        candidates.extend(line.strip().removeprefix("$ ") for line in block.splitlines())
+    without_blocks = re.sub(r"```.*?```", "", text, flags=re.S)
+    candidates.extend(re.findall(r"`([^`\n]+)`", without_blocks))
+    for line in candidates:
+        if "stealthbox.ps1" in line:
+            words = shlex.split(line, comments=True)
+            index = next(i for i, word in enumerate(words) if word.endswith("stealthbox.ps1"))
+            found.append((line, words[index + 1:]))
+        elif line.startswith("stealthbox "):
+            found.append((line, shlex.split(line, comments=True)[1:]))
+    return found
+
+
+def check_command(words: list[str], commands: dict) -> str | None:
+    """None when the client has this command line, else why not."""
+    if not words:
+        return "no command"
+    name, rest = words[0], words[1:]
+    if name == "--help":
+        return None
+    if name not in commands:
+        return f"there is no command {name}"
+    spec = commands[name]
+    positionals = 0
+    index = 0
+    while index < len(rest):
+        word = rest[index]
+        if word.startswith("--"):
+            if word not in spec.flags:
+                return f"{name} has no flag {word}"
+            index += 2 if word in spec.value_flags else 1
+            if word in spec.value_flags and index > len(rest):
+                return f"{word} needs a value"
+        else:
+            positionals += 1
+            index += 1
+    if positionals < spec.minimum:
+        return f"{name} needs {spec.minimum} argument(s) and has {positionals}"
+    if spec.maximum is not None and positionals > spec.maximum:
+        return f"{name} takes at most {spec.maximum} argument(s) and has {positionals}"
+    return None
+
+
+@pytest.mark.parametrize("document", DOCUMENTS)
+def test_every_command_line_is_one_the_client_has(document, commands):
+    lines = command_lines(read(document))
+    assert lines, f"{document} shows no stealthbox command at all"
+    problems = [f"{line!r}: {problem}" for line, words in lines if (problem := check_command(words, commands))]
+    assert not problems, "\n".join(problems)
+
+
+def test_the_checker_catches_what_it_should(commands):
+    assert check_command(["chat", "hello", "--task", "a", "--wait", "5", "--json"], commands) is None
+    assert check_command(["smoke", "a.com", "b.com", "--seconds", "5"], commands) is None
+    assert check_command(["smoke", "--run", "x"], commands) is None
+    assert check_command(["start", "--json"], commands) is None
+    assert "no flag --force" in check_command(["start", "--force"], commands)
+    assert "no flag --wait" in check_command(["wait", "t", "--wait", "5"], commands)
+    assert "no command uninstall" in check_command(["uninstall"], commands)
+    assert "no command run" in check_command(["run", "x"], commands)
+    assert "needs 1" in check_command(["chat"], commands)
+    assert "at most 1" in check_command(["task", "a", "b"], commands)
+    assert "at most 0" in check_command(["status", "extra"], commands)
+
+
+def test_the_documents_name_the_launcher_commands_the_client_lists(commands):
+    for document in DOCUMENTS:
+        mentioned = {words[0] for _, words in command_lines(read(document)) if words}
+        assert "start" in mentioned or document == "README.md"
+    assert {"start", "stop", "update"} <= {words[0] for _, words in command_lines(read("AGENTS.md")) if words}
+
+
+# ---------------------------------------------------------------- the fields they mention
+
+def paths(value, prefix: str = "") -> set[str]:
+    """Every field path of a JSON value: task.waiting.text, results[].screenshot."""
+    found = set()
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            path = f"{prefix}.{key}" if prefix else key
+            found.add(path)
+            found |= paths(inner, path)
+    elif isinstance(value, list):
+        for item in value:
+            found |= paths(item, prefix + "[]")
+    return found
+
+
+@pytest.fixture
+def real_fields(run, api):
+    """The field paths of what the client prints, from real runs against the real API."""
+    seeds = {
+        "done-task": [message("Find the price."), ("started", "stealthbox", {"message": 2}),
+                 ("result", "stealthbox", {"message": 2, "outcome": "done", "why": None, "text": "$59.",
+                                           "files": ["shoes.png"], "cost_usd": 0.04, "site": "shop.example.com"})],
+        "wait-task": [message("Buy."), ("started", "stealthbox", {"message": 2}),
+                 ("question", "stealthbox", {"message": 2, "for": "user", "text": "Sign in.",
+                                             "url": "http://127.0.0.1:8423/console#wait-task", "cost_usd": 0.01,
+                                             "site": "shop.example.com"})],
+        "ask-task": [message("Order."), ("started", "stealthbox", {"message": 2}),
+                ("question", "stealthbox", {"message": 2, "for": "caller", "text": "Which size?", "url": None,
+                                            "cost_usd": 0.01})],
+        "fail-task": [message("Open."), ("started", "stealthbox", {"message": 2}),
+                 ("result", "stealthbox", {"message": 2, "outcome": "failed", "why": "stuck", "text": "No change.",
+                                           "files": [], "cost_usd": 0.2})],
+        "work-task": [message("Look."), ("started", "stealthbox", {"message": 2})],
+    }
+    for name, steps in seeds.items():
+        api.seed(name, *steps)
+    found = set()
+    outputs = [run("task", name, "--json").json for name in seeds]
+    outputs += [run(*arguments, "--json").json for arguments in (
+        ("status",), ("tasks",), ("share",), ("unshare",), ("key",), ("password",), ("logins",),
+        ("login-link", "example.com"), ("stop-task", "work-task"), ("close", "done-task"), ("smoke", "example.com"),
+        ("wait", "ask-task", "--seconds", "0"))]
+    api.set_model_key(False)
+    outputs.append(run("status", "--json").json)
+    api.set_model_key(True)
+    outputs.append(run("task", "nothing-like-this", "--json").json)
+    for output in outputs:
+        found |= paths(output)
+    return found
+
+
+@pytest.fixture
+def launcher_fields(tmp_path):
+    """The field paths of what the launcher and the installer print."""
+    sandbox = Sandbox(tmp_path)
+    sandbox.publish_release()
+    found = set()
+    ready = sandbox.installer("--json")
+    found |= paths(ready.json())
+    (sandbox.state / "images.json").unlink()
+    sandbox.script(docker={"pull": {"sleep": 3}})
+    found |= paths(sandbox.launcher("start", "--json", extra_environment={"STEALTHBOX_START_SECONDS": "1"}).json())
+    sandbox.remove_tool("docker")
+    found |= paths(sandbox.launcher("start", "--json").json())
+    found |= paths(sandbox.launcher("stop", "--json").json())
+    assert {"ok", "state", "release", "command", "needs", "error", "next", "detail", "missing", "console_url"} <= found
+    return found
+
+
+def field_references(text: str) -> set[str]:
+    without_blocks = re.sub(r"```.*?```", "", text, flags=re.S)
+    spans = re.findall(r"`([^`\n]+)`", without_blocks)
+    return {span for span in spans if re.fullmatch(r"[a-z][a-z_]*(\.[a-z_]+|\[\]\.[a-z_]+)*", span)}
+
+
+@pytest.mark.parametrize("document", DOCUMENTS)
+def test_every_json_field_a_document_names_exists(document, real_fields, launcher_fields, commands):
+    known = real_fields | launcher_fields
+    allowed_words = VALUES | NOT_FIELDS | set(commands)
+    unknown = sorted(span for span in field_references(read(document))
+                     if span not in known and span not in allowed_words)
+    assert not unknown, (f"{document} names fields the client and the launcher never print: {unknown}. "
+                         "Fix the document, or add the word to VALUES or NOT_FIELDS if it is not a field.")
+
+
+def test_the_field_check_catches_an_invented_field(real_fields, launcher_fields):
+    assert "task.waiting.url" in real_fields and "model_key_set" in real_fields
+    assert "results[].screenshot" in real_fields
+    assert "task.needs_user" not in real_fields | launcher_fields
+    assert "needs_user" not in real_fields | launcher_fields
+
+
+# ---------------------------------------------------------------- settings, size, promises
+
+def settings_in_the_product() -> str:
+    names = ["bin/stealthbox", "install.sh", "install.ps1", "bin/stealthbox.ps1", "box/.env.example", "box/compose.yml",
+             "src/stealthbox/config.py"]
+    return "\n".join(read(name) for name in names)
+
+
+@pytest.mark.parametrize("document", DOCUMENTS)
+def test_every_setting_a_document_names_exists(document):
+    product = settings_in_the_product()
+    mentioned = set(re.findall(r"\bSTEALTHBOX_[A-Z_]+\b", read(document)))
+    missing = sorted(name for name in mentioned if name not in product)
+    assert not missing, f"{document} names settings the product does not read: {missing}"
+
+
+def test_the_document_for_bots_is_short():
+    lines = read("AGENTS.md").splitlines()
+    assert len(lines) <= MAXIMUM_AGENT_DOCUMENT_LINES
+
+
+def test_there_is_one_document_for_bots():
+    assert not list(REPOSITORY.glob("skills/**/SKILL.md"))
+    assert not (REPOSITORY / "docs" / "agents.md").exists()
+
+
+def test_the_document_sends_a_bot_to_the_clients_own_next_sentence():
+    text = read("AGENTS.md")
+    assert text.count("Follow `next`") >= 1 and "Exit codes: 0 done" in text
+    for needed in ("STEALTHBOX_NEEDS: docker", "STEALTHBOX_NEEDS: user", "STEALTHBOX_INSTALL_DOCKER=yes"):
+        assert needed in text
+
+
+def test_the_documents_never_ask_for_a_secret_in_chat_or_on_a_command_line():
+    text = read("AGENTS.md")
+    assert "Never ask for it in chat" in text and "never put one on a command line" in text
+    for line, words in command_lines(text):
+        assert not any(word in ("--key", "--password", "--token") for word in words), line
+
+
+def test_the_installer_lines_name_the_installers_that_exist():
+    text = read("AGENTS.md") + read("README.md")
+    for name in re.findall(r"main/(install\.(?:sh|ps1))", text):
+        assert (REPOSITORY / name).exists()
+    assert RELEASE.startswith("v")
