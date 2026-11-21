@@ -131,10 +131,11 @@ def test_a_wide_font_keeps_the_view_buttons_on_one_row_with_the_tag(console, ser
     page = console.sign_in("task-live")
     expect(page.locator("#view-tag")).to_have_text("You have control")
     page.locator("#view-tag").evaluate("tag => { tag.textContent = 'You have control of the browser, all of it'; }")
-    bar = page.locator("#view-bar").bounding_box()
+    tag = page.locator("#view-tag").bounding_box()
     keyboard = page.locator("#keyboard-button").bounding_box()
     paste = page.locator("#paste-button").bounding_box()
-    assert keyboard["y"] == paste["y"] and bar["height"] <= 52, (bar, keyboard, paste)
+    assert keyboard["y"] == paste["y"], (keyboard, paste)
+    assert keyboard["y"] < tag["y"] + tag["height"] and tag["y"] < keyboard["y"] + keyboard["height"], (tag, keyboard)
 
 
 @pytest.mark.parametrize("size", ["desktop"])
