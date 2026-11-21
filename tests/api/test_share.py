@@ -9,7 +9,8 @@ import pytest
 
 from stealthbox.api.context import CONTEXT
 from stealthbox.share import Share
-from tests.api.conftest import SHARE_ADDRESS, fake_cloudflared, sign_in
+from tests.api.conftest import sign_in
+from tests.support.fakes import SHARE_ADDRESS, fake_cloudflared
 
 pytestmark = pytest.mark.usefixtures("password_set")
 

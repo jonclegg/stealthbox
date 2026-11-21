@@ -1,12 +1,58 @@
 """When the outside world is not as expected, and when the command line is wrong."""
 
+import json
 import socket
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
 from stealthbox.client.api import Api
 from stealthbox.client.result import ClientError
-from tests.support.fake_api import TOKEN
+
+
+class OddServer:
+    """A server that answers every request the same wrong way, which the real API never does: what the
+    client does when something other than Stealthbox, or a broken one, is on the port."""
+
+    def __init__(self, status: int, payload: bytes, delay_seconds: float = 0.0):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *arguments):
+                pass
+
+            def do_GET(self):
+                time.sleep(delay_seconds)
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=lambda: self.server.serve_forever(poll_interval=0.01), daemon=True).start()
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def odd_server():
+    servers = []
+
+    def start(status: int, payload: bytes, delay_seconds: float = 0.0) -> OddServer:
+        servers.append(OddServer(status, payload, delay_seconds))
+        return servers[-1]
+    yield start
+    for server in servers:
+        server.stop()
+
+
+def environment_for(folder, port: int, token: str = "a-token") -> dict:
+    folder.mkdir()
+    (folder / "api-token").write_text(token + "\n")
+    return {"STEALTHBOX_DATA": str(folder), "STEALTHBOX_API_PORT": str(port)}
 
 
 def free_port() -> int:
@@ -46,12 +92,14 @@ def test_the_token_file_is_empty(run, api, tmp_path):
     assert run("tasks", "--json", environ=environ).code == 1
 
 
-def test_a_401_passes_the_apis_error_through_and_never_prints_the_token(run, api):
-    api.token = "a-different-token"
-    result = run("tasks", "--json")
+def test_a_401_passes_the_apis_error_through_and_never_prints_the_token(run, api, tmp_path):
+    environ = environment_for(tmp_path / "other", api.port, "a-different-token")
+    result = run("tasks", "--json", environ=environ)
     assert result.code == 1
-    assert result.json == {"ok": False, "error": "the API token is wrong", "next": "stealthbox start"}
-    assert TOKEN not in result.out + result.err
+    assert result.json == {"ok": False, "next": "stealthbox start",
+                           "error": f"the Stealthbox API did not accept the token in {tmp_path}/other/api-token"}
+    assert "a-different-token" not in result.out + result.err
+    assert api.token not in result.out + result.err
 
 
 def test_the_data_folder_is_not_set(run):
@@ -60,30 +108,31 @@ def test_the_data_folder_is_not_set(run):
     assert "STEALTHBOX_DATA is not set" in result.json["error"]
 
 
-def test_an_answer_that_is_not_json(run, api):
-    api.break_with = (200, b"<html>hello</html>")
-    result = run("status", "--json")
+def test_an_answer_that_is_not_json(run, odd_server, tmp_path):
+    environ = environment_for(tmp_path / "odd", odd_server(200, b"<html>hello</html>").port)
+    result = run("status", "--json", environ=environ)
     assert result.code == 1
     assert result.json["error"] == "the Stealthbox API answered with something that is not JSON"
 
 
-def test_an_error_with_no_message(run, api):
-    api.break_with = (502, b"bad gateway")
-    result = run("status", "--json")
+def test_an_error_with_no_message(run, odd_server, tmp_path):
+    environ = environment_for(tmp_path / "odd", odd_server(502, b"bad gateway").port)
+    result = run("status", "--json", environ=environ)
     assert result.json == {"ok": False, "error": "the Stealthbox API answered HTTP 502 with no error message",
                            "next": None}
 
 
-def test_an_answer_in_a_shape_the_client_does_not_know(run, api):
-    api.status = {"ready": True}
-    result = run("status", "--json")
+def test_an_answer_in_a_shape_the_client_does_not_know(run, odd_server, tmp_path):
+    environ = environment_for(tmp_path / "odd", odd_server(200, json.dumps({"ready": True}).encode()).port)
+    result = run("status", "--json", environ=environ)
     assert result.code == 1
-    assert "missing 'model_key'" in result.json["error"]
+    assert "missing 'model_key_set'" in result.json["error"]
 
 
-def test_every_call_has_a_timeout(api, data):
-    api.delay_seconds = 1.0
-    client_api = Api(f"http://127.0.0.1:{api.port}", data / "api-token", request_seconds=0.2)
+def test_every_call_has_a_timeout(odd_server, tmp_path):
+    server = odd_server(200, b"{}", delay_seconds=1.0)
+    environment_for(tmp_path / "odd", server.port)
+    client_api = Api(f"http://127.0.0.1:{server.port}", tmp_path / "odd" / "api-token", request_seconds=0.2)
     with pytest.raises(ClientError) as raised:
         client_api.get("/v1/status")
     assert raised.value.message.endswith("did not answer within 0.2 seconds")

@@ -13,6 +13,7 @@ from stealthbox.client.result import EXIT_OWNER, ClientError
 REQUEST_SECONDS = 30.0
 # The API's one status for "the owner has to do something first" (no model key, no console password).
 PRECONDITION_FAILED = 412
+UNAUTHORIZED = 401
 
 
 class Api:
@@ -61,6 +62,10 @@ class Api:
         return self.token
 
     def refusal(self, error: urllib.error.HTTPError) -> ClientError:
+        if error.code == UNAUTHORIZED:
+            # The API's own words for a refused credential are about cookies and headers, which the client
+            # has no say in: what it can say is that the token it read is not the running box's.
+            return ClientError(f"the Stealthbox API did not accept the token in {self.token_path}", "stealthbox start")
         try:
             body = json.loads(error.read())
         except ValueError:

@@ -5,10 +5,13 @@
     pool.ask("task-one", USER, "Sign in, please", url="http://127.0.0.1:8423/console#task-one")
     pool.finish("task-one", "The price is $5")
 
+A test that wants the runs played by themselves sets `on_run` (see `scripted_runs.py`).
 `stop` does what the real pool does: a run in progress ends with a cancelled result.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from stealthbox.tasks.log import CANCELLED, DONE
 from stealthbox.tasks.store import TaskStore
@@ -20,11 +23,14 @@ class FakePool:
         self.calls: list[tuple] = []            # ("run", task_id, message), ("stop", task_id), ...
         self.viewer_address: tuple[str, int] | None = None
         self.ready = True
+        self.on_run: Callable[[str, int], None] | None = None   # plays a run itself, as `ScriptedRuns` does
 
     # What the API asks
 
     def run(self, task_id: str, message: int) -> None:
         self.calls.append(("run", task_id, message))
+        if self.on_run is not None:
+            self.on_run(task_id, message)
 
     def stop(self, task_id: str) -> None:
         self.calls.append(("stop", task_id))

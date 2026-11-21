@@ -20,7 +20,8 @@ from stealthbox.api.app import create_app
 from stealthbox.api.auth import GUESSABLE, strength
 from stealthbox.api.context import CONTEXT
 from stealthbox.api.links import KEY, LOGIN, PASSWORD, Links
-from tests.api.conftest import SHARE_ADDRESS, sign_in
+from tests.api.conftest import sign_in
+from tests.support.fakes import SHARE_ADDRESS
 
 NEW_PASSWORD = "another long passphrase"
 

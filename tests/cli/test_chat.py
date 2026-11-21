@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from stealthbox.client import commands
+from stealthbox.tasks.log import USER
 
 TASK_ID = "00000000-0000-4000-8000-000000000001"
 LOCAL_NOTE = ("The link opens only on the computer running Stealthbox; if the owner is elsewhere run "
@@ -36,7 +37,7 @@ def test_a_task_is_started_with_a_put_and_the_token(run, api, fixed_ids):
     run("chat", "finish", "--json")
     first = api.requests[0]
     assert (first["method"], first["path"], first["body"]) == ("PUT", f"/v1/tasks/{TASK_ID}", {"message": "finish"})
-    assert all(request["authorization"] == "Bearer test-token-value" for request in api.requests)
+    assert all(request["authorization"] == f"Bearer {api.token}" for request in api.requests)
 
 
 def test_done_text(run, api, fixed_ids):
@@ -44,7 +45,7 @@ def test_done_text(run, api, fixed_ids):
     assert (result.code, result.err) == (0, "")
     assert result.out.startswith(f"Task {TASK_ID}\nState: stopped (done)\n")
     assert "Answer:\n  The answer is 42.\nFiles:\n  report.txt\n" in result.out
-    assert "test-token-value" not in result.out
+    assert api.token not in result.out + result.err
 
 
 def test_waiting_for_the_user_with_a_local_link(run, api, fixed_ids):
@@ -202,21 +203,31 @@ def test_task_shows_a_task(run, api):
 def test_an_unknown_task_passes_the_api_error_through(run, api):
     result = run("task", "nosuchtask", "--json")
     assert result.code == 1
-    assert result.json == {"ok": False, "error": "there is no task nosuchtask", "next": "stealthbox tasks"}
+    assert result.json == {"ok": False, "error": "no task nosuchtask", "next": "GET /v1/tasks lists the tasks"}
+
+
+def waiting_task_the_owner_answers_first(api, task_id):
+    """A task waiting on the caller, whose question the owner answers after the client has read it."""
+    api.seed(task_id, ("message", "caller", {"id": "m1", "text": "ask caller"}),
+             ("question", "stealthbox", {"message": 2, "for": "caller", "text": "Size?", "url": None,
+                                         "cost_usd": 0}))
+
+    def answer(request):
+        if request["method"] == "POST" and request["path"].endswith("/messages"):
+            api.before_request = None
+            api.store.message(task_id, "owner-answer", "size 9", USER, 3)
+
+    api.before_request = answer
 
 
 def test_a_repeated_answer_gets_a_409_and_the_apis_words(run, api):
-    api.seed("answered", ("message", "caller", {"id": "m1", "text": "ask caller"}),
-             ("question", "stealthbox", {"message": 2, "for": "caller", "text": "Size?", "url": None,
-                                         "cost_usd": 0, }))
-    api.tasks["answered"].conflicts = True
-    result = run("chat", "--task", "answered", "size 9", "--json")
+    waiting_task_the_owner_answers_first(api, "answered")
+    result = run("chat", "--task", "answered", "size 10", "--json")
     assert result.code == 1
-    assert result.json == {"ok": False, "error": "the question was already answered by the owner",
-                           "next": "stealthbox task answered"}
-    text = run("chat", "--task", "answered", "size 9")
-    assert text.out == "" and text.err == (
-        "Error: the question was already answered by the owner\nNext: stealthbox task answered\n")
+    assert result.json == {"ok": False, "error": "the user already answered that question", "next": None}
+    waiting_task_the_owner_answers_first(api, "answeredagain")
+    text = run("chat", "--task", "answeredagain", "size 10")
+    assert text.out == "" and text.err == "Error: the user already answered that question\n"
 
 
 def test_json_mode_is_one_object_in_a_real_process(run_process, api):
@@ -233,3 +244,25 @@ def test_an_unknown_failure_reason_is_refused(run, api):
     result = run("task", "oddtask", "--json")
     assert result.code == 1
     assert "failure reason this client does not know: gremlins" in result.json["error"]
+
+
+# The owner has not set the model key
+
+def test_chat_without_a_model_key_exits_4_and_says_to_run_key(run, api, fixed_ids):
+    api.set_model_key(False)
+    result = run("chat", "finish", "--json")
+    assert result.code == 4
+    assert result.json == {"ok": False, "error": "the model key is not set", "next": "stealthbox key"}
+    assert api.store.tasks() == []
+    text = run("chat", "finish")
+    assert (text.code, text.out) == (4, "")
+    assert text.err == "Error: the model key is not set\nNext: stealthbox key\n"
+
+
+def test_a_message_to_a_task_without_a_model_key_exits_4(run, api, fixed_ids):
+    run("chat", "finish", "--json")
+    api.set_model_key(False)
+    result = run("chat", "--task", TASK_ID, "finish again", "--json")
+    assert result.code == 4
+    assert result.json == {"ok": False, "error": "the model key is not set", "next": "stealthbox key"}
+    assert [entry["kind"] for entry in api.store.entries(TASK_ID)] == ["created", "message", "started", "result"]

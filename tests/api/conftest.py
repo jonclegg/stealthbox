@@ -3,10 +3,7 @@ other parts (the pool, saved logins, the smoke test, OpenRouter, cloudflared).""
 
 from __future__ import annotations
 
-import stat
-import sys
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -19,9 +16,9 @@ from stealthbox.data import Data, write_private
 from stealthbox.share import Share
 from stealthbox.tasks.store import TaskStore
 from tests.support.fake_pool import FakePool
+from tests.support.fakes import FakeLogins, FakeSmoke, fake_cloudflared
 
 PASSWORD = "correct horse battery staple"
-SHARE_ADDRESS = "https://fake-name-here.trycloudflare.com"
 
 
 class FakeClock:
@@ -35,37 +32,6 @@ class FakeClock:
         self.now += seconds
 
 
-class FakeLogins:
-    def __init__(self):
-        self.saved: dict[str, dict] = {}
-
-    def save(self, site: str, username: str, password: str) -> None:
-        self.saved[site] = {"site": site, "username": username, "password": password, "when": 1_700_000_000.0}
-
-    def list(self) -> list[dict]:
-        return [{"site": entry["site"], "username": entry["username"], "when": entry["when"]}
-                for entry in self.saved.values()]
-
-    def forget(self, site: str) -> bool:
-        return self.saved.pop(site, None) is not None
-
-
-SMOKE_RESULT = {"site": "example.com", "reached": True, "screenshot": "/data/smoke/smoke-1/example.com.jpg",
-                "error": None}
-
-
-class FakeSmoke:
-    def __init__(self):
-        self.started: list[list[str]] = []
-
-    def start(self, sites: list[str]) -> str:
-        self.started.append(sites)
-        return f"smoke-{len(self.started)}"
-
-    def get(self, smoke_id: str) -> dict | None:
-        return {"state": "done", "results": [SMOKE_RESULT]} if smoke_id == "smoke-1" else None
-
-
 @dataclass
 class KeyChecks:
     """Stands in for OpenRouter: records the keys it was asked about, refuses `bad-key`."""
@@ -75,24 +41,6 @@ class KeyChecks:
         self.asked.append(key)
         if key == "bad-key":
             raise KeyRejected("OpenRouter does not recognise that key.")
-
-
-CLOUDFLARED_OUTPUT = ("INF Requesting new quick Tunnel", f"INF |  {SHARE_ADDRESS}  |")
-
-
-def fake_cloudflared(folder: Path, lines: tuple[str, ...] = CLOUDFLARED_OUTPUT) -> Path:
-    """A script that prints what cloudflared prints (to stderr, as it does), then runs until stopped."""
-    script = folder / "cloudflared"
-    script.write_text(f"""#!{sys.executable}
-import sys, time
-# Written first: a test reads it as soon as the address is out.
-open(__file__ + ".arguments", "a").write(" ".join(sys.argv[1:]) + "\\n")
-for line in {list(lines)!r}:
-    print(line, file=sys.stderr, flush=True)
-time.sleep(60)
-""")
-    script.chmod(script.stat().st_mode | stat.S_IXUSR)
-    return script
 
 
 @pytest.fixture

@@ -6,7 +6,6 @@ import time
 import pytest
 
 from stealthbox.client import commands
-from tests.support.fake_api import READY_STATUS
 
 DONE = ("result", "stealthbox", {"message": 2, "outcome": "done", "why": None, "text": "ok", "files": [],
                                  "cost_usd": 0.5})
@@ -20,10 +19,18 @@ def quick_polls(monkeypatch):
 
 # status ------------------------------------------------------------------------------------------------
 
+def test_status_reads_the_apis_names_for_what_is_set_up(run, api):
+    api.set_console_password(False)
+    text = run("status").out
+    assert "Model key: set\n" in text and "Console password: not set (run: stealthbox password)\n" in text
+    body = run("status", "--json").json
+    assert (body["model_key_set"], body["console_password_set"]) == (True, False)
+
+
 def test_status_ready(run, api):
     result = run("status", "--json")
     assert result.code == 0
-    assert result.json == {"ok": True, **READY_STATUS, "next": None}
+    assert result.json == {"ok": True, **api.ready_status, "next": None}
 
 
 def test_status_text_ready(run, api):
@@ -33,7 +40,7 @@ def test_status_text_ready(run, api):
 
 
 def test_status_not_ready_exits_1(run, api):
-    api.status = {**READY_STATUS, "ready": False}
+    api.pool.ready = False
     result = run("status", "--json")
     assert result.code == 1
     body = result.json
@@ -43,14 +50,14 @@ def test_status_not_ready_exits_1(run, api):
 
 
 def test_status_without_a_model_key_exits_4(run, api):
-    api.status = {**READY_STATUS, "model_key": False}
+    api.set_model_key(False)
     result = run("status", "--json")
     assert result.code == 4
     assert result.json["error"] == "the model key is not set" and result.json["next"] == "stealthbox key"
 
 
 def test_status_without_a_console_password_still_exits_0_and_says_what_to_do(run, api):
-    api.status = {**READY_STATUS, "console_password": False}
+    api.set_console_password(False)
     result = run("status", "--json")
     assert result.code == 0
     assert "stealthbox password" in result.json["next"]
@@ -97,19 +104,29 @@ def test_close(run, api):
 
 # share -------------------------------------------------------------------------------------------------
 
-def test_share_prints_the_url(run, api):
+def test_share_prints_the_console_link_and_carries_both_addresses(run, api):
     result = run("share", "--json")
     body = result.json
-    assert (result.code, body["ok"], body["url"]) == (0, True, "https://example.trycloudflare.com/console")
+    assert (result.code, body["ok"]) == (0, True)
+    assert (body["url"], body["console_url"]) == ("https://example.trycloudflare.com",
+                                                  "https://example.trycloudflare.com/console")
     assert "Send the owner https://example.trycloudflare.com/console" in body["next"]
     assert "https://example.trycloudflare.com/console" in run("share").out
 
 
 def test_share_without_a_console_password_exits_4(run, api):
-    api.refuse_share = (412, "the console has no password yet", "stealthbox password")
+    api.set_console_password(False)
     result = run("share", "--json")
     assert result.code == 4
     assert result.json == {"ok": False, "error": "the console has no password yet", "next": "stealthbox password"}
+
+
+def test_share_without_a_console_password_exits_4_in_text_mode_too(run, api):
+    api.set_console_password(False)
+    result = run("share")
+    assert (result.code, result.out) == (4, "")
+    assert result.err == "Error: the console has no password yet\nNext: stealthbox password\n"
+    assert api.share.url is None
 
 
 def test_unshare(run, api):
@@ -128,32 +145,32 @@ def test_key_and_password_print_a_link_and_forbid_asking_in_chat(run, api, comma
     body = result.json
     assert result.code == 0
     assert api.link_requests == [{"kind": kind}]
-    assert body["url"].startswith("http://127.0.0.1:8423/link/")
+    assert body["url"].startswith(f"http://127.0.0.1:{api.port}/link/")
     assert f"never ask for the {secret} in chat" in body["next"]
     assert "Give the owner this link now" in body["next"]
     assert "run `stealthbox share` first" in body["next"]      # a 127.0.0.1 link opens only here
-    assert f"Give the owner this link: http://127.0.0.1:8423/link/code2\n" in run(command).out
+    assert run(command).out.startswith(f"Give the owner this link: http://127.0.0.1:{api.port}/link/")
 
 
 def test_a_link_that_works_anywhere_has_no_share_hint(run, api):
-    api.link_base = "https://example.trycloudflare.com"
+    run("share")
     body = run("key", "--json").json
     assert body["url"].startswith("https://example.trycloudflare.com/link/")
     assert "stealthbox share" not in body["next"]
 
 
 def test_key_wait_returns_when_the_key_is_set(run, api):
-    api.status = {**READY_STATUS, "model_key": False}
-    threading.Timer(0.2, lambda: api.status.update(model_key=True)).start()
+    api.set_model_key(False)
+    threading.Timer(0.2, lambda: api.set_model_key(True)).start()
     result = run("key", "--wait", "5", "--json")
     assert result.code == 0
     body = result.json
-    assert body["model_key"] is True and body["url"].startswith("http://127.0.0.1:8423/link/")
-    assert "Give the owner this link: http://127.0.0.1:8423/link/" in result.err   # progress goes to stderr
+    assert body["model_key"] is True and body["url"].startswith(f"http://127.0.0.1:{api.port}/link/")
+    assert f"Give the owner this link: http://127.0.0.1:{api.port}/link/" in result.err   # progress goes to stderr
 
 
 def test_key_wait_times_out_with_exit_4(run, api):
-    api.status = {**READY_STATUS, "model_key": False}
+    api.set_model_key(False)
     started = time.monotonic()
     result = run("key", "--wait", "0.3", "--json")
     assert time.monotonic() - started < 3
@@ -174,14 +191,22 @@ def test_logins(run, api):
     assert body["logins"] == [{"site": "example.com", "username": "amy@example.com", "when": 1_700_000_000.0}]
     assert "password" not in str(body)
     assert "example.com  amy@example.com  saved 2023-11-14 22:13 UTC" in run("logins").out
-    api.logins = []
+    api.logins.saved.clear()
     assert run("logins").out.startswith("No saved logins.")
+
+
+def test_forgetting_a_login_that_is_not_saved_passes_the_apis_refusal_through(run, api):
+    result = run("forget-login", "nowhere.example.com", "--json")
+    assert result.code == 1
+    assert result.json == {"ok": False, "error": "no login is saved for nowhere.example.com",
+                           "next": "GET /v1/logins lists them"}
 
 
 def test_forget_login(run, api):
     result = run("forget-login", "example.com", "--json")
     assert (result.code, result.json) == (0, {"ok": True, "site": "example.com", "forgotten": True})
-    assert api.logins == []
+    assert api.logins.list() == []
+    api.logins.save("example.com", "amy@example.com", "never shown")
     assert run("forget-login", "example.com").out == "Forgot the saved login for example.com.\n"
 
 
@@ -197,14 +222,14 @@ def test_smoke_reached(run, api):
 
 
 def test_smoke_waits_for_a_run_that_is_going(run, api):
-    api.smoke_runs_before_done = 2
+    api.smoke.polls_before_done = 2
     result = run("smoke", "example.com", "--json")
     assert result.json["state"] == "done"
     assert len([request for request in api.requests if request["method"] == "GET"]) == 3
 
 
 def test_smoke_missing_a_site_exits_1(run, api):
-    api.smoke_results = [{"site": "a.com", "reached": True, "screenshot": "/s/a.jpg", "error": None},
+    api.smoke.results = [{"site": "a.com", "reached": True, "screenshot": "/s/a.jpg", "error": None},
                          {"site": "b.com", "reached": False, "screenshot": None, "error": "blocked by a bot check"}]
     result = run("smoke", "a.com", "b.com", "--json")
     assert result.code == 1
@@ -213,13 +238,13 @@ def test_smoke_missing_a_site_exits_1(run, api):
 
 
 def test_smoke_still_running_when_time_is_up(run, api):
-    api.smoke_runs_before_done = 1000
+    api.smoke.polls_before_done = 1000
     result = run("smoke", "example.com", "--seconds", "0.2", "--json")
     assert result.code == 0
     body = result.json
-    assert body["state"] == "running" and body["next"] == "Run `stealthbox smoke --run smoke1` to keep waiting."
-    api.smoke_runs_before_done = 0
-    assert run("smoke", "--run", "smoke1", "--json").json["state"] == "done"
+    assert body["state"] == "running" and body["next"] == "Run `stealthbox smoke --run smoke-1` to keep waiting."
+    api.smoke.polls_before_done = 0
+    assert run("smoke", "--run", "smoke-1", "--json").json["state"] == "done"
 
 
 # help --------------------------------------------------------------------------------------------------

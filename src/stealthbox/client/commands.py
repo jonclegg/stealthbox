@@ -115,19 +115,19 @@ def status(context: Context, arguments: argparse.Namespace) -> Result:
                      "`stealthbox start`.")
         return Result(EXIT_FAILED, {"error": "Stealthbox is not ready", "next": next_step, **current},
                       render.render_status(current, next_step))
-    if not current["model_key"]:
+    if not current["model_key_set"]:
         next_step = "stealthbox key"
         return Result(EXIT_OWNER, {"error": "the model key is not set", "next": next_step, **current},
                       render.render_status(current, next_step))
     next_step = None
-    if not current["console_password"]:
+    if not current["console_password_set"]:
         next_step = "The owner has no console password yet: before sharing, run `stealthbox password`."
     return Result(EXIT_OK, {**current, "next": next_step}, render.render_status(current, next_step))
 
 
 def share(context: Context, arguments: argparse.Namespace) -> Result:
     shared = context.api.post("/v1/share")
-    url = shared["url"]
+    url = shared["console_url"]
     next_step = (f"Send the owner {url} in your message now; the console asks for the console password, which only "
                  f"the owner knows. Stop sharing with `stealthbox unshare` when they ask.")
     text = (f"The console is shared at {url}\n"
@@ -160,7 +160,7 @@ def key(context: Context, arguments: argparse.Namespace) -> Result:
     url = result.fields["url"]
     progress(f"Give the owner this link: {url}")
     deadline = time.monotonic() + arguments.wait
-    while not context.api.get("/v1/status")["model_key"]:
+    while not context.api.get("/v1/status")["model_key_set"]:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ClientError(

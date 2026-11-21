@@ -1,5 +1,7 @@
 """The human-readable form of every command, word for word. A change here is a change to what bots read."""
 
+import re
+
 import pytest
 
 GOLDEN = {
@@ -203,9 +205,14 @@ def tasks(api):
                                          "cost_usd": 0.01}))
 
 
+def as_written(text, api):
+    """The text with what differs from one run to the next put back: this run's port and a link's one-time code."""
+    return re.sub(r"/link/[A-Za-z0-9_-]+", "/link/code1", text.replace(f"127.0.0.1:{api.port}", "127.0.0.1:8423"))
+
+
 @pytest.mark.parametrize("arguments", GOLDEN)
-def test_the_text_is_word_for_word(run, arguments):
+def test_the_text_is_word_for_word(run, api, arguments):
     result = run(*arguments)
-    assert result.out == "\n".join(GOLDEN[arguments]) + "\n"
+    assert as_written(result.out, api) == "\n".join(GOLDEN[arguments]) + "\n"
     assert result.err == ""
     assert result.code == (1 if arguments == ("task", "golden-fail") else 0)

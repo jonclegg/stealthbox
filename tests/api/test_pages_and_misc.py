@@ -10,8 +10,9 @@ from yarl import URL
 from stealthbox import VERSION
 from stealthbox.api.context import CONTEXT
 from stealthbox.tasks.log import DONE
-from tests.api.conftest import SMOKE_RESULT, sign_in
+from tests.api.conftest import sign_in
 from tests.api.test_task_routes import put
+from tests.support.fakes import SMOKE_RESULT
 
 # Health and status
 
