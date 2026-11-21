@@ -128,7 +128,7 @@ async def test_the_cookie_is_secure_on_the_owners_https_address(config, data, st
                                                                 key_checks, agents_document, clock, aiohttp_client):
     owner = replace(config, public_url="https://stealthbox.example.com")
     app = create_app(owner, data, store, pool, share, logins, smoke, validate_key=key_checks,
-                     agents_document=agents_document, clock=clock)
+                     clock=clock)
     api = await aiohttp_client(TestServer(app))
     app[CONTEXT].password.set(PASSWORD)
     response = await try_password(api, PASSWORD, {"Host": "stealthbox.example.com"})

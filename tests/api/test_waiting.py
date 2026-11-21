@@ -152,7 +152,7 @@ async def test_a_restart_ends_the_run_it_cut_off_and_keeps_open_questions(
     restarted = TaskStore(data, clock=clock)
     assert sorted(restarted.recover()) == ["task-queued", "task-run"]
     app = create_app(config, data, restarted, pool, share, logins, smoke, validate_key=key_checks,
-                     agents_document=agents_document, clock=clock)
+                     clock=clock)
     api = await aiohttp_client(TestServer(app))
     headers = {"Authorization": f"Bearer {data.api_token.read_text().strip()}"}
 

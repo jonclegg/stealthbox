@@ -96,6 +96,7 @@ Each rule says why it exists and which test guards it. Tests are in `tests/api/`
 | Screenshots, files and the console's own files are served only from under their folder: `..`, absolute paths, `%2F`, a NUL byte and a link that leads out are all "no such file" | The data folder holds the token, the key and every login | `test_paths_cannot_climb_out_of_the_tasks_folder`, `test_file_inside_refuses_everything_outside_the_folder`, `test_the_console_files_cannot_be_climbed_out_of` |
 | A task's files download instead of opening, and carry `nosniff` | A saved web page opened on the console's address would run as part of the console | `test_a_file_is_served_as_a_download_and_may_be_in_a_folder` |
 | The app page and the one-time page templates are not served as files | The app is for a signed-in device | `test_the_stylesheet_and_script_are_served_to_anyone_but_the_app_page_and_templates_are_not` |
+| `/agents.md` is the file `Config.agents_document` names (`STEALTHBOX_AGENTS_DOCUMENT`), which the image copies there | The image took only `pyproject.toml` and `src`, and the API looked three folders above its installed package: a 404 in the product | `test_the_image_carries_the_document_the_api_serves_where_the_api_looks_for_it`, `test_agents_md_is_public_and_is_the_repository_document` |
 
 ## The share and the viewer
 

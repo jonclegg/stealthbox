@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from stealthbox.box import supervisor
-from stealthbox.config import _BOX_VARIABLES
+from stealthbox.config import _BOX_VARIABLES, Config
 
 BOX = Path(__file__).resolve().parents[2] / "box"
 DOCKERFILE = (BOX / "Dockerfile").read_text()
@@ -123,3 +123,12 @@ def test_every_setting_is_documented_with_its_default():
             assert variable in documented, variable
     used = set(re.findall(r"\$\{([A-Z_]+)", (BOX / "compose.yml").read_text())) - {"HOME"}
     assert used <= documented, used - documented
+
+
+def test_the_image_carries_the_document_the_api_serves_where_the_api_looks_for_it():
+    """GET /agents.md was a 404 in the image: it took only pyproject.toml and src."""
+    served = Config(data_dir=Path("/data")).agents_document
+    copied = re.findall(r"^COPY AGENTS\.md (\S+)$", DOCKERFILE, re.MULTILINE)
+    assert copied == [str(served)]
+    ignored = [line for line in (BOX.parent / ".dockerignore").read_text().splitlines() if not line.startswith("#")]
+    assert "AGENTS.md" not in ignored and "*.md" not in ignored

@@ -53,7 +53,7 @@ def clock():
 @pytest.fixture
 def config(tmp_path):
     return Config(data_dir=tmp_path / "data", longest_wait_seconds=0.4, password_scrypt_n=2 ** 10,
-                  screen_answer_seconds=0.3)
+                  screen_answer_seconds=0.3, agents_document=tmp_path / "AGENTS.md")
 
 
 @pytest.fixture
@@ -92,10 +92,9 @@ def share(config, tmp_path):
 
 
 @pytest.fixture
-def agents_document(tmp_path):
-    path = tmp_path / "AGENTS.md"
-    path.write_text("# Stealthbox for bots\n")
-    return path
+def agents_document(config):
+    config.agents_document.write_text("# Stealthbox for bots\n")
+    return config.agents_document
 
 
 @pytest.fixture
@@ -103,7 +102,7 @@ async def api(config, data, store, pool, share, logins, smoke, key_checks, agent
     # The model key is what the owner sets up first; tests that need it missing delete the file.
     write_private(data.model_key, b"sk-or-v1-test\n")
     app = create_app(config, data, store, pool, share, logins, smoke, validate_key=key_checks,
-                     agents_document=agents_document, clock=clock)
+                     clock=clock)
     client: TestClient = await aiohttp_client(TestServer(app))
     client.token = (data.api_token.read_text().strip())
     return client

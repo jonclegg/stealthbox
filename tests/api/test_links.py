@@ -141,7 +141,7 @@ async def test_the_key_page_opens_on_the_owners_address(config, data, store, poo
                                                         agents_document, clock, aiohttp_client):
     owner = replace(config, public_url="https://box.example.com")
     app = create_app(owner, data, store, pool, share, logins, smoke, validate_key=key_checks,
-                     agents_document=agents_document, clock=clock)
+                     clock=clock)
     api = await aiohttp_client(TestServer(app))
     link = app[CONTEXT].links.issue(KEY, None)
     assert (await api.get(f"/link/{link.code}", headers={"Host": "box.example.com"})).status == 200

@@ -31,6 +31,8 @@ class Config:
     api_port: int = 8423
     box_url: str = "http://127.0.0.1:9222"
     public_url: str | None = None            # STEALTHBOX_URL: the address the owner opens the console at
+    # The document for bots, served at /agents.md: where the image puts it (box/Dockerfile).
+    agents_document: Path = Path("/opt/stealthbox/AGENTS.md")
 
     # The model
     model: str = "deepseek/deepseek-v4.1-flash"
@@ -183,6 +185,7 @@ _VARIABLES = {
     "api_port": ("STEALTHBOX_API_PORT", int),
     "box_url": ("STEALTHBOX_BOX_URL", _url),
     "public_url": ("STEALTHBOX_URL", _url),
+    "agents_document": ("STEALTHBOX_AGENTS_DOCUMENT", Path),
     "model": ("STEALTHBOX_MODEL", str),
     "escalation_model": ("STEALTHBOX_ESCALATION_MODEL", str),
     "stuck_steps": ("STEALTHBOX_STUCK_STEPS", int),

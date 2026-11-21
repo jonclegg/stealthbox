@@ -86,7 +86,7 @@ async def test_paths_are_given_as_the_host_sees_the_data_folder(config, data, st
     host = replace(config, host_data_dir="/home/owner/.stealthbox2/data")
     write_private(data.model_key, b"sk-or-v1-test\n")
     api = await aiohttp_client(TestServer(create_app(host, data, store, pool, share, logins, smoke,
-                                                     validate_key=key_checks, agents_document=agents_document,
+                                                     validate_key=key_checks,
                                                      clock=clock)))
     bearer = {"Authorization": f"Bearer {data.api_token.read_text().strip()}"}
     task = await (await api.put("/v1/tasks/task-one", json={"message": "Find the price"}, headers=bearer)).json()
@@ -249,5 +249,5 @@ def test_a_windows_hosts_data_folder_gives_windows_paths(config, data, store, po
     for host, expected in (("C:\\Users\\Owner\\.stealthbox2\\data", "C:\\Users\\Owner\\.stealthbox2\\data\\tasks\\t-one1\\files"),
                            ("/home/owner/data", "/home/owner/data/tasks/t-one1/files")):
         app = create_app(replace(config, host_data_dir=host), data, store, pool, share, logins, smoke,
-                         validate_key=key_checks, agents_document=agents_document, clock=clock)
+                         validate_key=key_checks, clock=clock)
         assert app[CONTEXT].files_folder("t-one1") == expected

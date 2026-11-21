@@ -1,4 +1,4 @@
-# The image takes pyproject.toml, src/ and box/ (box/Dockerfile); nothing else.
+# The image takes pyproject.toml, src/, AGENTS.md and box/ (box/Dockerfile); nothing else.
 .git
 .venv
 .claude

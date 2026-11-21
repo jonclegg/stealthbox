@@ -166,6 +166,8 @@ RUN useradd --uid 1500 --user-group --create-home --home-dir /home/browser --she
 
 COPY box/fonts /opt/stealthbox/fonts
 COPY box/windows-syn.nft /opt/stealthbox/windows-syn.nft
+# The document for bots, which the API serves at /agents.md (Config.agents_document).
+COPY AGENTS.md /opt/stealthbox/AGENTS.md
 
 # Stealthbox itself, Patchright pinned among its packages, and the fixes to Patchright's
 # driver (stealthbox.box.patchright_fixes).

@@ -10,7 +10,6 @@ import time
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
 
 from aiohttp import web
 
@@ -35,7 +34,6 @@ logger = logging.getLogger("stealthbox.api")
 
 # Who may call a route.
 NONE, BY_TOKEN, BY_DEVICE, BY_CODE = "none", "token", "device", "code"
-AGENTS_DOCUMENT = Path(__file__).resolve().parents[3] / "AGENTS.md"
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -163,12 +161,12 @@ async def headers(request: web.Request, handler: Handler) -> web.StreamResponse:
 
 
 def create_app(config: Config, data: Data, store: TaskStore, pool: Pool, share: Share, logins: Logins, smoke: Smoke,
-               *, validate_key: Callable[[str, float], None] = check_key, agents_document: Path = AGENTS_DOCUMENT,
+               *, validate_key: Callable[[str, float], None] = check_key,
                clock: Callable[[], float] = time.time) -> web.Application:
     context = Context(
         config=config, data=data, store=store, pool=pool, share=share, logins=logins, smoke=smoke,
         token=ApiToken(data), password=ConsolePassword(data, config, clock), devices=Devices(data, config, clock),
-        links=Links(config.link_seconds, clock), validate_key=validate_key, agents_document=agents_document,
+        links=Links(config.link_seconds, clock), validate_key=validate_key,
         waiters=ThreadPoolExecutor(max_workers=config.waiting_threads, thread_name_prefix="waiting"),
         opens=ThreadPoolExecutor(max_workers=config.viewer_threads, thread_name_prefix="viewer"))
     app = web.Application(middlewares=[headers, errors])
