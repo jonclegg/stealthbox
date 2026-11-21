@@ -12,14 +12,15 @@
     smoke/<id>/              a smoke test's screenshots, and the agent's steps on any bot check
     notes/general.md, notes/sites/<site>.md, notes/sites/<site>.jsonl   the notebook
 
-Everything under it is private to the owner: folders 0700, files 0600.
+Everything under it is private to the owner: folders 0700, files 0600. What a caller is told
+to open (a task's files, a smoke test's screenshots) is handed to the data folder's owner.
 """
 
 from __future__ import annotations
 
 import os
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 class Data:
@@ -66,6 +67,25 @@ class Data:
         path = self.root.joinpath(*parts)
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         return path
+
+    def hand_to_owner(self, relative: PurePosixPath) -> None:
+        """Give a path a caller is told to open, the folders above it in the data folder and
+        everything in it to the data folder's owner, so it opens on the computer running the
+        box. On a Linux host the box writes as root into a folder mounted from the owner's
+        home, and the owner could open neither the folders (0700, root's) nor the files (first
+        run in a container); Docker Desktop and OrbStack make them the owner's already. The
+        rest of the data folder stays the box's."""
+        owner = self.root.stat()
+        path = self.root
+        for part in relative.parts:
+            path = path / part
+            if not path.exists():
+                return
+            os.chown(path, owner.st_uid, owner.st_gid)
+        if path.is_dir():
+            for folder, folders, files in os.walk(path):
+                for name in folders + files:
+                    os.chown(os.path.join(folder, name), owner.st_uid, owner.st_gid)
 
 
 def write_private(path: Path, content: bytes) -> None:
