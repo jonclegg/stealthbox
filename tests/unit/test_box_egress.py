@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import fcntl
+import threading
+import time
+
 import pytest
 
 from stealthbox.box.egress import Egress, EgressError, cookie_matches, has_api_token
@@ -95,3 +100,27 @@ def test_only_the_boxs_api_token_may_report(tmp_path):
     assert not has_api_token("", token)
     token.write_text("\n")
     assert not has_api_token("Bearer ", token)
+
+
+async def test_a_report_waiting_on_the_tables_lock_leaves_the_event_loop_free(tmp_path):
+    """The table can be one file every box on a host shares, under a file lock: another box
+    holding it must not stop the control server answering."""
+    made, _ = egress(tmp_path, proxy=None)
+    await made.exit_ips_now()
+    holding = threading.Event()
+
+    def hold():
+        with open(tmp_path / "egress-table.json.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            holding.set()
+            time.sleep(1.0)
+    holder = threading.Thread(target=hold)
+    holder.start()
+    holding.wait()
+    report = asyncio.create_task(made.record({"site": "shop.example", "egress": "direct",
+                                              "observation": {"title": "a shop", "text": "Boots", "frames": []}}))
+    started = time.monotonic()
+    await asyncio.sleep(0.05)
+    assert time.monotonic() - started < 0.5, "the event loop waited on the egress table's lock"
+    await report
+    holder.join()

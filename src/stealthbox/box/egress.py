@@ -93,7 +93,8 @@ class Egress:
     async def choose(self, site: str):
         exit_ips = await self.exit_ips_now()
         try:
-            return self.table.choose(site, exit_ips)
+            # The table's file lock may be another box's: waited for off the event loop.
+            return await asyncio.to_thread(self.table.choose, site, exit_ips)
         except ValueError as error:
             raise EgressError(str(error)) from error
 
@@ -101,7 +102,7 @@ class Egress:
         """GET /egress's answer."""
         exit_ips = await self.exit_ips_now()
         if site is None:
-            return {"exit_ips": exit_ips, **self.table.snapshot()}
+            return {"exit_ips": exit_ips, **(await asyncio.to_thread(self.table.snapshot))}
         choice = await self.choose(site)
         return {**choice.as_dict(), "exit_ip": exit_ips.get(choice.egress)}
 
@@ -110,7 +111,7 @@ class Egress:
         exit_ips = await self.exit_ips_now()
         try:
             verdict = egress_table.classify(report["observation"])
-            result = self.table.record(report["site"], report["egress"], verdict, exit_ips)
+            result = await asyncio.to_thread(self.table.record, report["site"], report["egress"], verdict, exit_ips)
         except (KeyError, ValueError, TypeError) as error:
             raise EgressError(f"bad report: {error}") from error
         return verdict.as_dict(), result
