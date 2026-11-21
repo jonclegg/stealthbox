@@ -22,12 +22,13 @@ class ClientError(Exception):
     """A command could not do what was asked. It always says what to do next, or that nothing helps."""
 
     def __init__(self, message: str, next_step: str | None = None, exit_code: int = EXIT_FAILED,
-                 fields: dict | None = None):
+                 fields: dict | None = None, status: int | None = None):
         super().__init__(message)
         self.message = message
         self.next_step = next_step
         self.exit_code = exit_code
         self.fields = fields or {}
+        self.status = status                # the API's HTTP status when it refused, else None
 
 
 

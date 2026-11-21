@@ -81,6 +81,7 @@ Each rule says why it exists and which test guards it. Tests are in `tests/api/`
 | Rule | Why | Test |
 |---|---|---|
 | A create or a message repeated is 200 and runs nothing more | A caller retries freely | `test_the_same_create_again_is_200_and_runs_nothing_more`, `test_a_message_sent_twice_is_201_then_200_and_runs_once` |
+| `stealthbox chat --task <id>` creates the task when it does not exist, and `--message-id` names a follow-up, so the same command run again is a repeat | A bot whose shell killed `chat` and ran it again started a second task: each run made up new ids | `test_chat_with_a_task_id_of_the_callers_creates_that_task_and_running_it_again_starts_nothing_more`, `test_a_follow_up_named_with_a_message_id_is_sent_once_however_often_it_is_run` |
 | The first answer wins; the second is a 409 naming who answered | The console's "Done, carry on" and a caller can both answer; two runs would be worse than one | `test_the_first_answer_wins_and_the_second_is_told_who_answered` |
 | A message is from the `user` when the console sends it and the `caller` when the token does | The model must be able to tell who said what | `test_who_sent_a_message_is_the_user_for_the_console_and_the_caller_for_the_token` |
 | After a restart a cut-off run is failed `interrupted`, nothing restarts, and a question stays open | Half a checkout run twice is worse than one stopped | `test_a_restart_ends_the_run_it_cut_off_and_keeps_open_questions` |

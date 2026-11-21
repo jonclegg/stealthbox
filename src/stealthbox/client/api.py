@@ -71,7 +71,7 @@ class Api:
             body = None
         if isinstance(body, dict) and isinstance(body.get("error"), str):
             exit_code = EXIT_OWNER if error.code == PRECONDITION_FAILED else 1
-            return ClientError(body["error"], body.get("next"), exit_code)
+            return ClientError(body["error"], body.get("next"), exit_code, status=error.code)
         return ClientError(f"the Stealthbox API answered HTTP {error.code} with no error message", None)
 
     def unreachable(self, error: Exception, timeout: float) -> ClientError:

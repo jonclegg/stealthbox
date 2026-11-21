@@ -105,7 +105,8 @@ def test_a_message_to_a_stopped_task_has_no_answers_field(run, api, fixed_ids):
 
 def test_every_message_gets_a_fresh_id(run, api, fixed_ids):
     run("chat", "ask caller", "--json")
-    run("chat", "--task", TASK_ID, "ask caller", "--json")
+    # Not the first message's text: that again, with no --message-id, is the create repeated.
+    run("chat", "--task", TASK_ID, "ask caller again", "--json")
     run("chat", "--task", TASK_ID, "finish", "--json")
     ids = [request["body"]["id"] for request in api.requests if request["path"].endswith("/messages")]
     assert len(ids) == 2 and len(set(ids)) == 2
@@ -236,6 +237,28 @@ def test_a_repeated_answer_gets_a_409_and_the_apis_words(run, api):
     waiting_task_the_owner_answers_first(api, "answeredagain")
     text = run("chat", "--task", "answeredagain", "size 10")
     assert text.out == "" and text.err == "Error: the user already answered that question\n"
+
+
+# Safe to run again: a bot's shell may kill the command and run it once more
+
+def test_chat_with_a_task_id_of_the_callers_creates_that_task_and_running_it_again_starts_nothing_more(run, api):
+    first = run("chat", "--task", "my-errand-1", "finish", "--json")
+    assert first.code == 0 and first.json["task"]["id"] == "my-errand-1", first.json
+    again = run("chat", "--task", "my-errand-1", "finish", "--json")
+    assert again.code == 0 and again.json["task"]["id"] == "my-errand-1"
+    assert [entry["kind"] for entry in api.store.entries("my-errand-1")] == ["created", "message", "started", "result"]
+    assert api.pool.runs("my-errand-1") == [2]
+
+
+def test_a_follow_up_named_with_a_message_id_is_sent_once_however_often_it_is_run(run, api):
+    run("chat", "--task", "my-errand-2", "finish", "--json")
+    for _ in range(2):
+        result = run("chat", "--task", "my-errand-2", "--message-id", "follow-up-1", "finish again", "--json")
+        assert result.code == 0, result.json
+    messages = [entry for entry in api.store.entries("my-errand-2") if entry["kind"] == "message"]
+    assert [(entry["id"], entry["text"]) for entry in messages] == [("my-errand-2", "finish"),
+                                                                    ("follow-up-1", "finish again")]
+    assert api.pool.runs("my-errand-2") == [2, 5]
 
 
 def test_json_mode_is_one_object_in_a_real_process(run_process, api):

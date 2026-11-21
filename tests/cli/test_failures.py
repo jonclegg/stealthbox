@@ -153,7 +153,7 @@ def test_a_proxy_in_the_environment_is_not_used(run, api, monkeypatch):
 
 # usage -------------------------------------------------------------------------------------------------
 
-USAGE = ['stealthbox chat "<message>" [--task <id>] [--wait <seconds>] [--json]']
+USAGE = ['stealthbox chat "<message>" [--task <id>] [--message-id <id>] [--wait <seconds>] [--json]']
 
 
 def test_usage_error_in_json_mode(run_process, api):

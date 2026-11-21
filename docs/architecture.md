@@ -444,7 +444,7 @@ object: `{"ok": true, ...}` or `{"ok": false, "error": "...", "next": "..."}`.
 |---|---|
 | `start`, `stop`, `update` | the container (these run on the host) |
 | `status` | is it ready, what is set up, where the console is |
-| `chat "<message>" [--task <id>] [--wait <seconds>]` | start a task, or send a message to one; waits (75 seconds unless told) and prints the task |
+| `chat "<message>" [--task <id>] [--message-id <id>] [--wait <seconds>]` | start a task (under `--task`'s id when it does not exist yet), or send a message to one; waits (75 seconds unless told) and prints the task. The same command again sends nothing twice when it names the task (and, for a follow-up, the message) |
 | `wait <task> [--seconds <n>]` | wait (75 seconds unless told) for the task to stop or ask |
 | `task <task>`, `tasks` | show one, list all |
 | `stop-task <task>`, `close <task>` | |

@@ -15,6 +15,7 @@ from stealthbox.client import guidance, render
 from stealthbox.client.api import Api
 from stealthbox.client.result import EXIT_FAILED, EXIT_OK, EXIT_OWNER, ClientError, Result, UsageError
 
+NOT_FOUND = 404
 # A command returns inside a bot's shell limit of 90 to 120 seconds, with room to spare.
 DEFAULT_WAIT_SECONDS = 75.0
 POLL_SECONDS = 1.0
@@ -65,17 +66,27 @@ def watch(context: Context, task_id: str, seconds: float) -> dict:
     return task
 
 
+def existing(api: Api, task_id: str) -> dict | None:
+    try:
+        return api.get(f"/v1/tasks/{quoted(task_id)}")
+    except ClientError as error:
+        if error.status == NOT_FOUND:
+            return None
+        raise
+
+
 def chat(context: Context, arguments: argparse.Namespace) -> Result:
+    """Safe to run again when the caller names the task (and, for a follow-up, the message):
+    the same create or message again is a repeat the API answers as before and runs nothing."""
     if not arguments.message.strip():
         raise UsageError("the message is empty")
     api = context.api
-    if arguments.task is None:
-        task_id = str(uuid.uuid4())
+    task_id = arguments.task or str(uuid.uuid4())
+    current = existing(api, task_id) if arguments.task is not None else None
+    if current is None or (arguments.message_id is None and current["message"] == arguments.message):
         api.put(f"/v1/tasks/{quoted(task_id)}", {"message": arguments.message})
     else:
-        task_id = arguments.task
-        current = api.get(f"/v1/tasks/{quoted(task_id)}")
-        body = {"id": str(uuid.uuid4()), "text": arguments.message}
+        body = {"id": arguments.message_id or str(uuid.uuid4()), "text": arguments.message}
         if current["state"] == "waiting":
             body["answers"] = current["waiting"]["seq"]
         api.post(f"/v1/tasks/{quoted(task_id)}/messages", body)
@@ -249,6 +260,7 @@ def task_argument(parser: argparse.ArgumentParser) -> None:
 def chat_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("message")
     parser.add_argument("--task")
+    parser.add_argument("--message-id")
     parser.add_argument("--wait", type=non_negative_seconds, default=DEFAULT_WAIT_SECONDS)
 
 
@@ -273,9 +285,9 @@ def help_arguments(parser: argparse.ArgumentParser) -> None:
 
 COMMANDS = {command.name: command for command in [
     Command("status", "", "Is Stealthbox ready, what is set up, where the console is.", no_arguments, status),
-    Command("chat", "\"<message>\" [--task <id>] [--wait <seconds>]",
-            f"Start a task, or send a message to one, wait up to --wait seconds (default {DEFAULT_WAIT_SECONDS:g}) "
-            f"and print the task.",
+    Command("chat", "\"<message>\" [--task <id>] [--message-id <id>] [--wait <seconds>]",
+            f"Start a task (under --task's id when it is new) or send a message to one, wait up to --wait seconds "
+            f"(default {DEFAULT_WAIT_SECONDS:g}) and print the task.",
             chat_arguments, chat),
     Command("wait", "<task> [--seconds <n>]",
             f"Keep waiting (default {DEFAULT_WAIT_SECONDS:g} seconds) for a task to stop or ask, and print it.",
