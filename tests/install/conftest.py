@@ -142,6 +142,13 @@ class Sandbox:
         if latest:
             self.script(latest_redirect=LATEST_URL.format(release=release))
 
+    def install(self) -> Outcome:
+        """Run the real installer; a failed install fails here, with its output, not later as a launcher that
+        is not there."""
+        outcome = self.installer("--json")
+        assert outcome.code == 0, f"the installer failed (exit {outcome.code}):\n{outcome.stdout}\n{outcome.stderr}"
+        return outcome
+
     def give_a_gpu(self, driver: str):
         device = self.drm / "renderD128" / "device"
         driver_folder = self.root / "bus" / "drivers" / driver

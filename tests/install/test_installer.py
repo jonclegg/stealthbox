@@ -391,6 +391,24 @@ def test_unknown_arguments_are_wrong_usage(published):
     assert outcome.code == 2 and "takes only --json" in outcome.stderr
 
 
+def test_the_installer_unpacks_its_download_with_only_the_sandbox_tools(published):
+    """GNU tar (Linux) runs gzip as a program of its own to read a .tar.gz; BSD tar (a Mac) does not."""
+    assert installer_ran_well(published.installer("--json"))["state"] == "ready"
+    assert (published.app / ".release").read_text().strip() == RELEASE
+
+
+def test_the_installer_acts_as_an_ordinary_user_whoever_runs_the_tests(published):
+    """Under root the installer calls nothing through sudo, so the tests would find no sudo call to check."""
+    outcome = published.run(["sh", "-c", "echo $(id -u) $(id -un)"])
+    assert outcome.stdout.split() == ["1000", "tester"]
+
+
+def test_a_failed_install_in_the_sandbox_shows_the_installers_own_output(sandbox):
+    # No release is published, so the installer cannot download one.
+    with pytest.raises(AssertionError, match=r"the installer failed \(exit 1\)[\s\S]*\"ok\": false"):
+        sandbox.install()
+
+
 def test_no_home_folder_is_a_failure(published):
     outcome = published.installer("--json", extra_environment={"HOME": ""})
     assert outcome.code == 1 and "HOME" in outcome.json()["error"]
