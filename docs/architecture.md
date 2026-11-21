@@ -355,7 +355,8 @@ used idle one to close. Idle means stopped and not watched: a task waiting on th
 the caller keeps its browser. No new browser above 70% of the memory limit; above 85% an
 idle one is closed; with no limit the guard is off. A browser worker that dies ends the
 whole API process, so the supervisor restarts it: a box must never queue work it will not
-run. A smoke test borrows a task browser of its own, under a key no task has, and it closes
+run. A smoke test borrows a task browser of its own, under a key no task can have (`s_smoke.<id>`: a
+task id has no dot), and it closes
 when the smoke test is done. A run tells the task store when it starts (with the site its
 message names) and when each step is on disk. `docs/lessons/pool.md` has every rule with
 its test.

@@ -7,11 +7,13 @@ import stealthbox_botcheck as botcheck
 from patchright.sync_api import Error as PlaywrightError
 
 from stealthbox.agent.types import SurfaceError
+from stealthbox.box.browsers import TASK_KEY
 from stealthbox.config import Config
 from stealthbox.data import Data
 from stealthbox.pool.box import BoxError
 from stealthbox.pool.browser import Services
 from stealthbox.smoke import Smoke
+from stealthbox.tasks.log import TASK_ID
 
 
 class Pool:
@@ -40,7 +42,7 @@ def test_a_smoke_test_runs_in_a_browser_of_its_own_and_reports_each_site(tmp_pat
     smoke_id = runner.start(["shop.example", "news.example"])
     assert runner.get(smoke_id) == {"state": "running", "results": []}
     key, chore = pool.borrowed[0]
-    assert key == f"s_smoke-{smoke_id}"
+    assert key == f"s_smoke.{smoke_id}"
     chore(UnopenableBrowser())
     assert runner.get(smoke_id) == {"state": "done", "results": [
         {"site": site, "reached": False, "screenshot": None,
@@ -103,3 +105,11 @@ def test_a_bug_in_a_visit_is_that_sites_failure_and_the_next_site_is_still_visit
 
 def test_an_unknown_smoke_test_is_none(tmp_path):
     assert smoke(tmp_path)[0].get("nothing") is None
+
+
+def test_a_smoke_tests_browser_key_is_one_no_task_can_have_and_the_box_takes(tmp_path):
+    runner, pool = smoke(tmp_path)
+    runner.start(["shop.example"])
+    key = pool.borrowed[0][0]
+    assert TASK_KEY.match(key), "the box opens it"
+    assert not TASK_ID.match(key.removeprefix("s_")), "no task's browser has this key"

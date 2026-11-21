@@ -44,7 +44,8 @@ from stealthbox.config import BoxConfig, proxy_needs_relay
 logger = logging.getLogger("stealthbox.box")
 
 MAIN = "main"
-TASK_KEY = re.compile(r"^s_[A-Za-z0-9_-]{1,120}$")
+# A task's browser is s_<task id>; a smoke test's has a dot, which no task id has.
+TASK_KEY = re.compile(r"^s_[A-Za-z0-9_.-]{1,120}$")
 SEED = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 SEED_FILE = ".stealthbox-seed"
 BASE_CDP_PORT = 5100

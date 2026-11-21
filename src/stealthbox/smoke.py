@@ -21,7 +21,7 @@ from patchright.sync_api import Error as PlaywrightError
 from stealthbox.agent.loop import Job
 from stealthbox.agent.page import scan
 from stealthbox.agent.types import Controls, SurfaceError
-from stealthbox.pool.box import BoxError, session_key
+from stealthbox.pool.box import BoxError
 from stealthbox.pool.browser import Services, TaskBrowser, first_line
 from stealthbox.pool.pool import TaskPool
 from stealthbox.tasks.log import CALLER
@@ -32,6 +32,12 @@ CHALLENGE_MESSAGE = ("A bot check is blocking this page. Work it so the real pag
                      "Do not navigate anywhere else.")
 # A front page's own scripts settling, and a check that shows a moment after the load.
 SETTLE_SECONDS = (3.0, 4.5)
+
+
+def smoke_key(smoke_id: str) -> str:
+    """The box's key for a smoke test's browser: with a dot, which no task id has, so it is
+    never a task's browser (session_key)."""
+    return f"s_smoke.{smoke_id}"
 
 
 class Smoke:
@@ -46,7 +52,7 @@ class Smoke:
         sites = list(sites) or botcheck.smoke_sites()
         with self.lock:
             self.runs[smoke_id] = {"state": "running", "results": []}
-        self.pool.borrow(session_key(f"smoke-{smoke_id}"), lambda browser: self._visit_all(smoke_id, sites, browser))
+        self.pool.borrow(smoke_key(smoke_id), lambda browser: self._visit_all(smoke_id, sites, browser))
         return smoke_id
 
     def get(self, smoke_id: str) -> dict | None:
