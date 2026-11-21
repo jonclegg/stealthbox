@@ -8,7 +8,7 @@ import io
 from collections.abc import Iterator
 
 import pytest
-from box_support import BOX
+from box_support import BOX, in_page
 from PIL import Image, ImageChops, ImageStat
 
 from stealthbox.agent.page import cdp
@@ -45,7 +45,7 @@ def image(jpeg: bytes) -> Image.Image:
 
 def test_the_screenshot_is_the_page_at_css_pixels(surface):
     shot = surface.screenshot()
-    width, height = surface.page.evaluate("[document.documentElement.clientWidth, innerHeight]")
+    width, height = in_page(surface.page, "[document.documentElement.clientWidth, innerHeight]")
     assert (shot.width, shot.height) == (width, height)
     taken = image(shot.jpeg)
     assert all(abs(a - b) <= MOST_DIFFERENCE for a, b in zip(taken.getpixel((280, 180)), TARGET_COLOUR))
