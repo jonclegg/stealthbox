@@ -81,6 +81,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         path = url.path
         self.server.requests.append(path)
+        self.server.request_headers.append((self.path, dict(self.headers)))
         host = (self.headers.get("Host") or "").split(":")[0]
         if path == "/" and host.endswith(".check.test"):
             kind = host.removesuffix(".check.test").replace("-", "_")
@@ -146,6 +147,7 @@ class Sites(http.server.ThreadingHTTPServer):
             self.socket = certified().wrap_socket(self.socket, server_side=True)
         self.stopping = threading.Event()
         self.requests: list[str] = []
+        self.request_headers: list[tuple[str, dict]] = []    # (path and query, headers) of each GET
         self.cleared = False
         threading.Thread(target=self.serve_forever, name="sites", daemon=True).start()
 

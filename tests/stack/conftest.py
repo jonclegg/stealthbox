@@ -82,8 +82,8 @@ class Stack:
             **os.environ, "STEALTHBOX_DATA": str(self.data.root), "STEALTHBOX_API_HOST": "127.0.0.1",
             "STEALTHBOX_API_PORT": str(self.port), "STEALTHBOX_BOX_URL": self.box.url,
             "STEALTHBOX_TASK_BROWSERS": str(task_browsers), "STEALTHBOX_IDLE_SECONDS": str(idle_seconds),
-            "STEALTHBOX_STUCK_STEPS": "100", "STACK_SITES": sites.base, "STACK_STEP_SECONDS": str(step_seconds),
-            "STACK_CHECK_SECONDS": "0.5",
+            "STEALTHBOX_STUCK_STEPS": "100", "STEALTHBOX_ALLOW_LOCAL_SITES": "1", "STACK_SITES": sites.base,
+            "STACK_STEP_SECONDS": str(step_seconds), "STACK_CHECK_SECONDS": "0.5",
         }
         self.process: subprocess.Popen | None = None
         self.starts = 0

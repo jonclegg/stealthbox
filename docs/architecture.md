@@ -319,6 +319,13 @@ for the site, for every later task).
 `reply` carries `status`: `done`, `needs_user`, `needs_input` or `failed`, which map to
 `done`, `ask_user`, `ask_caller` and `failed` / `reported`.
 
+An address the model asks for (`open`, `goto`) or a page offers (`save_images`) is loaded
+only when it is the web: `http` or `https` to a public host, never another scheme and never
+this computer or its network (`STEALTHBOX_ALLOW_LOCAL_SITES=1`, for the tests' local sites
+only, lifts the second rule). Where search results and redirects lead is the browser's
+business. `save_images` takes the photos' bytes from the browser and never fetches them
+itself.
+
 ### Limits
 
 All in `config.py`: 12 steps in a row with no change on the page ends the run `stuck`;

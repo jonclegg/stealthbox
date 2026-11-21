@@ -22,7 +22,8 @@ from patchright.sync_api import TimeoutError as PlaywrightTimeout
 
 from stealthbox.agent import images, input, search, secrets, selects
 from stealthbox.agent.page import (
-    URL_SHOWN, Scan, Tabs, Watchdog, Watcher, cdp, facts, focused_field, page_url, read_page, script, site_of,
+    URL_SHOWN, Scan, Tabs, Watchdog, Watcher, address_refusal, cdp, facts, focused_field, page_url, read_page, script,
+    site_of,
 )
 from stealthbox.agent.progress import Taken
 from stealthbox.agent.types import Cursor
@@ -302,21 +303,25 @@ def web_search(run: Run, decision: Decision) -> str:
     return search.search(run, decision.text.strip())
 
 
-def open_target(text: str) -> tuple[str, str, str | None]:
+def open_target(text: str, allow_local_sites: bool) -> tuple[str, str, str | None]:
     """What `open` enters: the site, its front page on the host `text` names (www kept: some
-    sites answer only there), and the page to load once in when `text` names one."""
+    sites answer only there), and the page to load once in when `text` names one. Only a web
+    address (page.address_refusal)."""
     text = text.strip()
     url = text if "://" in text else f"https://{text}"
     parsed = urlparse(url)
     if not parsed.hostname:
         raise ValueError(f"open needs a domain or a URL, not {text!r}")
+    refusal = address_refusal(url, allow_local_sites)
+    if refusal:
+        raise ValueError(refusal)
     deep = parsed.path not in ("", "/") or parsed.query
     return site_of(url), f"{parsed.scheme}://{parsed.netloc}/", (url if deep else None)
 
 
 def open_site(run: Run, decision: Decision) -> str:
     try:
-        site, front_page, deep = open_target(decision.text)
+        site, front_page, deep = open_target(decision.text, run.job.config.allow_local_sites)
     except ValueError as error:
         return f"open refused: {error}"
     note = ""
@@ -344,6 +349,9 @@ def open_site(run: Run, decision: Decision) -> str:
 
 def goto(run: Run, decision: Decision) -> str:
     text = decision.text.strip()
+    refusal = address_refusal(text, run.job.config.allow_local_sites)
+    if refusal:
+        return f"goto refused: {refusal}"
     if site_of(text) != site_of(page_url(run.page)):
         return f"goto refused: {site_of(text) or text} is not the site you are on; enter it with open first"
     seconds = run.job.config.load_seconds
@@ -358,7 +366,7 @@ def read(run: Run, decision: Decision) -> str:
 
 def save_images(run: Run, decision: Decision) -> str:
     folder = images.safe_folder(decision.text or f"page-{len(run.history) + 1}")
-    saved = images.save_images(run.page, run.job.folder / "files" / folder, decision.x, decision.y)
+    saved = images.save_images(run.page, run.job.folder / "files" / folder, run.job.config, decision.x, decision.y)
     run.files.extend(f"{folder}/{name}" for name in saved)
     return f"saved {len(saved)} images to {folder}/"
 

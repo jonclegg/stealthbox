@@ -155,6 +155,19 @@ def test_goto_stays_on_the_site(harness):
     assert page.url.endswith("/shop/cart.html")
 
 
+def test_open_and_goto_never_load_this_computer_or_another_scheme(harness):
+    page = harness.open("/shop/")
+    asked = ["file://localhost/etc/passwd", "chrome://settings", f"http://127.0.0.1:{harness.sites.port}/shop/",
+             "http://localhost:8423/v1/status"]
+    before = len(harness.sites.requests)
+    harness.run(*({"action": "open", "text": url} for url in asked),
+                {"action": "goto", "text": f"{harness.sites.base}/shop/cart.html"}, reply(), allow_local_sites=False)
+    for did in harness.did()[:4]:
+        assert did.startswith("open refused: "), did
+    assert harness.did()[4].startswith("goto refused: "), harness.did()[4]
+    assert page.url == f"{harness.sites.base}/shop/" and len(harness.sites.requests) == before
+
+
 def test_read_shows_the_text_and_links_on_the_next_step_only(harness):
     harness.open("/shop/")
     harness.run({"action": "read"}, {"action": "wait"}, reply())
@@ -171,6 +184,29 @@ def test_save_images_keeps_the_gallery_once_each_at_its_largest(harness):
     assert outcome.files == ("car-1/01.jpg", "car-1/02.jpg", "car-1/03.jpg")
     folder = harness.folder / "files" / "car-1"
     assert sorted(path.name for path in folder.iterdir()) == ["01.jpg", "02.jpg", "03.jpg"]
+
+
+def test_save_images_takes_what_the_browser_has_and_loads_the_rest_in_the_page(harness):
+    """Never fetched from outside the browser: a site must see one visitor, its own browser."""
+    harness.open("/images/item.html")
+    before = len(harness.sites.request_headers)
+    harness.run({"action": "save_images", "text": "car 1", "x": 100, "y": 200}, reply())
+    assert harness.did()[0] == "saved 3 images to car-1/"
+    browser_agent = harness.page.evaluate("navigator.userAgent")
+    fetched = [(path, headers) for path, headers in harness.sites.request_headers[before:]
+               if path.startswith("/images/photo-")]
+    # Only photo-3 at full size was not on the page yet; the browser loads it as an image.
+    assert [path for path, _ in fetched] == ["/images/photo-3.jpg?w=800"]
+    for _, headers in fetched:
+        assert headers.get("Sec-Fetch-Dest") == "image" and headers.get("User-Agent") == browser_agent
+
+
+def test_save_images_never_loads_this_computer_for_a_page(harness):
+    harness.open("/images/item.html")
+    before = len(harness.sites.request_headers)
+    harness.run({"action": "save_images", "text": "car 1", "x": 100, "y": 200}, reply(), allow_local_sites=False)
+    assert harness.did()[0] == "saved 0 images to car-1/"
+    assert [path for path, _ in harness.sites.request_headers[before:] if path.startswith("/images/")] == []
 
 
 def test_a_point_outside_the_page_is_refused(harness):

@@ -108,9 +108,16 @@ def test_remember_or_note_given_as_the_action_is_kept_aside():
     ("  example.com/  ", ("example.com", "https://example.com/", None)),
 ])
 def test_open_enters_the_front_page_then_the_page_named(text, expected):
-    assert open_target(text) == expected
+    assert open_target(text, allow_local_sites=True) == expected
 
 
 def test_open_needs_a_domain():
     with pytest.raises(ValueError, match="open needs a domain"):
-        open_target("https://")
+        open_target("https://", allow_local_sites=True)
+
+
+def test_open_enters_only_the_web():
+    with pytest.raises(ValueError, match="localhost is a name on this computer"):
+        open_target("http://localhost:8080/shop", allow_local_sites=False)
+    with pytest.raises(ValueError, match="only http and https"):
+        open_target("file://localhost/etc/passwd", allow_local_sites=True)

@@ -68,11 +68,15 @@ class Config:
     custom_select_scrolls: int = 20          # a year list from 1900 is about 13 screens of rows
     native_select_rounds: int = 3
     search_url: str = "https://www.bing.com/"
+    # Whether the model may load this computer and its network (localhost, 10.x, ...): only the
+    # tests' local sites need it; in the product such an address is the box's own services.
+    allow_local_sites: bool = False
     search_challenge_seconds: float = 20.0   # Bing's "One last step" checkbox showing, then clearing
     hints_shown: int = 40
     recent_steps_shown: int = 8
     read_text_characters: int = 6000
     read_links: int = 60
+    image_load_seconds: float = 30.0         # save_images: the page loading the photos it had not loaded yet
     pause_scale: float = 1.0                 # the pauses between actions (agent/input.py); tests set 0
 
     # Browsers
@@ -153,6 +157,12 @@ def _positive_float(raw: str) -> float:
     return value
 
 
+def _switch(raw: str) -> bool:
+    if raw not in ("0", "1"):
+        raise ValueError("must be 1 or 0")
+    return raw == "1"
+
+
 def _url(raw: str) -> str:
     if not raw.startswith(("http://", "https://")):
         raise ValueError("must start with http:// or https://")
@@ -172,6 +182,7 @@ _VARIABLES = {
     "message_cost_limit_usd": ("STEALTHBOX_MESSAGE_COST_LIMIT", _positive_float),
     "task_browsers": ("STEALTHBOX_TASK_BROWSERS", int),
     "idle_seconds": ("STEALTHBOX_IDLE_SECONDS", _positive_float),
+    "allow_local_sites": ("STEALTHBOX_ALLOW_LOCAL_SITES", _switch),
 }
 
 
@@ -281,12 +292,6 @@ def _proxy(raw: str) -> str:
     proxy = raw if "://" in raw else f"http://{raw}"
     proxy_needs_relay(proxy)
     return proxy
-
-
-def _switch(raw: str) -> bool:
-    if raw not in ("0", "1"):
-        raise ValueError("must be 1 or 0")
-    return raw == "1"
 
 
 def _not_negative_float(raw: str) -> float:

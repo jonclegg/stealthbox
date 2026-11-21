@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import ipaddress
 import os
 import re
+import socket
 import threading
 import time
 import weakref
@@ -32,6 +34,10 @@ from stealthbox.config import Config
 HINT_SELECTOR = ("button, a[href], input:not([type=hidden]), select, textarea, "
                  "[role=button], [role=link], [role=combobox], " + botcheck.HINT_SELECTOR)
 URL_SHOWN = 80
+# Names that only ever mean this computer or its network: mDNS, Docker's and OrbStack's
+# names for the host and its containers, home routers.
+LOCAL_NAME_ENDINGS = (".localhost", ".local", ".internal", ".home.arpa", ".lan")
+WEB_SCHEMES = ("http", "https")
 
 _sessions: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _targets: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -41,6 +47,61 @@ def site_of(url: str) -> str:
     """The site a URL is on, for the notebook and for goto: its host without www."""
     host = (urlparse(url or "").hostname or "").lower()
     return host.removeprefix("www.")
+
+
+def address_refusal(url: str, allow_local_sites: bool) -> str | None:
+    """Why the browser must not load `url` for the model, or None. Only the web: http and https
+    to a public host. Never another scheme (file:, chrome:, javascript:), and never this computer
+    or its network: the box's control server, the API, the owner's router and the cloud's
+    metadata address are all a URL away, and a page can talk the model into asking for one.
+    The host is judged as written, as Chrome reads it (0x7f.1 is 127.0.0.1), never looked up:
+    a lookup from here would show a site's name server a second address."""
+    try:  # the model's text: a bracketed host that is no IPv6 address raises
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        address = _ip_address(host) if host else None
+    except ValueError:
+        return f"{url[:URL_SHOWN]!r} is not an address"
+    if parsed.scheme.lower() not in WEB_SCHEMES:
+        return f"only http and https addresses are opened, not {parsed.scheme or url[:40]!r}"
+    if not host:
+        return "the address names no host"
+    if allow_local_sites:
+        return None
+    if address is not None:
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+            address = address.ipv4_mapped
+        return None if address.is_global else f"{host} is an address on this computer or its network"
+    if "." not in host or host.endswith(LOCAL_NAME_ENDINGS) or host == "localhost" \
+            or host == socket.gethostname().lower().rstrip("."):
+        return f"{host} is a name on this computer or its network"
+    return None
+
+
+def _ip_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The IP address a URL's host is, read as a browser reads it, or None for a name."""
+    if ":" in host:
+        return ipaddress.IPv6Address(host.strip("[]"))
+    # The WHATWG URL rules: a host whose last label is a number is an IPv4 address of one to
+    # four numbers, each decimal, 0x hex or 0 octal, the last filling the bytes left.
+    labels = host.split(".")
+    numbers = [_url_number(label) for label in labels]
+    if numbers[-1] is None or None in numbers or len(numbers) > 4:
+        return None
+    if any(number > 255 for number in numbers[:-1]) or numbers[-1] >= 256 ** (5 - len(numbers)):
+        return None
+    value = numbers[-1] + sum(number * 256 ** (3 - index) for index, number in enumerate(numbers[:-1]))
+    return ipaddress.IPv4Address(value)
+
+
+def _url_number(label: str) -> int | None:
+    if re.fullmatch(r"0[xX][0-9a-fA-F]*", label):
+        return int(label[2:] or "0", 16)
+    if re.fullmatch(r"0[0-7]+", label):
+        return int(label, 8)
+    if re.fullmatch(r"0|[1-9][0-9]*", label):
+        return int(label)
+    return None
 
 
 @functools.cache

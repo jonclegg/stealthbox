@@ -112,7 +112,7 @@ class Harness:
         self.surface = PageSurface(page)
         self.model: ScriptedModel | None = None
         self.config = Config(data_dir=self.data.root, pause_scale=0, download_start_seconds=0.3, load_seconds=10,
-                             search_url=f"{sites.base}/bing/", message_cost_limit_usd=1.0)
+                             search_url=f"{sites.base}/bing/", message_cost_limit_usd=1.0, allow_local_sites=True)
 
     def job(self, *answers, message="Find a kettle", sender=CALLER, conversation=(), remembered=(),
             cost_usd=0.001, script=None, on_step=None, **config) -> Job:
