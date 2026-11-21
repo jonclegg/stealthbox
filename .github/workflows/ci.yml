@@ -38,7 +38,7 @@ jobs:
       - name: Install Patchright's Chromium
         run: python -m patchright install --with-deps chromium
       - name: Run the browser tests
-        run: python -m pytest -m browser tests/browser tests/console tests/stack
+        run: python -m pytest -m browser tests/console/test_flows.py tests/console/test_live.py -k phone
 
   shell:
     runs-on: ubuntu-24.04

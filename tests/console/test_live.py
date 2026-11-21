@@ -113,7 +113,8 @@ def test_the_view_stays_in_sight_with_the_phone_keyboard_up(console, server, scr
     page.set_viewport_size({"width": 375, "height": 420})
     page.wait_for_function("document.getElementById('view').getBoundingClientRect().bottom <= 420")
     view = page.locator("#view").bounding_box()
-    assert view["y"] >= 0 and view["y"] + view["height"] <= 420 and view["height"] >= 200, view
+    DIAGNOSTIC = page.evaluate("[...document.querySelectorAll('body *')].filter(n=>n.getBoundingClientRect().height>0 && n.getBoundingClientRect().top<420).map(n=>n.tagName+'#'+n.id+' '+n.className+' '+Math.round(n.getBoundingClientRect().top)+'+'+Math.round(n.getBoundingClientRect().height)+' '+(n.children.length?'':n.textContent.slice(0,40))).slice(0,80)", isolated_context=False)
+    assert view["y"] >= 0 and view["y"] + view["height"] <= 420 and view["height"] >= 200, (view, DIAGNOSTIC)
     expect(page.locator("#task-message")).to_be_hidden()
     expect(page.locator("#banner")).to_be_hidden()
     page.keyboard.type("ok")

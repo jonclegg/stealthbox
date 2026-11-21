@@ -109,11 +109,16 @@ def test_c_take_over_type_and_paste_then_hand_back(console, server, screen):
     expect(page.locator("#task-state")).to_have_text("Paused")
     expect(page.locator("#view-tag")).to_have_text("You have control")
     assert ("pause", "task-drive") in server.pool.calls
+    samples = []
+    for _ in range(10):
+        samples.append(canvas.bounding_box())
+        page.wait_for_timeout(100)
     box = canvas.bounding_box()
     console.tap(canvas)
     x, y = screen.wait_for(screen.clicks)[-1]
+    DIAGNOSTIC = page.evaluate("[...document.querySelectorAll('body *')].filter(n=>n.getBoundingClientRect().height>0).map(n=>n.tagName+'#'+n.id+' '+n.className+' '+Math.round(n.getBoundingClientRect().top)+'+'+Math.round(n.getBoundingClientRect().height)+' '+(n.children.length?'':n.textContent.slice(0,40))).slice(0,80)", isolated_context=False)
     # The middle of the canvas is the middle of the remote screen, whatever the scale.
-    assert abs(x - 640) <= 8 and abs(y - 400) <= 8, (x, y, box)
+    assert abs(x - 640) <= 8 and abs(y - 400) <= 8, (x, y, box, samples, DIAGNOSTIC)
 
     if console.phone:
         page.get_by_role("button", name="Keyboard").tap()
