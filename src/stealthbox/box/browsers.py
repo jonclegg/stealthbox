@@ -140,8 +140,15 @@ def persistent_seed(profile: Path) -> str:
     return seed
 
 
+def remove_tree(path: Path) -> None:
+    """Delete a folder that may be gone already; any other failure (a permission, a busy
+    file) is raised, never lost: a profile copy left behind fills the disk unseen."""
+    if path.exists():
+        shutil.rmtree(path)
+
+
 def copy_profile(source: Path, destination: Path) -> None:
-    shutil.rmtree(destination, ignore_errors=True)
+    remove_tree(destination)
     shutil.copytree(source, destination, symlinks=True, ignore=PROFILE_COPY_SKIPS)
 
 
@@ -385,7 +392,7 @@ class Browsers:
                                                   self.config.screens_dir)
             except BaseException:
                 self._displays.discard(number)
-                await asyncio.to_thread(shutil.rmtree, profile, True)
+                await asyncio.to_thread(remove_tree, profile)
                 raise
             try:
                 # Launched as the main browser was, so both present the same machine.
@@ -393,7 +400,7 @@ class Browsers:
             except BaseException:
                 await asyncio.to_thread(displays.stop, display)
                 self._displays.discard(number)
-                await asyncio.to_thread(shutil.rmtree, profile, True)
+                await asyncio.to_thread(remove_tree, profile)
                 raise
             self.browsers[key] = browser
             self.save()
@@ -424,7 +431,7 @@ class Browsers:
         if browser.running:
             await self._close_browser(browser)
         if browser.is_task:
-            await asyncio.to_thread(shutil.rmtree, browser.profile, True)
+            await asyncio.to_thread(remove_tree, browser.profile)
             await asyncio.to_thread(displays.stop, browser.display)
             self._displays.discard(browser.display.number)
         self.save()
@@ -551,7 +558,7 @@ class Browsers:
                     if process is not None:
                         await asyncio.to_thread(processes.stop, process)
                 if record["key"] != MAIN:
-                    await asyncio.to_thread(shutil.rmtree, profile, True)
+                    await asyncio.to_thread(remove_tree, profile)
                     displays.remove_stale_locks(record["display"])
                     displays.rfb_socket(self.config.screens_dir, record["display"]).unlink(missing_ok=True)
                 continue

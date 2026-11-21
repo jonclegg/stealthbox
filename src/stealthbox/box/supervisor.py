@@ -27,7 +27,7 @@ from pathlib import Path
 import aiohttp
 
 from stealthbox.box import displays, processes
-from stealthbox.box.browsers import RENDER_NODE
+from stealthbox.box.browsers import RENDER_NODE, remove_tree
 from stealthbox.box.chrome import BROWSER_HOME, BROWSER_USER, CORE
 from stealthbox.box.persona import GPU, Catalogue, Host, PersonaError, choose_machine, detect_gpu, rendering_for
 from stealthbox.config import BoxConfig
@@ -51,12 +51,12 @@ def clear_previous_run(config: BoxConfig, x_root: Path = Path("/tmp")) -> None:
     """Nothing of a previous container's processes survives it, but /tmp and /run are
     not tmpfs: its record of browsers, task profile copies and X locks are still there,
     and an X server refuses to start over its lock."""
-    shutil.rmtree(config.run_dir, ignore_errors=True)
+    remove_tree(config.run_dir)
     config.run_dir.mkdir(parents=True)
     # Only root may enter: the RFB sockets in it have no password, and Chrome runs as another user.
     config.screens_dir.mkdir(mode=0o700)
     config.screens_dir.chmod(0o700)
-    shutil.rmtree(config.browsers_dir, ignore_errors=True)
+    remove_tree(config.browsers_dir)
     config.browsers_dir.mkdir(parents=True)
     for lock in [*x_root.glob(".X*-lock"), *(x_root / ".X11-unix").glob("X*")]:
         lock.unlink(missing_ok=True)
@@ -176,7 +176,7 @@ def fetch_widevine(profile: Path, seconds: float, core: str = CORE) -> bool:
         version = Path(json.loads(downloaded.read_text())["Path"]).name
         target = profile / "WidevineCdm" / version
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.rmtree(target, ignore_errors=True)
+        remove_tree(target)
         shutil.move(str(scratch / "WidevineCdm" / version), target)
         hint.write_text(json.dumps({"Path": str(target)}, separators=(",", ":")))
     logger.info("Widevine CDM %s fetched into the profile", version)

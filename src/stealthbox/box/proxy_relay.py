@@ -128,6 +128,6 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, upst
             writer.write(data)
             await writer.drain()
     except OSError:
-        pass
+        pass  # one side hung up: the tunnel's end, which closing the other side finishes
     finally:
         writer.close()
