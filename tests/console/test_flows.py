@@ -120,8 +120,8 @@ def test_c_take_over_type_and_paste_then_hand_back(console, server, screen):
         expect(page.locator("#view-keys")).to_be_focused()
     page.keyboard.type("Hi there")
     page.keyboard.press("Backspace")
-    screen.wait_for(lambda: "Hi there" in screen.typed())
-    assert (True, 0xff08) in screen.keys(), "Backspace was not sent"
+    # The Backspace comes after the last letter, so it is waited for too.
+    screen.wait_for(lambda: "Hi there" in screen.typed() and (True, 0xff08) in screen.keys())
 
     console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
     page.evaluate("navigator.clipboard.writeText('code 481516')", isolated_context=False)
