@@ -39,6 +39,11 @@ URL_SHOWN = 80
 # names for the host and its containers, home routers.
 LOCAL_NAME_ENDINGS = (".localhost", ".local", ".internal", ".home.arpa", ".lan")
 WEB_SCHEMES = ("http", "https")
+URL_SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*):")
+# http or https, a host of ASCII letters, digits, dots and hyphens, maybe a port, then the end
+# or the path, query or fragment. ASCII only: under IGNORECASE alone [a-z] matches the Kelvin
+# sign, which Chrome reads as k.
+PLAIN_WEB_ADDRESS = re.compile(r"(https?)://(([a-z0-9.-]+)(?::[0-9]+)?)(?=[/?#]|\Z)", re.ASCII | re.IGNORECASE)
 
 logger = logging.getLogger("stealthbox.agent")
 
@@ -56,41 +61,75 @@ def site_of(url: str) -> str:
     return (parsed.hostname or "").lower().removeprefix("www.")
 
 
-def address_refusal(url: str, allow_local_sites: bool) -> str | None:
-    """Why the browser must not load `url` for the model, or None. Only the web: http and https
-    to a public host. Never another scheme (file:, chrome:, javascript:), and never this computer
-    or its network: the box's control server, the API, the owner's router and the cloud's
-    metadata address are all a URL away, and a page can talk the model into asking for one.
-    The host is judged as written, as Chrome reads it (0x7f.1 is 127.0.0.1), never looked up:
-    a lookup from here would show a site's name server a second address."""
-    try:  # the model's text: a bracketed host that is no IPv6 address raises
-        parsed = urlparse(url)
-        host = (parsed.hostname or "").lower().rstrip(".")
-        address = _ip_address(host) if host else None
-    except ValueError:
-        return f"{url[:URL_SHOWN]!r} is not an address"
-    if parsed.scheme.lower() not in WEB_SCHEMES:
-        return f"only http and https addresses are opened, not {parsed.scheme or url[:40]!r}"
-    if not host:
-        return "the address names no host"
-    if allow_local_sites:
-        return None
-    if address is not None:
-        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-            address = address.ipv4_mapped
-        return None if address.is_global else f"{host} is an address on this computer or its network"
+class AddressRefused(ValueError):
+    """Why the browser must not load an address for the model."""
+
+
+@dataclass(frozen=True)
+class WebAddress:
+    """An address the browser may load for the model, read exactly as Chrome reads it."""
+
+    scheme: str         # http or https, lower case
+    authority: str      # the host and port as written
+    host: str           # lower case, without a trailing dot
+    rest: str           # the path, query and fragment as written
+
+    @property
+    def site(self) -> str:
+        return self.host.removeprefix("www.")
+
+    @property
+    def front_page(self) -> str:
+        return f"{self.scheme}://{self.authority}/"
+
+
+def web_address(url: str, allow_local_sites: bool) -> WebAddress:
+    """`url` as an address the browser may load for the model, or AddressRefused. Only the
+    web: http and https to a public host. Never another scheme (file:, chrome:, javascript:),
+    and never this computer or its network: the box's control server, the API, the owner's
+    router and the cloud's metadata address are all a URL away, and a page can talk the model
+    into asking for one.
+
+    Between the scheme and the path only a plain host and port are taken. Python and Chrome
+    read anything else differently: Chrome takes `\\` for `/`, decodes `%31`, maps fullwidth
+    digits to ASCII and drops userinfo, so `http://127.0.0.1:9222\\@example.com/` is
+    example.com to urlparse and 127.0.0.1 to Chrome. A plain host is judged as Chrome reads it
+    (0x7f.1 is 127.0.0.1), never looked up: a lookup from here would show a site's name
+    server a second address."""
+    scheme = URL_SCHEME.match(url)
+    if scheme and scheme.group(1).lower() not in WEB_SCHEMES:
+        raise AddressRefused(f"only http and https addresses are opened, not {scheme.group(1)!r}")
+    plain = PLAIN_WEB_ADDRESS.match(url)
+    if plain is None:
+        raise AddressRefused(f"{url[:URL_SHOWN]!r} is not written plainly (http:// or https://, then a host of "
+                             f"letters, digits, dots and hyphens, maybe :port, then the path): write the plain "
+                             f"address, or use search")
+    address = WebAddress(scheme=plain.group(1).lower(), authority=plain.group(2),
+                         host=plain.group(3).lower().rstrip("."), rest=url[plain.end():])
+    if not address.host:
+        raise AddressRefused("the address names no host")
+    if not allow_local_sites:
+        refusal = _local_refusal(address.host)
+        if refusal:
+            raise AddressRefused(refusal)
+    return address
+
+
+def _local_refusal(host: str) -> str | None:
+    """Why a plain host is this computer or its network, or None."""
+    number = _ip_address(host)
+    if number is not None:
+        return None if number.is_global else f"{host} is an address on this computer or its network"
     if "." not in host or host.endswith(LOCAL_NAME_ENDINGS) or host == "localhost" \
             or host == socket.gethostname().lower().rstrip("."):
         return f"{host} is a name on this computer or its network"
     return None
 
 
-def _ip_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
-    """The IP address a URL's host is, read as a browser reads it, or None for a name."""
-    if ":" in host:
-        return ipaddress.IPv6Address(host.strip("[]"))
-    # The WHATWG URL rules: a host whose last label is a number is an IPv4 address of one to
-    # four numbers, each decimal, 0x hex or 0 octal, the last filling the bytes left.
+def _ip_address(host: str) -> ipaddress.IPv4Address | None:
+    """The IPv4 address a plain host is, read as a browser reads it, or None for a name.
+    The WHATWG URL rules: a host whose last label is a number is an IPv4 address of one to
+    four numbers, each decimal, 0x hex or 0 octal, the last filling the bytes left."""
     labels = host.split(".")
     numbers = [_url_number(label) for label in labels]
     if numbers[-1] is None or None in numbers or len(numbers) > 4:
