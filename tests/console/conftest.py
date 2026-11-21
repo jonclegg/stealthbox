@@ -190,6 +190,7 @@ def screen():
     fake = FakeScreen()
     yield fake
     fake.close()
+    assert fake.errors == [], fake.errors
 
 
 @pytest.fixture

@@ -29,6 +29,7 @@ class FakeScreen:
         self.colour = colour
         self.image = image.convert("RGB").resize((width, height)) if image is not None else None
         self.events: list[tuple] = []
+        self.errors: list[str] = []             # what went wrong serving a connection, for the test to see
         self.connections = 0
         self.lock = threading.Lock()
         screen = self
@@ -41,6 +42,9 @@ class FakeScreen:
                     screen._serve(self.request)
                 except (ConnectionError, OSError, EOFError):
                     return
+                except Exception as error:
+                    with screen.lock:
+                        screen.errors.append(f"{type(error).__name__}: {error}")
 
         self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
