@@ -9,6 +9,7 @@ from pathlib import Path
 import aiohttp
 
 from tests.stack.conftest import nonce
+from tests.support.person import Person
 
 
 def steps(stack, task_id: str) -> int:
@@ -76,6 +77,20 @@ def test_a_task_that_needs_the_user_is_answered_from_the_console_and_carries_on(
     message = [entry for entry in task["entries"] if entry["kind"] == "message"][-1]
     question = [entry for entry in task["entries"] if entry["kind"] == "question"][-1]
     assert message["from"] == "user" and message["answers"] == question["seq"]
+
+
+def test_a_dialog_while_the_task_waits_on_the_user_is_left_for_them(stack):
+    """Between runs the task's browser is the person's: the worker's idle checks must not let
+    the driver dismiss a dialog the page raises."""
+    task = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
+    assert task["state"] == "waiting", stack.logs()[-3000:]
+    chrome = f"http://127.0.0.1:{stack.box.browsers[f's_{task['id']}'].port}"
+    with Person(chrome, "/signin/") as person:
+        person.value("setTimeout(() => { window.answer = confirm('Pay $50?'); }, 100); 1")
+        until(lambda: "A confirm dialog opened; it is left for the person" in stack.logs(),
+              what="the task's browser seeing the dialog")
+        assert "error" not in person.answer_dialog(accept=False), "the dialog was answered for the person"
+        assert person.value("window.answer") is False
 
 
 def test_a_question_for_the_caller_is_answered_with_chat_task(stack):

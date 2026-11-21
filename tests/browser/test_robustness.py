@@ -3,9 +3,12 @@ that never load or stop answering, a screen that cannot be read."""
 
 from __future__ import annotations
 
+import threading
+
 from stealthbox.agent.loop import work
 from stealthbox.agent.types import DONE, FAILED, SurfaceError
 from stealthbox.tasks.log import BROWSER
+from tests.support.person import Person
 from tests.support.scripted_model import click, hint, reply, url_of
 
 
@@ -69,6 +72,27 @@ def test_alerts_confirms_and_prompts_are_answered_and_told(harness):
                                      "with its suggested text 'Groceries'")
     assert page.inner_text("#result") == "List named Groceries"
     assert "the page asked 'Delete this draft?'" in harness.requests[2].text
+
+
+def test_a_dialog_that_opens_while_the_user_has_taken_over_is_theirs_to_answer(harness):
+    """The person in the console answers it; the agent, given the browser back, does not."""
+    page = harness.open("/dialogs/")
+    answered = []
+
+    def take_over_as_it_clicks(request):
+        harness.controls.paused = True
+
+        def answer():
+            answered.append(person.answer_dialog(accept=False))
+            harness.controls.paused = False
+        threading.Timer(1.0, answer).start()
+        return click(hint(request, text="Delete the draft"))
+    with Person(harness.browser.cdp_url, "/dialogs/") as person:
+        outcome = harness.run(take_over_as_it_clicks, reply())
+    assert outcome.kind == DONE
+    assert answered and "error" not in answered[0], "the dialog was answered before the person could"
+    assert page.inner_text("#result") == "Draft kept"
+    assert "Stealthbox answered OK" not in " ".join(harness.did())
 
 
 def test_leaving_a_page_with_unsaved_changes_is_answered_and_told(harness, sites):

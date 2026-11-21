@@ -24,7 +24,7 @@ from patchright.sync_api import Error as PlaywrightError
 
 from stealthbox.agent.loop import Job, work
 from stealthbox.agent.notebook import Notebook
-from stealthbox.agent.page import page_url, site_of
+from stealthbox.agent.page import Watcher, page_url, site_of
 from stealthbox.agent.types import ASK_CALLER, ASK_USER, CANCELLED, DONE, FAILED, Controls, Model, Outcome
 from stealthbox.config import Config
 from stealthbox.data import Data
@@ -160,6 +160,8 @@ class TaskBrowser:
         self.cookies: dict[tuple, dict] = {}
         self.awake: bool | None = None       # what the box was last told
         self.entered: tuple[str, float] | None = None   # the site the run's last `open` entered, and when
+        # Across runs, so a dialog the page raises while the task waits on someone is held for them.
+        self.watcher = Watcher(self._acting)
         self.thread = threading.Thread(target=self._main, name=f"browser-{key}", daemon=True)
 
     # What other threads do
@@ -179,6 +181,11 @@ class TaskBrowser:
         """The unix socket its screen is served on, once it is open."""
         opened = self.box_browser
         return opened.rfb_socket if opened is not None else None
+
+    def _acting(self) -> bool:
+        """Whether the agent is working this browser: a run, not taken over by the user."""
+        controls = self.controls
+        return controls is not None and not controls.paused
 
     def stop_run(self) -> None:
         controls = self.controls
@@ -302,6 +309,7 @@ class TaskBrowser:
         # connection is kept for as long as the browser is.
         self.connection = self.playwright.chromium.connect_over_cdp(box.cdp_url(self.key))
         context: BrowserContext = self.connection.contexts[0]
+        self.watcher.watch(context)
         fresh = all(page.url in BLANK for page in context.pages)
         if fresh:
             # Its profile is a copy of the main browser's, which Chrome writes to disk on a
@@ -417,7 +425,8 @@ class TaskBrowser:
             self.entered = None
             job = Job(task_id=task_id, message=text, sender=sender, message_seq=message,
                       conversation=conversation(entries, message), remembered=store.remembered(task_id),
-                      page=page, surface=self.surface, model=services.model, config=services.config,
+                      page=page, watcher=self.watcher, surface=self.surface, model=services.model,
+                      config=services.config,
                       controls=controls, folder=services.data.task(task_id), logins=services.logins,
                       login_link=services.login_link, notebook=services.notebook, close_tab=self.close_tab,
                       # Each step is in the steps file already; the store wakes whoever waits on the task.
@@ -438,7 +447,9 @@ class TaskBrowser:
 
     def work_message(self, job: Job) -> Outcome:
         """The agent's work on one message, on this thread. A broken browser or a bug ends it
-        as a failure the task can show, not the worker."""
+        as a failure the task can show, not the worker. While it works, its controls are the
+        browser's, so dialogs are the agent's to answer unless the user takes over."""
+        previous, self.controls = self.controls, job.controls
         try:
             return work(job)
         except PlaywrightError as error:
@@ -448,6 +459,8 @@ class TaskBrowser:
             # A bug in one run ends that run, not the worker: the task says so and the log has it.
             logger.exception("Task %s: the run failed inside Stealthbox", job.task_id)
             return Outcome(kind=FAILED, why=ERROR, text=INTERNAL_ERROR)
+        finally:
+            self.controls = previous
 
     def close_tab(self, target: str) -> None:
         """For the watchdog, on its own thread: a tab closed through the box, without

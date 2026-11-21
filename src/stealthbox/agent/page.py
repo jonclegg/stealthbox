@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import ipaddress
+import logging
 import os
 import re
 import socket
@@ -38,6 +39,8 @@ URL_SHOWN = 80
 # names for the host and its containers, home routers.
 LOCAL_NAME_ENDINGS = (".localhost", ".local", ".internal", ".home.arpa", ".lan")
 WEB_SCHEMES = ("http", "https")
+
+logger = logging.getLogger("stealthbox.agent")
 
 _sessions: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _targets: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -322,14 +325,21 @@ def focused_field(page: Page) -> tuple[ElementHandle, dict] | None:
 
 class Watcher:
     """Collects what the pages of the contexts it watches start on their own: downloads, and
-    JavaScript dialogs (alert, confirm, prompt, beforeunload), which it answers at once so a
-    page never waits on one, and tells the model about."""
+    JavaScript dialogs (alert, confirm, prompt, beforeunload).
 
-    def __init__(self) -> None:
+    A dialog is the agent's to answer only while it is acting (`acting()`): then it is answered
+    at once, so a page never waits on one, and the model is told. While the task waits on
+    someone or the user has taken over, it is left on screen for the person; with no listener
+    at all the driver would dismiss it. One the person has not answered when the agent acts
+    again is answered then (`answer_held`): an open dialog blocks every script in its page.
+    One watcher serves a browser across its runs, so a dialog between runs is held too."""
+
+    def __init__(self, acting: Callable[[], bool]) -> None:
+        self.acting = acting
         self.downloads: list[Download] = []
         self.dialogs: list[str] = []
+        self.held: list[Dialog] = []
         self.contexts: list[BrowserContext] = []
-        self.pages: list[Page] = []
 
     def watch(self, context: BrowserContext) -> None:
         if context in self.contexts:
@@ -339,23 +349,27 @@ class Watcher:
         context.on("page", self._watch_page)
         self.contexts.append(context)
 
-    def stop(self) -> None:
-        for context in self.contexts:
-            context.remove_listener("page", self._watch_page)
-        for page in self.pages:
-            page.remove_listener("download", self._download)
-            page.remove_listener("dialog", self._dialog)
-        self.contexts, self.pages = [], []
-
     def _watch_page(self, page: Page) -> None:
         page.on("download", self._download)
         page.on("dialog", self._dialog)
-        self.pages.append(page)
 
     def _download(self, download: Download) -> None:
         self.downloads.append(download)
 
     def _dialog(self, dialog: Dialog) -> None:
+        if not self.acting():
+            logger.info("A %s dialog opened; it is left for the person", dialog.type)
+            self.held.append(dialog)
+            return
+        self._answer(dialog)
+
+    def answer_held(self) -> None:
+        """The agent acts again: answer the dialogs left for the person that are still open."""
+        held, self.held = self.held, []
+        for dialog in held:
+            self._answer(dialog)
+
+    def _answer(self, dialog: Dialog) -> None:
         message = " ".join(dialog.message.split())[:200]
         if dialog.type == "alert":
             line = f"the page showed an alert: {message!r}; Stealthbox closed it"
@@ -369,8 +383,8 @@ class Watcher:
             line = "the page asked whether to leave it (changes may not be saved); Stealthbox left it"
         try:
             dialog.accept(dialog.default_value if dialog.type == "prompt" else None)
-        except PlaywrightError:  # another listener answered it, or the page closed
-            pass
+        except PlaywrightError:  # the person answered it while it was theirs, or the page closed
+            line = f"the page's {dialog.type} dialog {message!r} was answered by the user or closed with its page"
         self.dialogs.append(line)
 
     def take_dialogs(self) -> list[str]:

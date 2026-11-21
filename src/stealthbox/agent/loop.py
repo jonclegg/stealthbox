@@ -71,6 +71,9 @@ class Job:
     conversation: list[dict]
     remembered: list[str]               # what the model kept with `remember` on earlier messages
     page: Page                          # the tab to start in (Patchright, sync API)
+    # The browser's downloads and dialogs, kept by whoever holds the browser across its runs
+    # (a dialog between runs is held for the person until the agent acts again).
+    watcher: Watcher
     surface: Surface
     model: Model
     config: Config
@@ -93,15 +96,15 @@ def work(job: Job) -> Outcome:
     """Work the message until an outcome."""
     for name in ("shots", "files"):
         (job.folder / name).mkdir(mode=0o700, parents=True, exist_ok=True)
-    watcher = Watcher()
-    watcher.watch(job.page.context)
+    job.watcher.watch(job.page.context)
+    # Left for the person while nobody was acting; the agent acts now.
+    job.watcher.answer_held()
     watchdog = Watchdog(job.close_tab, job.config.watchdog_seconds)
-    run = Run(job=job, page=job.page, watcher=watcher, watchdog=watchdog, tabs=Tabs(job.page, watchdog))
+    run = Run(job=job, page=job.page, watcher=job.watcher, watchdog=watchdog, tabs=Tabs(job.page, watchdog))
     try:
         outcome = _steps(run)
     finally:
         watchdog.stop()
-        watcher.stop()
     return _finish(run, outcome)
 
 
@@ -125,6 +128,7 @@ def _steps(run: Run) -> Outcome:
             while job.controls.paused and not job.controls.cancelled:
                 time.sleep(PAUSED_POLL_SECONDS)
             notices.append(TAKEN_OVER)
+            run.watcher.answer_held()
         if job.controls.cancelled:
             return _outcome(run, CANCELLED, "Stopped before it was done.")
         try:

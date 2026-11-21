@@ -20,6 +20,7 @@ import pytest
 
 from stealthbox.agent.loop import Job, work
 from stealthbox.agent.notebook import Notebook
+from stealthbox.agent.page import Watcher
 from stealthbox.agent.types import Controls, Outcome, Step
 from stealthbox.config import Config
 from stealthbox.data import Data
@@ -108,6 +109,8 @@ class Harness:
         self.logins = Logins(self.data)
         self.notebook = Notebook(self.data)
         self.controls = Controls()
+        # Dialogs are the agent's while it acts and the user has not taken over, as in the pool.
+        self.watcher = Watcher(lambda: not self.controls.paused)
         self.steps: list[Step] = []
         self.surface = PageSurface(page)
         self.model: ScriptedModel | None = None
@@ -125,7 +128,7 @@ class Harness:
             if on_step is not None:
                 on_step(taken)
         return Job(task_id="task-one", message=message, sender=sender, message_seq=2,
-                   conversation=list(conversation), remembered=list(remembered), page=self.page,
+                   conversation=list(conversation), remembered=list(remembered), page=self.page, watcher=self.watcher,
                    surface=self.surface, model=self.model, config=self.config, controls=self.controls,
                    folder=self.folder, logins=self.logins,
                    login_link=lambda site: f"https://box.example/link/c0de?site={site}",

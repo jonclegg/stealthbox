@@ -10,6 +10,7 @@ a screen with a task.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import random
 import secrets
 import threading
@@ -24,6 +25,8 @@ from stealthbox.pool.box import BoxError, session_key
 from stealthbox.pool.browser import Services, TaskBrowser, first_line
 from stealthbox.pool.pool import TaskPool
 from stealthbox.tasks.log import CALLER
+
+logger = logging.getLogger("stealthbox.smoke")
 
 CHALLENGE_MESSAGE = ("A bot check is blocking this page. Work it so the real page loads, then reply done. "
                      "Do not navigate anywhere else.")
@@ -52,9 +55,16 @@ class Smoke:
             return None if run is None else {"state": run["state"], "results": list(run["results"])}
 
     def _visit_all(self, smoke_id: str, sites: list[str], browser: TaskBrowser) -> None:
+        """The chore, on the browser's worker: whatever goes wrong at a site is that site's
+        result, so it never ends the worker, which would take the API down with it."""
         try:
             for site in sites:
-                result = self._visit(smoke_id, site, browser)
+                try:
+                    result = self._visit(smoke_id, site, browser)
+                except Exception:
+                    logger.exception("Smoke test %s: visiting %s failed inside Stealthbox", smoke_id, site)
+                    result = {"site": site, "reached": False, "screenshot": None,
+                              "error": "Stealthbox hit an internal error on this site; its log has the details"}
                 with self.lock:
                     self.runs[smoke_id]["results"].append(result)
         finally:
@@ -73,16 +83,17 @@ class Smoke:
             result["error"] = f"the browser could not be opened: {first_line(error)}"
             return result
         before = set(context.pages)
-        page = context.new_page()
-        browser.surface.use(page)
         try:
+            page = context.new_page()
+            browser.surface.use(page)
             page.bring_to_front()
             page.goto(f"https://{site}/", wait_until="domcontentloaded", timeout=config.load_seconds * 1000)
             page.wait_for_timeout(random.uniform(*SETTLE_SECONDS) * config.pause_scale * 1000)
             blocks = scan(page, config).blocks
             if blocks and services.data.model_key.exists():
                 job = Job(task_id=f"smoke-{smoke_id}", message=CHALLENGE_MESSAGE, sender=CALLER, message_seq=0,
-                          conversation=[], remembered=[], page=page, surface=browser.surface, model=services.model,
+                          conversation=[], remembered=[], page=page, watcher=browser.watcher,
+                          surface=browser.surface, model=services.model,
                           config=dataclasses.replace(config, step_cap=config.smoke_check_steps),
                           controls=Controls(), folder=services.data.folder("smoke", smoke_id, "work", site),
                           logins=services.logins, login_link=services.login_link, notebook=services.notebook,
@@ -93,7 +104,7 @@ class Smoke:
                 result["error"] = f"a bot check is still up ({', '.join(blocks)})" + (
                     "" if services.data.model_key.exists() else "; with the model key set, Stealthbox works it")
             result["reached"] = not blocks
-        except (PlaywrightError, SurfaceError) as error:
+        except (PlaywrightError, SurfaceError, BoxError) as error:
             result["error"] = first_line(error)
         try:
             shot = browser.surface.screenshot()

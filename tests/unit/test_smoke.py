@@ -4,7 +4,9 @@ a site it could not visit reported as a result rather than an error."""
 from __future__ import annotations
 
 import stealthbox_botcheck as botcheck
+from patchright.sync_api import Error as PlaywrightError
 
+from stealthbox.agent.types import SurfaceError
 from stealthbox.config import Config
 from stealthbox.data import Data
 from stealthbox.pool.box import BoxError
@@ -52,6 +54,51 @@ def test_no_sites_means_the_bot_check_modules_own(tmp_path, monkeypatch):
     smoke_id = runner.start([])
     pool.borrowed[0][1](UnopenableBrowser())
     assert [result["site"] for result in runner.get(smoke_id)["results"]] == ["one.example", "two.example"]
+
+
+class BrowserThatDiesOnANewTab:
+    """Connects, then its browser dies as the visit opens its tab, or as the screen is set."""
+
+    def __init__(self, failure):
+        self.failure = failure
+        self.surface = self
+
+    def connect(self, site):
+        return self
+
+    @property
+    def context(self):
+        return self
+
+    pages: list = []
+
+    def new_page(self):
+        raise self.failure
+
+    def use(self, page):
+        raise self.failure
+
+    def screenshot(self):
+        raise SurfaceError("the display is gone")
+
+
+def test_a_browser_that_dies_during_a_visit_is_that_sites_failure_not_the_workers(tmp_path):
+    runner, pool = smoke(tmp_path)
+    smoke_id = runner.start(["shop.example"])
+    pool.borrowed[0][1](BrowserThatDiesOnANewTab(PlaywrightError("Target page, context or browser has been closed")))
+    assert runner.get(smoke_id) == {"state": "done", "results": [
+        {"site": "shop.example", "reached": False, "screenshot": None,
+         "error": "Target page, context or browser has been closed"}]}
+
+
+def test_a_bug_in_a_visit_is_that_sites_failure_and_the_next_site_is_still_visited(tmp_path):
+    runner, pool = smoke(tmp_path)
+    smoke_id = runner.start(["shop.example", "news.example"])
+    pool.borrowed[0][1](BrowserThatDiesOnANewTab(KeyError("width")))
+    results = runner.get(smoke_id)["results"]
+    assert [(result["site"], result["reached"]) for result in results] == [("shop.example", False),
+                                                                         ("news.example", False)]
+    assert results[0]["error"] == "Stealthbox hit an internal error on this site; its log has the details"
 
 
 def test_an_unknown_smoke_test_is_none(tmp_path):
