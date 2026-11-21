@@ -169,6 +169,20 @@ def test_a_run_cancelled_during_a_takeover_leaves_its_dialog_to_the_person(harne
     assert DISMISSED in seen["prompt"]
 
 
+def test_a_dialog_answered_after_a_runs_last_step_is_not_news_to_the_next_run(harness):
+    page = harness.open("/dialogs/")
+
+    def late_alert(step):
+        if step.action == "reply":
+            page.evaluate("() => { setTimeout(() => alert('Late notice'), 0); }")
+            page.wait_for_timeout(300)
+    harness.run(reply(), on_step=late_alert)
+    harness.steps.clear()
+    harness.run({"action": "wait"}, reply())
+    assert "Late notice" not in " ".join(harness.did())
+    assert "Late notice" not in harness.requests[-1].text
+
+
 def test_leaving_a_page_with_unsaved_changes_is_answered_and_told(harness, sites):
     page = harness.open("/dialogs/")
     outcome = harness.run(lambda request: {"action": "type", "text": "a note", **{key: hint(request, label="A draft")[key]
