@@ -1,0 +1,12 @@
+# The image takes pyproject.toml, src/ and box/ (box/Dockerfile); nothing else.
+.git
+.venv
+.claude
+.env
+box/.env
+box/compose.override.yml
+closed
+docs
+tests
+**/__pycache__
+**/*.egg-info
