@@ -10,7 +10,9 @@ if command -v dockerd > /dev/null 2>&1; then
     xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs || true
     sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control
   fi
-  dockerd > /var/log/dockerd.log 2>&1 &
+  # The image store is the folder run.sh made for it on the host's disk: in this container's
+  # own layer it would be an overlay on an overlay.
+  dockerd --data-root /test/engine > /var/log/dockerd.log 2>&1 &
   for _ in $(seq 60); do
     docker info > /dev/null 2>&1 && break
     sleep 1

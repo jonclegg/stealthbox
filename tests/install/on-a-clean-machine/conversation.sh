@@ -2,18 +2,17 @@
 # The agent-driven conversation of AGENTS.md, step by step, as the tester user on a clean machine
 # that has Docker. It runs the same commands the document gives a bot and asserts the outcomes.
 #
-#   conversation.sh                 the whole conversation (needs /secrets/openrouter-key)
+#   conversation.sh                 the whole conversation (needs /test/secrets/openrouter-key)
 #   conversation.sh --without-key   up to the model key, for a run with no OpenRouter account
 #
-# Expects: /source/app.tar.gz (a tarball of the repository), /source/install.sh, optionally
-# /source/image.tar (the box image, `docker save stealthbox2:local`), /secrets/openrouter-key.
-# UNRUN: written to be run on a Linux host with Docker by run.sh; no run of it exists yet.
+# Expects: /test/source/app.tar.gz (a tarball of the repository), /test/source/install.sh, optionally
+# /test/source/image.tar (a `docker save` of the box image), /test/secrets/openrouter-key.
 set -eu
 
 without_key=no
 [ "${1:-}" != --without-key ] || without_key=yes
 export HOME=/home/tester
-export STEALTHBOX_TARBALL_URL=file:///source/app.tar.gz
+export STEALTHBOX_TARBALL_URL=file:///test/source/app.tar.gz
 export STEALTHBOX_BIN_DIR="$HOME/.local/bin"
 export PATH="$STEALTHBOX_BIN_DIR:$PATH"
 # A bot's shell may stop a command after two minutes: no step may take longer.
@@ -48,12 +47,15 @@ work=$(mktemp -d)
 mkdir -p "$HOME/secrets"
 [ -f "$HOME/secrets/console-password" ] || python3 -c 'import secrets; print(secrets.token_urlsafe(24))' > "$HOME/secrets/console-password"
 
-if [ -f /source/image.tar ]; then
-  docker load -i /source/image.tar > /dev/null
+if [ -f /test/source/image.tar ]; then
+  # Whatever it was saved as, it is the image an install without a release runs.
+  loaded=$(docker load -i /test/source/image.tar | sed -n 's/^Loaded image: //p')
+  [ -n "$loaded" ] || fail "/test/source/image.tar held no tagged image"
+  docker tag "$loaded" stealthbox2:local
 fi
 
 echo "--- step 2: the installer, then start until ready"
-run install sh /source/install.sh --json
+run install sh /test/source/install.sh --json
 [ "$code" = 0 ] || fail "the installer exited $code: $(cat "$work/install.err")"
 tries=0
 state=$(json "$work/install.out" 'data["state"]')
@@ -88,7 +90,7 @@ else
   echo "--- step 5: the model key, on a one-time link"
   run key stealthbox key --json
   [ "$code" = 0 ] || fail "key exited $code"
-  python3 /scripts/owner.py key "$(json "$work/key.out" 'data["url"]')" /secrets/openrouter-key
+  python3 /test/scripts/owner.py key "$(json "$work/key.out" 'data["url"]')" /test/secrets/openrouter-key
   run status stealthbox status --json
   [ "$code" = 0 ] || fail "status exited $code after the key was set"
   [ "$(json "$work/status.out" 'data["model_key_set"]')" = True ] || fail "the key was not saved"
@@ -97,7 +99,7 @@ fi
 echo "--- step 6: the console password, on a one-time link"
 run password stealthbox password --json
 [ "$code" = 0 ] || fail "password exited $code"
-python3 /scripts/owner.py password "$(json "$work/password.out" 'data["url"]')" "$HOME/secrets/console-password"
+python3 /test/scripts/owner.py password "$(json "$work/password.out" 'data["url"]')" "$HOME/secrets/console-password"
 run status stealthbox status --json
 [ "$(json "$work/status.out" 'data["console_password_set"]')" = True ] || fail "the console password was not saved"
 

@@ -9,7 +9,7 @@
 set -eu
 
 export HOME=/home/tester
-export STEALTHBOX_TARBALL_URL=file:///source/app.tar.gz
+export STEALTHBOX_TARBALL_URL=file:///test/source/app.tar.gz
 export STEALTHBOX_BIN_DIR="$HOME/.local/bin"
 work=$(mktemp -d)
 
@@ -21,7 +21,7 @@ fail() {
 echo "--- without consent"
 before=$(find "$HOME" -mindepth 1 | sort | tr '\n' ' ')
 code=0
-sh /source/install.sh --json > "$work/refused.out" 2> "$work/refused.err" || code=$?
+sh /test/source/install.sh --json > "$work/refused.out" 2> "$work/refused.err" || code=$?
 [ "$code" = 3 ] || fail "the installer exited $code without consent, wanted 3"
 grep -q '^STEALTHBOX_NEEDS: docker$' "$work/refused.err" || fail "no STEALTHBOX_NEEDS: docker line"
 after=$(find "$HOME" -mindepth 1 | sort | tr '\n' ' ')
@@ -34,7 +34,7 @@ code=0
 while :; do
   tries=$((tries + 1))
   [ "$tries" -le 40 ] || fail "Docker was not installed after 40 runs"
-  STEALTHBOX_INSTALL_DOCKER=yes sh /source/install.sh --json > "$work/consented.out" 2> "$work/consented.err" || code=$?
+  STEALTHBOX_INSTALL_DOCKER=yes sh /test/source/install.sh --json > "$work/consented.out" 2> "$work/consented.err" || code=$?
   state=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("state", ""))' "$work/consented.out" 2> /dev/null || true)
   [ "$state" = installing ] || break
   sleep 10
