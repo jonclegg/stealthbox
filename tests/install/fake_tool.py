@@ -132,10 +132,14 @@ def uname(arguments):
 
 
 def identity(arguments):
-    if arguments == ["-u"] and "FAKE_ID_U" in os.environ:
-        print(os.environ["FAKE_ID_U"])
-        return
-    sys.stdout.write(subprocess.run(["/usr/bin/id", *arguments], capture_output=True, text=True).stdout)
+    """Whoever the scripts run as is never the real user: root would skip every sudo call the tests look for."""
+    user_id = os.environ["FAKE_ID_U"]
+    if arguments == ["-u"]:
+        print(user_id)
+    elif arguments == ["-un"]:
+        print("root" if user_id == "0" else "tester")
+    else:
+        sys.exit(f"the fake id answers only -u and -un, not {arguments}")
 
 
 def sudo(arguments):

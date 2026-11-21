@@ -198,6 +198,7 @@ def launcher_fields(tmp_path):
     sandbox.publish_release()
     found = set()
     ready = sandbox.installer("--json")
+    assert ready.code == 0, f"the installer failed, so there is no launcher to ask:\n{ready.stdout}\n{ready.stderr}"
     found |= paths(ready.json())
     (sandbox.state / "images.json").unlink()
     sandbox.script(docker={"pull": {"sleep": 3}})

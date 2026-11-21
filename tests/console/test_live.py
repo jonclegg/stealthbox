@@ -5,6 +5,7 @@ real browser."""
 from __future__ import annotations
 
 import socket
+import sys
 
 import pytest
 from patchright.sync_api import expect
@@ -128,15 +129,20 @@ def test_ctrl_v_on_the_view_pastes_what_this_computer_copied(console, server, sc
     page = console.sign_in("task-live")
     expect(page.locator("#view-tag")).to_have_text("You have control")
     page.locator("#view canvas").click()
+    console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
+    page.evaluate("navigator.clipboard.writeText('from my clipboard')", isolated_context=False)
     # The press itself stays here; the browser's paste event carries the text.
     page.keyboard.down("Control")
     page.keyboard.press("v")
     page.keyboard.up("Control")
-    page.locator("#view canvas").evaluate("""canvas => {
-        const data = new DataTransfer();
-        data.setData('text/plain', 'from my clipboard');
-        canvas.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-    }""")
+    if sys.platform == "darwin":
+        # Chromium on a Mac pastes with Command, so Control+V fires no paste event there. On Linux it
+        # fires one by itself, carrying the clipboard written above (an earlier test's text without it).
+        page.locator("#view canvas").evaluate("""canvas => {
+            const data = new DataTransfer();
+            data.setData('text/plain', 'from my clipboard');
+            canvas.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        }""")
     assert screen.wait_for(screen.clipboard) == ["from my clipboard"]
     assert (True, 0x76) not in screen.keys()[:2], "the V reached the remote before the text did"
 

@@ -283,8 +283,14 @@ def test_i_two_devices_press_done_at_once(devices, server):
     second.page.get_by_role("button", name="Done, carry on").dispatch_event("click")
     for device in (first, second):
         expect(device.page.locator("#task-state")).to_have_text("Working")
-    notes = [device.page.locator("#task-note").text_content() for device in (first, second)]
     told = "This was already answered from the console on another device: “I’m done, carry on”."
+    # The losing device's page shows Working as soon as its poll sees the winner's answer, which can
+    # be before its own refused press comes back with the note, so the notes get a moment to settle.
+    for _ in range(100):
+        notes = [device.page.locator("#task-note").text_content() for device in (first, second)]
+        if sorted(notes) == ["", told]:
+            break
+        first.page.wait_for_timeout(50)
     assert sorted(notes) == ["", told], notes
     answers = [entry for entry in server.entries("task-sign-in") if entry["kind"] == "message" and entry.get("answers")]
     assert len(answers) == 1

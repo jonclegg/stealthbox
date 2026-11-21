@@ -17,10 +17,11 @@ import pytest
 REPOSITORY = Path(__file__).resolve().parents[2]
 FAKE_TOOL = Path(__file__).with_name("fake_tool.py")
 
-# What the scripts run besides the fakes. A tool left out of here is a tool "not installed".
+# What the scripts run besides the fakes. A tool left out of here is a tool "not installed". gzip is here
+# because GNU tar runs it as a separate program to unpack a .tar.gz (BSD tar on a Mac reads gzip itself).
 REAL_TOOLS = ["sh", "awk", "sed", "grep", "cat", "tr", "date", "sleep", "mkdir", "rm", "mv", "cp", "ln", "chmod",
               "cut", "head", "tail", "readlink", "dirname", "basename", "mktemp", "tar", "kill", "wc", "touch",
-              "env", "sort", "uniq", "tee", "ls", "find", "stat"]
+              "env", "sort", "uniq", "tee", "ls", "find", "stat", "gzip"]
 FAKED_TOOLS = ["docker", "curl", "uname", "id", "sudo", "sw_vers", "systemctl", "usermod", "setfacl", "brew", "open",
                "apt-get", "dnf", "service"]
 # Set STEALTHBOX_TEST_SHELL=/bin/dash (a full path) to run the scripts under another POSIX shell.
@@ -79,7 +80,7 @@ class Sandbox:
             "HOME": str(self.home), "PATH": f"{self.fake_bin}:{self.base_bin}", "FAKE_STATE": str(self.state),
             "STEALTHBOX_APPLICATIONS_DIR": str(self.applications), "STEALTHBOX_BIN_DIR": str(self.bin_dir),
             "STEALTHBOX_DRM_DIR": str(self.drm), "STEALTHBOX_BREW_DIRS": str(self.root / "no-brew-here"), "STEALTHBOX_POLL_SECONDS": "0.05", "STEALTHBOX_TICK_SECONDS": "0.01",
-            "STEALTHBOX_START_SECONDS": "20", "STEALTHBOX_COMMAND_SECONDS": "10", "LANG": "C",
+            "FAKE_ID_U": "1000", "STEALTHBOX_START_SECONDS": "20", "STEALTHBOX_COMMAND_SECONDS": "10", "LANG": "C",
         }
         self.scenario = {}
 
