@@ -217,7 +217,7 @@ def test_smoke_waits_for_a_run_that_is_going(run, api):
 
 
 def test_smoke_missing_a_site_exits_1(run, api):
-    api.smoke.results = [{"site": "a.com", "reached": True, "screenshot": "/s/a.jpg", "error": None},
+    api.smoke.results = [{"site": "a.com", "reached": True, "screenshot": "smoke/1/a.jpg", "error": None},
                          {"site": "b.com", "reached": False, "screenshot": None, "error": "blocked by a bot check"}]
     result = run("smoke", "a.com", "b.com", "--json")
     assert result.code == 1

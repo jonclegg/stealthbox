@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from pathlib import PurePosixPath
 
+import pytest
+
 from stealthbox import data as data_module
 from stealthbox.data import Data, write_private
 
@@ -27,3 +29,10 @@ def test_what_a_caller_opens_is_handed_to_the_data_folders_owner_and_nothing_els
     given.clear()
     data.hand_to_owner(PurePosixPath("tasks", "t2", "files"))
     assert given == [(f"{root}/tasks", owner.st_uid, owner.st_gid)] and not (data.root / "tasks" / "t2").exists()
+
+
+def test_only_a_path_inside_the_data_folder_is_handed_over(tmp_path):
+    data = Data(tmp_path / "data")
+    for outside in ("/", "/s/a.jpg", "smoke/../../etc"):
+        with pytest.raises(ValueError):
+            data.hand_to_owner(PurePosixPath(outside))

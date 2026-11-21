@@ -75,6 +75,8 @@ class Data:
         home, and the owner could open neither the folders (0700, root's) nor the files (first
         run in a container); Docker Desktop and OrbStack make them the owner's already. The
         rest of the data folder stays the box's."""
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError(f"{relative} is not a path inside the data folder")
         owner = self.root.stat()
         path = self.root
         for part in relative.parts:

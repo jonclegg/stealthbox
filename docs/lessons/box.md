@@ -32,7 +32,7 @@ hold the box to it. Three arguments were left out on purpose and only those
 | Measure | Where | Answers | Test |
 |---|---|---|---|
 | Button held 60-140 ms (xdotool's own click: 1 ms) | `input.py BUTTON_HOLD_SECONDS` | a vendor challenged every run that clicked that way | `test_a_click_moves_first_and_holds_the_button`, `test_button_holds_spread_over_60_to_140_ms` |
-| Key held 70-170 ms as planned (xdotool's: 0-11 ms); a page sees that plus 12-14 ms for each key command from the key's down to its up, 100-285 ms when typing fluently (see Running the image) | `input.py KEY_HOLD_SECONDS` | as above | `test_a_key_combination_is_held`, `test_typing_holds_each_key_and_shift_around_the_shifted_one`; in the image `test_typing_keeps_every_key_with_human_holds_and_overlaps` (bounds from the plan and the per-command delay; not yet run in the image) |
+| Key held 70-170 ms as planned (xdotool's: 0-11 ms); a page sees that plus 12-14 ms for each key command from the key's down to its up, 100-285 ms when typing fluently (see Running the image) | `input.py KEY_HOLD_SECONDS` | as above | `test_a_key_combination_is_held`, `test_typing_holds_each_key_and_shift_around_the_shifted_one`; in the image `test_typing_keeps_every_key_with_human_holds_and_overlaps` (passes in the image) |
 | One typing timeline: down-to-down gaps log-normal around `delay_ms` (sigma 0.35, at least 35 ms), +0.10-0.35 s after a space 30 % of the time, keys overlapping (a person: 27 of 28 keys pressed while another was down) | `input.py::typing` | keys pressed one at a time never overlap | `test_typing_gaps_follow_the_typists_pace`, `test_fluent_typing_overlaps_keys` |
 | Shift pressed 40-110 ms ahead, released 10-40 ms before the next unshifted key, held across a run (xdotool: within 0-2 ms) | `input.py::typing` | no hand does 0-2 ms | `test_shift_is_held_across_a_run_of_shifted_keys` |
 | A key is not pressed again while down | `input.py::typing` | X drops the press ("Hello" typed "Helo") | `test_a_key_held_down_is_not_pressed_again_until_released` |
@@ -102,7 +102,7 @@ hold the box to it. Three arguments were left out on purpose and only those
 | X locks of a previous container removed | `supervisor.py::clear_previous_run`, `displays.py::remove_stale_locks` | every launch died with "Missing X server" | `test_a_previous_containers_leftovers_are_cleared`, `test_stale_x_locks_are_removed` |
 | Display polled until it answers, then openbox | `displays.py::start` | openbox before X never retried; `--start-maximized` a silent no-op | in the image `test_a_task_browser_runs_on_its_own_display_with_its_own_rfb_server` (passes in the image) |
 | Xwayland `-ac` on a GPU | `displays.py::start_gpu_x_server` | rootful Xwayland refused the API ("Authorization required") | none (needs a GPU host) |
-| The API restarted whenever it exits, under faulthandler | `supervisor.py` | it once aborted in native code and the box stayed up without it | `test_the_box_starts_in_order_restarts_the_api_and_stops_browsers_last`; in the image `test_the_api_starts_again_when_it_dies` (fails until `python -m stealthbox.api` exists) |
+| The API restarted whenever it exits, under faulthandler | `supervisor.py` | it once aborted in native code and the box stayed up without it | `test_the_box_starts_in_order_restarts_the_api_and_stops_browsers_last`; in the image `test_the_api_starts_again_when_it_dies` (passes in the image) |
 | Browsers outlive a control server restart and are taken up again | `browsers.py::adopt`, `processes.py` | | `TestTakingBrowsersUp`; in the image `test_the_main_browser_survives_a_control_server_restart` (passes in the image) |
 | tini as PID 1 | `box/Dockerfile` | 455 crashpad zombies after a day | `test_the_image_has_what_the_box_runs` |
 | /dev/shm 2 GB, memory ceiling 6 GB / 14 GB with swap | `box/compose.yml` | tabs crashed with 64 MB; a laptop filled RAM and swap, Chrome hung for hours | `test_it_runs_beside_an_older_stealthbox` |
@@ -111,9 +111,10 @@ hold the box to it. Three arguments were left out on purpose and only those
 
 ## Running the image
 
-What the first build and run taught (2026-11-20, an a cloud host host without a GPU, the `linux`
-host kind, `stealthbox2:test`). The box tests ran inside it with
-`python3 -m pytest -p no:cacheprovider -m box /tmp/box-tests`: 15 of 19 pass.
+What the first builds and runs taught (2026-11-20 and 21, an a cloud host host without a GPU, the
+`linux` host kind, `stealthbox2:test`, started with `bin/stealthbox start`). The box tests run
+inside it with `python3 -m pytest -p no:cacheprovider -m box /tmp/box-tests`: all 23 pass,
+except that the first click right after the box starts can fail (below).
 
 | Learned | Where | Test |
 |---|---|---|
@@ -123,8 +124,32 @@ host kind, `stealthbox2:test`). The box tests ran inside it with
 | Root in the box has no CAP_SYS_PTRACE (Docker drops it): Chrome's `/proc/<pid>/environ` and fd links are "Permission denied" to root, and to the browser's uid with root's groups (the kernel compares gids too). Read them as user and group `browser` | `tests/box/test_processes.py` | `test_chromes_proc_entries_are_read_as_the_browser_user_and_group` |
 | The core reads descriptor 3 to its end and closes it; the number is reused (seen: `/opt/fury/icudtl.dat`). That the config is on no disk is checked by no `/tmp/fury-config-*` left and no fd naming one | `box/launcher.py::hand_over` | `test_chrome_runs_as_the_browser_user_without_the_boxs_settings` |
 | A key let go after Shift names itself unshifted (`!` goes down, `1` comes up): key events are paired by `code` | `tests/box/test_input.py` | `test_typing_keeps_every_key_with_human_holds_and_overlaps` |
-| xdotool 3.20160805's `keydown` and `keyup` wait their default `--delay` (12 ms) after each event, also in a `xdotool -` script: five downs then five ups 0 ms apart arrived 13 ms apart (with `--delay 0`: under 1 ms). In a typing timeline the key's own down and every command between it and its up add ~13 ms to its hold, so a page saw holds of 100-285 ms where `typing` plans 70-170 ms. Stealthbox 1 sends the same commands, so a site sees what it saw before, and the input code is kept as it is: the test pins what a page sees, each hold within the plan's range plus 12-14 ms per key command from its down to its up (the commands counted from the page's own events). Replaying 3,000 typing timelines through that model of xdotool, every hold fell inside those bounds and the longest was 319 ms. Clicks are unaffected (`mousedown`/`mouseup`: a planned 60-140 ms hold measured 118 ms) | `box/input.py::typing`, `run_script` | `test_typing_keeps_every_key_with_human_holds_and_overlaps` (rewritten to these bounds; not yet run in the image) |
-| Start-up: `compose up` to the control server's `/ready` 24 s on a first start (Widevine 4.10.3112.0 fetched, GeoIP downloaded), 10 s with both kept in the volumes; the seed survives `down`/`up` with the profile volume | `supervisor.py` | `test_the_box_is_ready_and_says_so` (fails until the API exists: `<run>/ready` waits for it) |
+| xdotool 3.20160805's `keydown` and `keyup` wait their default `--delay` (12 ms) after each event, also in a `xdotool -` script: five downs then five ups 0 ms apart arrived 13 ms apart (with `--delay 0`: under 1 ms). In a typing timeline the key's own down and every command between it and its up add ~13 ms to its hold, so a page saw holds of 100-285 ms where `typing` plans 70-170 ms. Stealthbox 1 sends the same commands, so a site sees what it saw before, and the input code is kept as it is: the test pins what a page sees, each hold within the plan's range plus 12-14 ms per key command from its down to its up (the commands counted from the page's own events). Replaying 3,000 typing timelines through that model of xdotool, every hold fell inside those bounds and the longest was 319 ms. Clicks are unaffected (`mousedown`/`mouseup`: a planned 60-140 ms hold measured 118 ms) | `box/input.py::typing`, `run_script` | `test_typing_keeps_every_key_with_human_holds_and_overlaps` (passes in the image with these bounds, 2026-11-21) |
+| Start-up: `stealthbox start` to ready 25 s on a first start (Widevine fetched, GeoIP downloaded, new volumes), 20-26 s when an update recreates the container, 1.1 s on a running box; `docker restart` to `<run>/ready` 9.5 s; the seed survives `down`/`up` with the profile volume | `supervisor.py` | `test_the_box_is_ready_and_says_so` (passes in the image) |
 | Chrome logs dozens of `dbus/bus.cc` "Failed to connect to the bus" lines at start: the box runs no D-Bus. Chrome starts and serves CDP regardless | the core | none |
 | `/json/list` rewrites `webSocketDebuggerUrl` only; `devtoolsFrontendUrl` still names Chrome's own 127.0.0.1:51xx, as Stealthbox 1's did | `cdp.py::rewrite_socket_urls` | none |
+| `docker cp tests/box <box>:/tmp/box-tests` into a box that already has the folder copies it to `/tmp/box-tests/box`, and pytest keeps running the old files: remove the folder first | `tests/box/conftest.py` | none |
+| Start the box with the launcher, not `docker compose up` by hand: by hand, `STEALTHBOX_DATA_DIR` is unset and compose mounts `${HOME}/.stealthbox2/data`, which Docker creates as root | `bin/stealthbox` | `test_start_brings_the_box_up_and_says_it_is_ready` |
+| A loaded page reaches the display a moment after `goto` returns; the surface tests start once the events page's target shows in a screenshot | `tests/box/test_surface.py` | `test_the_screenshot_is_the_page_at_css_pixels` |
+| Chrome answers `Browser.setWindowBounds` before the window has its new size: a test that shrinks a window waits for the page's innerWidth to drop | `tests/box/test_surface.py` | `test_a_window_shrunk_below_the_minimum_is_maximized_again` |
+| **Left as it is (input):** the first `/input` click after the box starts, sent as a move then an immediate press (`{"type": "click", "x", "y"}`, as `examples/drive_it_yourself.py` sends), lost its `mousedown` in the main browser in 5 of 6 fresh starts: the page saw one `mousemove`, then `mouseup` and no `click`. With a move a second earlier it arrived whole; every later click did, and a new task browser's first click did. The steps are Stealthbox 1's (`mousemove`, `mousedown`, `mouseup` in one `xdotool -` script); the agent's own clicks move along a path and settle first | `box/input.py::xdotool_steps` | `test_a_click_lands_on_its_element_held_like_a_finger` fails when it is the first input after a start |
+| The console's live view against a real box (a headless Fury in a throwaway container on the host's network): signed in, started a task, Take over, the live view showed the task browser's display (the events page's target on the canvas), a click and "hello box" typed into it reached the page as trusted events, Hand back. `docs/images/console/real-box-*.jpg` | `console/live.js`, `api/handlers/viewer.py` | none in CI: run by hand |
 
+What a page observes (2026-11-21, `linux` host kind, direct egress from the a cloud host host, read in
+the page's own world), the same in the main browser and in a task browser:
+
+| | |
+|---|---|
+| User agent | `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36` |
+| platform, vendor | `Linux x86_64`, `Google Inc.` |
+| Client hints | brands `Not:A-Brand/8, Chromium/156, Google Chrome/156`; full versions 156.0.8078.47; platform `Linux`, platformVersion empty, architecture `x86`, bitness 64, formFactors `["Desktop"]`, mobile false, model empty, wow64 false |
+| webdriver, cdc globals | false, none |
+| Screen, available area | 1920x1080, depth 24; available 0,25 1920x1055 (the 25 px top panel) |
+| Window | outer 1920x1055, inner 1920x968, screenX/Y 0,25, devicePixelRatio 1 |
+| Timezone, languages | `America/New_York` (the exit IP placed by ipinfo, country-only in GeoLite2), offset 300; `en-US`, `["en-US", "en"]` |
+| Cores, memory, touch | 12 (the host's), deviceMemory 32, maxTouchPoints 0 |
+| WebGL | `Google Inc. (Intel)`, `ANGLE (Intel, Mesa Intel(R) HD Graphics 520 (SKL GT2), OpenGL 4.6)`; WebGL2 MAX_SAMPLES 16 |
+| Fonts (of 18 probed) | present: Ubuntu, Ubuntu Mono, DejaVu Sans, Liberation Sans, Liberation Sans Narrow, Noto Sans, Noto Color Emoji, Noto Sans CJK JP, Arial, Helvetica, Times New Roman, Courier New, Arimo; absent: Droid Sans Fallback (Latin text), Selawik, Segoe UI, WenQuanYi Zen Hei, Cantarell |
+| Plugins | the five PDF viewers; pdfViewerEnabled true |
+| Focus, visibility | hasFocus true, visible |
+| Audio, voices, HEVC | 48000 Hz; 19 voices; HEVC `probably` |
