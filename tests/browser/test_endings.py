@@ -168,6 +168,22 @@ def test_pause_holds_the_run_and_it_looks_again_when_handed_back(harness):
     assert TAKEN_OVER in harness.requests[1].text and TAKEN_OVER not in outcome.remembered
 
 
+@pytest.mark.parametrize("answer", [{"action": "remember", "text": "the kettle is $39"}, {"action": "fly"},
+                                    {"action": "click", "x": 9000, "y": 9000}])
+def test_the_watchdog_never_closes_the_tab_the_user_has_taken_over(harness, answer):
+    """However the step before ended, a takeover longer than the watchdog's limit leaves the
+    owner's tab alone: the watchdog watches only the agent's own browser calls."""
+    page = harness.open("/shop/")
+
+    def take_over(request):
+        harness.controls.paused = True
+        threading.Timer(2.5, lambda: setattr(harness.controls, "paused", False)).start()
+        return answer
+    outcome = harness.run(take_over, reply(), watchdog_seconds=1)
+    assert outcome.kind == DONE and not page.is_closed()
+    assert not any("stopped answering" in did for did in harness.did())
+
+
 def test_cancel_ends_the_run_after_the_step_in_progress(harness):
     harness.open("/shop/")
 

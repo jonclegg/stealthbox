@@ -23,7 +23,7 @@ from patchright.sync_api import TimeoutError as PlaywrightTimeout
 from stealthbox.agent import images, input, search, secrets, selects
 from stealthbox.agent.page import (
     URL_SHOWN, Scan, Tabs, Watchdog, Watcher, address_refusal, cdp, facts, focused_field, page_url, read_page, script,
-    site_of,
+    site_of, target_id,
 )
 from stealthbox.agent.progress import Taken
 from stealthbox.agent.types import Cursor
@@ -329,6 +329,7 @@ def open_site(run: Run, decision: Decision) -> str:
         # The hook may move the task to a browser on the site's way out (its egress).
         run.watchdog.disarm()
         run.page, note = run.job.enter_site(site, run.page)
+        run.watchdog.arm(target_id(run.page))
         run.watcher.watch(run.page.context)
         run.job.surface.use(run.page)
     run.entered = site

@@ -333,7 +333,7 @@ itself.
 All in `config.py`: 12 steps in a row with no change on the page ends the run `stuck`;
 400 steps a message; a stronger model for one step when stuck, never two in a row, at most
 8 a message; a cost cap a message; 3 model failures in a row; a 120-second watchdog on
-every browser call. The no-progress check runs before the model call, not after.
+every browser call of the agent's (never while the user has taken over). The no-progress check runs before the model call, not after.
 
 ### Secrets
 

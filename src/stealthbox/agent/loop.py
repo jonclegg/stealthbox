@@ -120,7 +120,8 @@ def _steps(run: Run) -> Outcome:
     troubles = 0
     for index in range(job.config.step_cap):
         if job.controls.paused:
-            # The user is driving the browser. Hold here, then look again.
+            # The user is driving the browser. Hold here, then look again. The watchdog is
+            # disarmed after every step, so it never closes the tab the user is in.
             while job.controls.paused and not job.controls.cancelled:
                 time.sleep(PAUSED_POLL_SECONDS)
             notices.append(TAKEN_OVER)
@@ -135,11 +136,14 @@ def _steps(run: Run) -> Outcome:
             # navigated under a call: the next step replaces the tab or looks again. When even
             # that keeps failing the browser itself is gone: a run went round this 400 times
             # in 3 minutes (16.11.2026).
-            run.watchdog.disarm()
             troubles += 1
             if troubles >= job.config.dead_tabs_in_a_row:
                 return _outcome(run, FAILED, f"The browser stopped answering: {_first_line(error)}", BROWSER)
             continue
+        finally:
+            # Armed only while the step works the browser: whatever way it ended, not while
+            # the loop waits on a takeover or the run is over.
+            run.watchdog.disarm()
         troubles = 0
         if ending is not None:
             return ending
@@ -300,7 +304,6 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
         # Two sites were lost this way: the same click 20 times over.
         did += REPEATED
     seconds["action"] = round(time.time() - action_started, 1)
-    run.watchdog.disarm()
     downloads_started = time.time()
     lines = _after_action(run, decision)
     seconds["downloads"] = round(time.time() - downloads_started, 1)
