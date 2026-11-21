@@ -57,6 +57,7 @@ class Config:
     # starts later is saved after the next step. Waiting after every step cost a second each.
     download_start_seconds: float = 1.0
     select_settle_seconds: float = 2.0       # a custom list's smooth scroll stopping
+    scroll_start_seconds: float = 1.0        # a wheel turn's smooth scroll starting, before "did not move"
     custom_select_scrolls: int = 20          # a year list from 1900 is about 13 screens of rows
     native_select_rounds: int = 3
     search_url: str = "https://www.bing.com/"

@@ -1,0 +1,30 @@
+<!doctype html><title>Lesson 1</title>
+<!-- A training course's video that must finish before Next unlocks, and that stops itself
+     part way on a "check yourself" card until Play is pressed again. Its clock shows
+     tenths of a second, so a playing video changes the screen. -->
+<style>body{font-family:sans-serif} #screen{width:480px; height:200px; background:#111; color:#fff; font-size:40px; padding:20px; box-sizing:border-box}</style>
+<div id="screen"><span id="clock">0.0</span> / 2.0 s <div id="card" style="font-size:18px"></div></div>
+<button id="play" style="width:120px; height:40px">Play</button>
+<button id="next" disabled style="width:120px; height:40px">Next</button>
+<script>
+  let time = 0, timer = null, stopped = false;
+  const clock = document.getElementById('clock'), card = document.getElementById('card');
+  document.getElementById('play').onclick = () => {
+    if (timer) return;
+    card.textContent = '';
+    timer = setInterval(() => {
+      time = Math.round((time + 0.1) * 10) / 10;
+      clock.textContent = time.toFixed(1);
+      if (time === 1 && !stopped) {
+        stopped = true; clearInterval(timer); timer = null;
+        card.textContent = 'Check yourself: press Play to carry on';
+      }
+      if (time >= 2) {
+        clearInterval(timer); timer = null;
+        document.getElementById('next').disabled = false;
+        card.textContent = 'Finished';
+      }
+    }, 100);
+  };
+  document.getElementById('next').onclick = () => { document.title = 'Lesson 2'; document.body.innerHTML = '<h1>Lesson 2</h1>'; };
+</script>

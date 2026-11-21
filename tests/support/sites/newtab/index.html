@@ -1,0 +1,8 @@
+<!doctype html><title>Portal</title>
+<h1>Portal</h1>
+<p><a id="tab" href="/newtab/opened.html" target="_blank" style="display:inline-block; padding:10px; border:1px solid">Open the course in a new tab</a></p>
+<p><button id="later" style="width:220px; height:40px">Open the player in a moment</button></p>
+<script>
+  // A window that opens a moment after the click, later than the click waits for.
+  document.getElementById('later').onclick = () => setTimeout(() => open('/newtab/player.html', '_blank', 'popup,width=900,height=700'), 1800);
+</script>

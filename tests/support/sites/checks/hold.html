@@ -1,0 +1,20 @@
+<!doctype html><title>Access to this page has been denied</title>
+<!-- a vendor's press-and-hold: its #vendor-captcha wrapper is 100 px tall, the button in a
+     52 px frame along its top (a shop's, 20.10.2026), so the wrapper's centre is the
+     button's bottom edge. Held long enough, it passes; with ?reject it never does, as a
+     check refusing the browser. -->
+<body style="font-family:sans-serif">
+<h1>Before we continue...</h1>
+<p>Press &amp; Hold to confirm you are a human (and not a bot).</p>
+<div id="vendor-captcha" style="width:310px; height:100px">
+  <iframe id="frame" style="width:306px; height:52px; border:0; display:block"></iframe>
+</div>
+<p id="state"></p>
+<script>
+  document.getElementById('frame').src = '/checks/hold-button.html' + location.search;
+  addEventListener('message', (event) => {
+    if (event.data === 'passed') location.href = '/checks/passed.html';
+    else document.getElementById('state').textContent = event.data;
+  });
+</script>
+</body>

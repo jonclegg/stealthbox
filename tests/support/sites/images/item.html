@@ -1,0 +1,11 @@
+<!doctype html><title>Car for sale</title>
+<!-- A listing: a gallery of photos (one lazily loaded, one at several sizes), thumbnails too
+     small to keep, a blurred placeholder, and a "similar cars" carousel further down. -->
+<h1>2019 Hatchback</h1>
+<div id="gallery" style="display:flex; gap:8px; flex-wrap:wrap; width:900px">
+  <img src="/images/photo-1.jpg?w=800" srcset="/images/photo-1.jpg?w=400 400w, /images/photo-1.jpg?w=1200 1200w" width="400" height="300">
+  <img src="/images/photo-2.jpg?w=800" width="200" height="150">
+  <img data-src="/images/photo-3.jpg?w=800" src="/images/photo-3.jpg?w=120" width="200" height="150">
+  <img src="/images/photo-4.jpg?w=1024&blur=10" width="200" height="150">
+</div>
+<div id="similar" style="margin-top:900px"><h2>Similar cars</h2><img src="/images/photo-9.jpg?w=800" width="200"><img src="/images/photo-8.jpg?w=800" width="200"><img src="/images/photo-7.jpg?w=800" width="200"></div>

@@ -27,6 +27,7 @@ CONSENT_BUTTONS = (("#bnp_btn_accept", None), ("button", "Accept"))
 CHALLENGE_WORDS = "One last step"
 CHECKBOX_POLL_MS = 500
 RESULTS_POLL_MS = 1000
+NAVIGATION_POLL_MS = 100
 
 
 def _first_visible(page: Page, choices: tuple) -> dict | None:
@@ -68,12 +69,18 @@ def search(run: Run, query: str) -> str:
     run.send(input.typing(query))
     run.pause(input.SEARCH_AFTER_TYPING)
     button = _first_visible(page, SEARCH_BUTTONS)
+    front_page = page_url(page)
     if button is None:
         # One of Bing's layouts has no search button at all (#search_icon and the labelled
         # button absent, #sb_form_go display:none); Enter submits.
         run.send(input.key("Enter"))
     else:
         _click_box(run, button)
+    # The input goes through the box, so Patchright cannot wait for the navigation it starts:
+    # wait for the address to change, then for the results page.
+    deadline = time.monotonic() + config.load_seconds
+    while page_url(page) == front_page and time.monotonic() < deadline:
+        page.wait_for_timeout(NAVIGATION_POLL_MS)
     page.wait_for_load_state("domcontentloaded")
     run.pause(input.AFTER_NAVIGATION)
     cleared = _clear_challenge(run)

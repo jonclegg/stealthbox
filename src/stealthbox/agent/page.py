@@ -282,14 +282,17 @@ class Watcher:
         for context in self.contexts:
             context.remove_listener("page", self._watch_page)
         for page in self.pages:
-            page.remove_listener("download", self.downloads.append)
+            page.remove_listener("download", self._download)
             page.remove_listener("dialog", self._dialog)
         self.contexts, self.pages = [], []
 
     def _watch_page(self, page: Page) -> None:
-        page.on("download", self.downloads.append)
+        page.on("download", self._download)
         page.on("dialog", self._dialog)
         self.pages.append(page)
+
+    def _download(self, download: Download) -> None:
+        self.downloads.append(download)
 
     def _dialog(self, dialog: Dialog) -> None:
         message = " ".join(dialog.message.split())[:200]

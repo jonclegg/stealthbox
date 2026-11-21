@@ -32,6 +32,7 @@ if TYPE_CHECKING:  # the Job is built in loop.py, which runs these actions
 STATUSES = ("done", "needs_user", "needs_input", "failed")
 HOLD_MS = 8000
 SCROLL_PIXELS = 600
+SCROLL_POLL_MS = 100
 # Given as the action, these are kept for the model instead: 33 of 8,279 steps (to
 # 17.11.2026) named one as the action, and each was lost as a wait.
 KEPT_ASIDE = ("remember", "note")
@@ -246,6 +247,10 @@ def scroll(run: Run, decision: Decision) -> str:
     before = run.page.evaluate(script("view_signature"))
     run.send(input.wheel(amount, run.platform))
     run.pause(input.AFTER_SCROLL)
+    # A wheel turn scrolls smoothly, a moment after it arrives.
+    deadline = time.monotonic() + run.job.config.scroll_start_seconds
+    while run.page.evaluate(script("view_signature")) == before and time.monotonic() < deadline:
+        run.page.wait_for_timeout(SCROLL_POLL_MS)
     if run.page.evaluate(script("view_signature")) == before:
         # The wheel goes to whatever is under the pointer, and a carousel there can swallow it.
         return f"scroll {amount}: the page did not move; `press` Home, End, PageUp or PageDown instead"
