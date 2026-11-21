@@ -191,7 +191,9 @@ def page_url(page: Page) -> str:
 
 
 def facts(page: Page) -> dict:
-    """{width, height, ratio, platform, visibility, now}: the viewport and what input needs."""
+    """{width, height, ratio, platform, visibility, now, today}: the viewport, what input needs
+    and the browser's local date as [year, month, day]. Read in Patchright's isolated world
+    (its evaluate's default), so the page sees none of it."""
     return page.evaluate(script("page_facts"))
 
 

@@ -6,12 +6,16 @@ every frame for its box made one scan take 47 s.
 
 from __future__ import annotations
 
+import datetime
 import time
+import zoneinfo
 
 import pytest
 
 from stealthbox.agent.page import element_at, focused_element, scan, screen_frames
 from stealthbox.config import Config
+from tests.support.page_surface import PageSurface
+from tests.support.scripted_model import reply
 from tests.support.sites_server import CHECK_KINDS
 
 
@@ -113,3 +117,36 @@ def test_elements_are_found_through_shadow_roots_and_cross_origin_frames(page, s
     page.goto(sites.base + "/signup/")
     shadow = page.locator("#shadow-password").bounding_box()
     assert element_at(page, shadow["x"] + 10, shadow["y"] + 10).evaluate("element => element.id") == "shadow-password"
+
+
+def far_timezone() -> tuple[str, datetime.date]:
+    """A timezone whose date now is not this machine's, and that date: of the two farthest
+    apart, 25 hours, at least one is a day off whatever the machine's own zone."""
+    here = datetime.datetime.now().date()
+    for name in ("Pacific/Kiritimati", "Pacific/Pago_Pago"):
+        there = datetime.datetime.now(zoneinfo.ZoneInfo(name)).date()
+        if there != here:
+            return name, there
+    raise AssertionError("no timezone has another date than this machine's")
+
+
+def test_the_model_is_told_the_date_the_browser_shows(browser, sites, harness):
+    """A site's calendar shows the browser's date, whose timezone is the exit address's, not
+    the machine's: "two weeks from today" counts from that date."""
+    name, there = far_timezone()
+    context = browser.new_context(viewport={"width": 1280, "height": 720}, timezone_id=name)
+    try:
+        harness.page = context.new_page()
+        harness.surface = PageSurface(harness.page)
+        page = harness.open("/shop/")
+        # The page's own Date, as a site that watches for scripts would wrap it: the date is
+        # read in the helper world, which never calls it.
+        page.evaluate("""() => { for (const name of ['getFullYear', 'getMonth', 'getDate']) {
+            const original = Date.prototype[name];
+            Date.prototype[name] = function () { window.dateRead = true; return original.call(this); };
+        } }""", isolated_context=False)
+        harness.run(reply(), message="Book one night two weeks from today")
+        assert page.evaluate("() => window.dateRead === undefined", isolated_context=False)
+    finally:
+        context.close()
+    assert f"Today is {there.strftime('%A %d %B %Y')}." in harness.requests[0].text

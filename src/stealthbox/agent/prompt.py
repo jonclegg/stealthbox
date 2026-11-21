@@ -31,7 +31,7 @@ class Situation:
 
     message: str
     sender: str                         # CALLER or USER
-    today: str                          # the box's date, as words: "Saturday 21 November 2026"
+    today: str                          # the browser's date, as words: "Saturday 21 November 2026"
     conversation: list[dict]            # the task's log entries before this message
     notebook: str                       # Notebook.context_for the site the page is on
     memory: list[str]                   # remembered on earlier messages, then this one's, then notices
