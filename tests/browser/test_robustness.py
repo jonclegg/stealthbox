@@ -84,9 +84,14 @@ def test_a_dialog_that_opens_while_the_user_has_taken_over_is_theirs_to_answer(h
         harness.controls.paused = True
 
         def answer():
+            # The click comes some time after the model's answer (a second on a slow Linux runner), so the
+            # person answers once the dialog is there, never on a clock.
+            deadline = time.monotonic() + 20
+            while not person.dialog_open() and time.monotonic() < deadline:
+                time.sleep(0.05)
             answered.append(person.answer_dialog(accept=False))
             harness.controls.paused = False
-        threading.Timer(1.0, answer).start()
+        threading.Thread(target=answer).start()
         return click(hint(request, text="Delete the draft"))
     with Person(harness.browser.cdp_url, "/dialogs/") as person:
         outcome = harness.run(take_over_as_it_clicks, reply())

@@ -51,8 +51,10 @@ def test_a_task_finishes_with_an_answer_and_a_saved_file(stack):
     saved = stack.data.task(task["id"]) / "files" / "downloads" / "report.csv"
     assert saved.read_text().startswith("date,total")
     assert stack.box.opened == [(f"s_{task['id']}", {})]
-    # It worked while it ran, and was let rest once done.
-    assert stack.box.browsers[f"s_{task['id']}"].awake[-2:] == [True, False]
+    # It worked while it ran, and was let rest once done: the pool's browser thread says so a moment
+    # after the task's last answer, which a loaded Linux runner shows.
+    awake = stack.box.browsers[f"s_{task['id']}"].awake
+    until(lambda: awake[-2:] == [True, False], what="the box told to let the browser rest")
     # What the site it entered showed, for the box's egress table, with the API token.
     [report] = stack.box.reports
     assert (report["site"], report["egress"], report["observation"]["title"]) == ("localhost", "direct", "Reports")
