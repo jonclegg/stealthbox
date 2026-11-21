@@ -81,9 +81,10 @@ def fake_cloudflared(folder: Path, lines: tuple[str, ...] = CLOUDFLARED_OUTPUT) 
     script = folder / "cloudflared"
     script.write_text(f"""#!{sys.executable}
 import sys, time
+# Written first: a test reads it as soon as the address is out.
+open(__file__ + ".arguments", "a").write(" ".join(sys.argv[1:]) + "\\n")
 for line in {list(lines)!r}:
     print(line, file=sys.stderr, flush=True)
-open(__file__ + ".arguments", "a").write(" ".join(sys.argv[1:]) + "\\n")
 time.sleep(60)
 """)
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
