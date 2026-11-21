@@ -10,6 +10,7 @@ from aiohttp import WSMsgType, web
 
 from stealthbox.api.context import Context
 from stealthbox.api.http import ApiError, context_of, reply
+from stealthbox.tasks.store import Refused
 
 READ_BYTES = 65536
 
@@ -25,7 +26,9 @@ def no_screen() -> ApiError:
 async def view_task(request: web.Request) -> web.StreamResponse:
     context = context_of(request)
     task_id = request.match_info["id"]
-    context.store.state(task_id)
+    if context.store.state(task_id).closed:
+        # It gave its browser up: a view would open one nobody's task needs.
+        raise Refused(f"task {task_id} is closed")
     # noVNC asks for the `binary` subprotocol, and a browser drops a connection whose server
     # does not pick one of those it offered.
     socket = web.WebSocketResponse(protocols=("binary",))

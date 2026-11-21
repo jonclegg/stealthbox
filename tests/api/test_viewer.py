@@ -138,6 +138,19 @@ async def test_a_screen_that_does_not_answer_is_502(api, bearer, device, pool, s
     assert ("viewer_closed", "task-one") in pool.calls, "a view that never opened is not counted as watching"
 
 
+async def test_a_closed_task_takes_no_viewer(api, bearer, device, pool, store, echo_server):
+    pool.viewer_socket = echo_server.path
+    await put(api, bearer)
+    store.result("task-one", 2, "done", None, "$5", [], 0.0, None)
+    assert (await api.post("/v1/tasks/task-one/close", headers=bearer)).status == 200
+    with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
+        await api.ws_connect("/viewer/task-one", headers=device)
+    assert refused.value.status == 409
+    probe = await api.get("/viewer/task-one", headers=device)
+    assert probe.status == 409 and (await probe.json())["error"] == "task task-one is closed"
+    assert ("viewer", "task-one") not in pool.calls and echo_server.received == []
+
+
 async def test_an_unknown_task_has_no_viewer(api, device):
     with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
         await api.ws_connect("/viewer/nothing-here", headers=device)

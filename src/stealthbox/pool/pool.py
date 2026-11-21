@@ -153,11 +153,13 @@ class TaskPool:
 
     def viewer(self, task_id: str) -> str | None:
         """The unix socket the task's screen is served on; the browser is opened first if the task has
-        none. Counts a watcher until `viewer_closed`. Blocks while the browser opens: the
-        API calls it off its event loop."""
+        none, unless the task is closed. Counts a watcher until `viewer_closed`. Blocks while
+        the browser opens: the API calls it off its event loop."""
         key = session_key(task_id)
         use = self._memory_use()
         with self.lock:
+            if self.store.state(task_id).closed:
+                return None  # it gave its browser up
             self.viewers[key] = self.viewers.get(key, 0) + 1
             self.last_used[key] = self.clock()
             browser = self.browsers.get(key)

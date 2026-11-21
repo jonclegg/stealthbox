@@ -159,12 +159,18 @@ class TaskStore:
             return self._log(task_id).state()
 
     def close(self, task_id: str, sender: str) -> State:
+        """Close the task: it leaves the lists and gives up its browser. A question nobody
+        answered is withdrawn, as a stop withdraws it, or the task would wait forever."""
         with self.changed:
             state = self._log(task_id).state()
             if state.state == WORKING:
                 raise Refused("stop the task before closing it")
-            if not state.closed:
-                self._append(task_id, "closed", sender)
+            if state.closed:
+                return state
+            if state.state == WAITING:
+                self._append(task_id, "result", SYSTEM, message=state.waiting.message, outcome=CANCELLED, why=None,
+                             text="Closed while it was waiting.", files=[], cost_usd=0.0)
+            self._append(task_id, "closed", sender)
             return self._log(task_id).state()
 
     # What the pool reports

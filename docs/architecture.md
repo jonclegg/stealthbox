@@ -113,7 +113,7 @@ nowhere else.** Entries carry `seq` (1, 2, 3 ... within the task), `time` (secon
 | `stop` | caller, user | |
 | `paused`, `resumed` | user | |
 | `note` | system | `text` (the task's browser closed, a restart); `left_out` when it quotes what was taken out of a caller's message, which the model is never shown |
-| `closed` | caller, user | the task leaves the lists and gives up its browser |
+| `closed` | caller, user | the task leaves the lists and gives up its browser; a question nobody answered is withdrawn first (a `cancelled` `result` from `system`), and a closed task takes no live view |
 
 `site` is known as soon as a run starts on a message that names one (the pool opens the
 browser on that site's way out), and is then the site the browser was on when the run

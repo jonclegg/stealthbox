@@ -268,6 +268,16 @@ def test_a_view_of_a_task_with_no_browser_opens_one(world):
     assert world.browser("task-one").items[0] == OPEN
 
 
+def test_a_closed_task_gets_no_browser_for_a_view(world):
+    """A view asked for as the task closed must not open a browser for it."""
+    world.task("task-one", "stopped")
+    world.store.close("task-one", USER)
+    world.pool.close("task-one")
+    world.browser("task-one").finish_closing()
+    assert world.pool.viewer("task-one") is None
+    assert session_key("task-one") not in world.pool.browsers and not world.pool.watched(session_key("task-one"))
+
+
 def test_a_view_with_no_room_for_a_browser_is_refused_at_once(world):
     world.task("task-one")
     world.task("task-two")

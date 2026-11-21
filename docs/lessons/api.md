@@ -85,6 +85,7 @@ Each rule says why it exists and which test guards it. Tests are in `tests/api/`
 | A message is from the `user` when the console sends it and the `caller` when the token does | The model must be able to tell who said what | `test_who_sent_a_message_is_the_user_for_the_console_and_the_caller_for_the_token` |
 | After a restart a cut-off run is failed `interrupted`, nothing restarts, and a question stays open | Half a checkout run twice is worse than one stopped | `test_a_restart_ends_the_run_it_cut_off_and_keeps_open_questions` |
 | A step the agent is still writing is left for the next read | A last line with no newline is a write in progress | `test_a_step_still_being_written_is_left_for_the_next_read` |
+| Closing a waiting task withdraws its question (a cancelled result); a closed task takes no viewer (409) and the pool opens it no browser | A closed task waited forever, and a view opened a browser for it | `test_closing_a_waiting_task_withdraws_its_question`, `test_a_closed_task_takes_no_viewer`, `test_a_closed_task_gets_no_browser_for_a_view` |
 
 ## Files
 

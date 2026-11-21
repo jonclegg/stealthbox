@@ -252,6 +252,17 @@ def test_a_closed_task_leaves_the_list_and_takes_no_messages(store):
         store.message("task-one", "message-2", "Again", CALLER)
 
 
+def test_closing_a_waiting_task_withdraws_its_question(store):
+    store.create("task-one", "Find the price", CALLER)
+    store.started("task-one", 2, None)
+    store.question("task-one", 2, USER, "Sign in, please", "http://127.0.0.1:8423/console#task-one", 0.01, None)
+    assert store.state("task-one").state == WAITING
+    state = store.close("task-one", CALLER)
+    assert state.closed and state.state == STOPPED and state.waiting is None
+    assert state.result.outcome == CANCELLED and state.result.text == "Closed while it was waiting."
+    assert [entry["kind"] for entry in store.entries("task-one")][-2:] == ["result", "closed"]
+
+
 def test_a_working_task_must_be_stopped_before_it_is_closed(store):
     store.create("task-one", "Find the price", CALLER)
     with pytest.raises(Refused, match="stop the task"):
