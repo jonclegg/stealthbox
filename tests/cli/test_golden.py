@@ -30,7 +30,7 @@ GOLDEN = {
         '  shoes.png',
         '  notes/price.txt',
         '',
-        'Next: The answer is in task.result.text. The saved files are listed in task.result.files, in the folder task.files_folder on this computer. To follow up run `stealthbox chat --task golden-done "<message>"`; when you are finished run `stealthbox close golden-done`.',
+        'Next: The answer is in task.result.text. The saved files are listed in task.result.files, in the folder task.files_folder on this computer. To follow up run `stealthbox chat --task golden-done --message-id <new-message-id> "<message>"`; when you are finished run `stealthbox close golden-done`.',
     ),
     ('task', 'golden-wait'): (
         'Task golden-wait',
@@ -58,7 +58,7 @@ GOLDEN = {
         'Question for the caller:',
         '  Which size do you want?',
         '',
-        'Next: Ask the owner the question in task.waiting.text and send their answer with `stealthbox chat --task golden-ask "<answer>"`.',
+        'Next: Ask the owner the question in task.waiting.text and send their answer with `stealthbox chat --task golden-ask --message-id <new-message-id> "<answer>"`.',
     ),
     ('task', 'golden-fail'): (
         'Task golden-fail',
@@ -96,7 +96,7 @@ GOLDEN = {
         'Question for the caller:',
         '  Which size?',
         '',
-        'Next: Ask the owner the question in task.waiting.text and send their answer with `stealthbox chat --task golden-multi "<answer>"`.',
+        'Next: Ask the owner the question in task.waiting.text and send their answer with `stealthbox chat --task golden-multi --message-id <new-message-id> "<answer>"`.',
     ),
     ('tasks',): (
         'ID                                    STATE      SITE                  FIRST MESSAGE                                     WHEN',

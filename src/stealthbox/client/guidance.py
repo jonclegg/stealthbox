@@ -32,14 +32,19 @@ FAILURE_ADVICE = {
     "cost_cap": "The task reached the most money one message may cost: reword it once as a smaller goal, do not "
                 "loop, and if it fails again tell the owner.",
     "model": "The model could not be reached, or its key is wrong or out of credit: run `stealthbox key`, give the "
-             "owner the link it prints, then send the message again with `stealthbox chat --task {id} \"<message>\"`.",
-    "browser": "The browser stopped answering: send the message again once with "
-               "`stealthbox chat --task {id} \"<message>\"`, and if it fails again tell the owner.",
-    "interrupted": "A restart cut the run off: send the message again with "
-                   "`stealthbox chat --task {id} \"<message>\"`.",
-    "error": "Stealthbox hit a bug: send the message again once with `stealthbox chat --task {id} \"<message>\"`, "
-             "and if it fails again tell the owner the task id {id}.",
+             "owner the link it prints, then send the message again with {send}.",
+    "browser": "The browser stopped answering: send the message again once with {send}, and if it fails again tell "
+               "the owner.",
+    "interrupted": "A restart cut the run off: send the message again with {send}.",
+    "error": "Stealthbox hit a bug: send the message again once with {send}, and if it fails again tell the owner "
+             "the task id {id}.",
 }
+
+
+def send(identifier: str, what: str = "message") -> str:
+    """The command that sends a task a message. With an id of the bot's own it is safe to run
+    twice: a shell may stop it, and the same id and text again is a repeat."""
+    return f'`stealthbox chat --task {identifier} --message-id <new-message-id> "<{what}>"`'
 
 
 def task_next(task: dict) -> str:
@@ -67,7 +72,7 @@ def waiting(task: dict) -> str:
     question = task["waiting"]
     if question["for"] == "caller":
         return (f"Ask the owner the question in task.waiting.text and send their answer with "
-                f"`stealthbox chat --task {identifier} \"<answer>\"`.")
+                f"{send(identifier, 'answer')}.")
     if question["for"] != "user":
         raise ClientError(f"the Stealthbox API sent a question for someone this client does not know: "
                           f"{question['for']}")
@@ -90,21 +95,20 @@ def stopped(task: dict) -> str:
     identifier = task["id"]
     result = task["result"]
     if result is None:
-        return f"The task has no message yet: send one with `stealthbox chat --task {identifier} \"<message>\"`."
+        return f"The task has no message yet: send one with {send(identifier)}."
     if result["outcome"] == "done":
         files = (" The saved files are listed in task.result.files, in the folder task.files_folder on this computer."
                  if result["files"] else "")
-        return (f"The answer is in task.result.text.{files} To follow up run "
-                f"`stealthbox chat --task {identifier} \"<message>\"`; when you are finished run "
-                f"`stealthbox close {identifier}`.")
+        return (f"The answer is in task.result.text.{files} To follow up run {send(identifier)}; when you are "
+                f"finished run `stealthbox close {identifier}`.")
     if result["outcome"] == "cancelled":
         return (f"The task was stopped before it finished and nothing more will happen: to go on, send a message "
-                f"with `stealthbox chat --task {identifier} \"<message>\"`.")
+                f"with {send(identifier)}.")
     if result["outcome"] != "failed":
         raise ClientError(f"the Stealthbox API sent a task outcome this client does not know: {result['outcome']}")
     if result["why"] not in FAILURE_ADVICE:
         raise ClientError(f"the Stealthbox API sent a failure reason this client does not know: {result['why']}")
-    return FAILURE_ADVICE[result["why"]].format(id=identifier)
+    return FAILURE_ADVICE[result["why"]].format(id=identifier, send=send(identifier))
 
 
 def link_next(kind: str, url: str, secret_name: str, check_command: str, this_command: str) -> str:
