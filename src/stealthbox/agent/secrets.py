@@ -11,10 +11,12 @@ password, saves the login, and types it.
 from __future__ import annotations
 
 import dataclasses
+import re
 from typing import TYPE_CHECKING
 
 from stealthbox.agent import input
 from stealthbox.agent.page import describe_field, element_at, focused_element, focused_field, page_url, site_of
+from stealthbox.logins import LoginSaved
 from stealthbox.tasks.log import CALLER, USER
 
 if TYPE_CHECKING:  # the run's state is defined with the actions, which call in here
@@ -23,6 +25,10 @@ if TYPE_CHECKING:  # the run's state is defined with the actions, which call in 
 LOGIN_USERNAME = "{login.username}"
 LOGIN_PASSWORD = "{login.password}"
 LOGIN_NEW_PASSWORD = "{login.new_password}"
+# A username a person gave is one of these, whole: an email address, a handle, a word. The
+# dots and @ inside keep united.com one token, so "united" is not in it.
+USERNAME_TOKEN = re.compile(r"[\w.@+-]+")
+USERNAME_MIN_LENGTH = 3
 
 
 def types_into_password(run: Run, decision: Decision) -> bool:
@@ -38,8 +44,10 @@ def types_into_password(run: Run, decision: Decision) -> bool:
 def settle(run: Run, decision: Decision) -> Decision:
     """A `type` that signs in, settled before it runs: into a password field goes the saved
     password, whatever the model wrote; with no login saved, the run asks the user to save one."""
-    if decision.action != "type" or decision.text == LOGIN_NEW_PASSWORD:
+    if decision.action != "type":
         return decision
+    if decision.text == LOGIN_NEW_PASSWORD:
+        return _settle_new_password(run, decision)
     into_password = types_into_password(run, decision)
     if not into_password and decision.text not in (LOGIN_USERNAME, LOGIN_PASSWORD):
         return decision
@@ -80,13 +88,55 @@ def _type_login(run: Run, placeholder: str) -> str:
     return f"type {placeholder} (the {site} login saved in Stealthbox)"
 
 
+def named_in(messages: list[str], username: str) -> bool:
+    """Whether one of `messages` gives `username` whole, as a token of its own, and it is long
+    enough to be one: "a" or "den" is in nearly every message."""
+    if len(username) < USERNAME_MIN_LENGTH:
+        return False
+    wanted = username.lower()
+    return any(token.strip(".").lower() == wanted for message in messages for token in USERNAME_TOKEN.findall(message))
+
+
 def _asked_by_a_person(run: Run, username: str) -> bool:
     """Whether a message from the caller or the user names `username`: this message or an
     earlier one, so "I'm done, carry on" after a hand-off continues the sign-up the first
     message asked for. What Stealthbox said, or a page, does not count."""
     messages = [run.job.message] + [entry["text"] for entry in run.job.conversation
                                     if entry["kind"] == "message" and entry["from"] in (CALLER, USER)]
-    return any(username.lower() in message.lower() for message in messages)
+    return named_in(messages, username)
+
+
+def _new_login_site(run: Run, url: str) -> str:
+    """The site a new account's login is saved under: the one a sign-in there would look up (a
+    saved google.com covers accounts.google.com), else the site the run opened when the form is
+    on a subdomain of it (a login saved as identity.shop.example was not found by a sign-in that
+    starts on shop.example, 16.11.2026), else the page's own site."""
+    logins = run.job.logins
+    saved = logins.site_for(url)
+    if saved:
+        return saved
+    site = site_of(url)
+    if run.entered and site.endswith("." + run.entered):
+        return run.entered
+    return site
+
+
+def _settle_new_password(run: Run, decision: Decision) -> Decision:
+    """A new account a person asked for, where a login for another account is saved, goes to
+    the user: making it would put a new password in front of theirs. One nobody asked for is
+    refused when it is typed."""
+    username = (decision.username or "").strip()
+    if not username or not _asked_by_a_person(run, username):
+        return decision
+    site = _new_login_site(run, page_url(run.page))
+    saved = run.job.logins.get(site)
+    if saved is None or saved[0] == username:
+        return decision
+    text = (f"A login for another account on {site} is already saved in Stealthbox, so I did not make a new "
+            f"account there. To make one anyway, forget the saved login (Settings in the console, or "
+            f"`stealthbox forget-login {site}`) and tell me to carry on; otherwise tell me to sign in with it.")
+    return dataclasses.replace(decision, action="reply", status="needs_user", text=text,
+                               reason="a new account, and a login for another account is saved for the site")
 
 
 def _type_new_password(run: Run, username: str | None) -> str:
@@ -105,13 +155,8 @@ def _type_new_password(run: Run, username: str | None) -> str:
         "labelled" if focused[1]["labelledPassword"] else None
     if kind is None:
         return f"type {LOGIN_NEW_PASSWORD} refused: the password goes only into a password field"
-    url = page_url(run.page)
     logins = run.job.logins
-    site = logins.site_for(url) or site_of(url)
-    # Under the site the run opened when the form is on a subdomain of it: a login saved as
-    # identity.shop.example was not found by a sign-in that starts on shop.example (16.11.2026).
-    if not logins.site_for(url) and run.entered and site.endswith("." + run.entered):
-        site = run.entered
+    site = _new_login_site(run, page_url(run.page))
     key = (site, username)
     saved = logins.get(site)
     if kind == "labelled" and saved and saved[0] == username and key not in run.new_passwords:
@@ -119,7 +164,10 @@ def _type_new_password(run: Run, username: str | None) -> str:
         # the user's own, and it would show on screen.
         return (f"type {LOGIN_NEW_PASSWORD} refused: a login for {username} was saved before this "
                 f"message, and this field is not masked")
-    password, made = logins.new_password(site, username)
+    try:
+        password, made = logins.new_password(site, username)
+    except LoginSaved as error:
+        return f"type {LOGIN_NEW_PASSWORD} refused: {error}; ask the user"
     if made:
         run.new_passwords.add(key)
     run.send(input.typing(password))

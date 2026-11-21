@@ -8,7 +8,7 @@ import threading
 import pytest
 
 from stealthbox.data import Data
-from stealthbox.logins import Logins, LoginsError, strong_password
+from stealthbox.logins import LoginSaved, Logins, LoginsError, strong_password
 
 USERNAME = "owner@example.com"
 PASSWORD = "correct horse battery staple 42"
@@ -58,13 +58,16 @@ def test_a_login_is_found_by_the_site_a_page_is_on(logins):
     assert logins.site_for("about:blank") is None
 
 
-def test_a_second_account_on_a_site_keeps_the_first_ones_password(logins):
+def test_a_new_password_never_replaces_a_login_saved_for_another_account(logins):
     first, made = logins.new_password("tiktok.com", "tiktok@signup.example")
     assert made and logins.new_password("tiktok.com", "tiktok@signup.example") == (first, False)
-    second, _made = logins.new_password("tiktok.com", "tiktok2@signup.example")
-    assert second != first and logins.get("tiktok.com") == ("tiktok2@signup.example", second)
-    assert logins._read()["tiktok.com"]["previous"][0]["password"] == first
-    assert [login["site"] for login in logins.list()] == ["tiktok.com"]
+    with pytest.raises(LoginSaved, match="another account on tiktok.com"):
+        logins.new_password("tiktok.com", "tiktok2@signup.example")
+    logins.save("example.com", USERNAME, PASSWORD)
+    with pytest.raises(LoginSaved):
+        logins.new_password("example.com", "new@signup.example")
+    assert logins.get("tiktok.com") == ("tiktok@signup.example", first)
+    assert logins.get("example.com") == (USERNAME, PASSWORD)
 
 
 def test_saving_another_username_keeps_the_replaced_one(logins):

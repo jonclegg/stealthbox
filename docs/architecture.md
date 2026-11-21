@@ -331,7 +331,8 @@ every browser call. The no-progress check runs before the model call, not after.
 The model never sees a password. It types `{login.username}` and `{login.password}`, and
 Stealthbox types the saved values. Anything headed for a password field becomes the saved
 password, or an `ask_user` with a link to save one. A new account's password is made by
-Stealthbox, and only for an address the caller named. Payments are the user's:
+Stealthbox, only for a username a caller's or user's message gave whole, and never over a
+login saved for another account (the user is asked instead). Payments are the user's:
 the agent asks the user to pay in the console.
 
 ## The pool

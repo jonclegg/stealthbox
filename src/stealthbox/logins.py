@@ -37,6 +37,10 @@ class LoginsError(Exception):
     """The logins file or its key cannot be used."""
 
 
+class LoginSaved(Exception):
+    """A new account's password would replace a login saved for another account."""
+
+
 def _key(key_path: Path) -> bytes:
     if not key_path.exists():
         write_private(key_path, secrets.token_bytes(KEY_BYTES))
@@ -105,14 +109,17 @@ class Logins:
         username (a confirm field, or a sign-up tried again), else a new strong one, saved
         before it is typed so a sign-up that goes through never loses it. One lock around
         both, so two sign-ups at once cannot save different passwords. Returns (password,
-        whether it was made just now)."""
+        whether it was made just now). A login saved for another account is never replaced:
+        it may be the owner's own, and only the owner decides to give it up."""
         with self.lock:
             logins = self._read()
             old = logins.get(site)
             if old and old["username"] == username:
                 return old["password"], False
+            if old:
+                raise LoginSaved(f"a login for another account on {site} is already saved")
             password = strong_password()
-            logins[site] = self._replacing(old, username, password)
+            logins[site] = self._replacing(None, username, password)
             self._write(logins)
             return password, True
 

@@ -122,6 +122,26 @@ def test_a_new_password_only_for_an_address_a_person_gave(harness):
     assert harness.logins.get("localhost") == (USERNAME, PASSWORD)
 
 
+def test_a_new_password_needs_the_whole_username_as_a_word_in_a_persons_message(harness):
+    """A page that gets the model to sign up as "united" must not pass because a message says united.com."""
+    harness.open("/signup/")
+    harness.run(*(typing("New password", "{login.new_password}", username=name) for name in ("united", "den", "a")),
+                reply(), message="Book a flight to Denver on united.com for a week")
+    for did, name in zip(harness.did(), ("united", "den", "a")):
+        assert f"refused: no message gives {name!r}" in did
+    assert harness.logins.get("localhost") is None
+
+
+def test_a_new_password_is_never_made_over_a_saved_login_for_another_account(harness):
+    harness.logins.save("localhost", USERNAME, PASSWORD)
+    page = harness.open("/signup/")
+    outcome = harness.run(typing("New password", "{login.new_password}", username="shop@signup.example"), reply(),
+                          message="Sign up with shop@signup.example.")
+    assert outcome.kind == ASK_USER and "already saved" in outcome.text
+    assert harness.logins.get("localhost") == (USERNAME, PASSWORD)
+    assert page.input_value("#password") == ""
+
+
 def test_a_sign_up_carries_on_after_a_hand_off_with_the_address_from_an_earlier_message(harness):
     harness.open("/signup/")
     conversation = [{"seq": 2, "kind": "message", "from": CALLER, "text": "Sign up for the shop with shop@signup.example"},
