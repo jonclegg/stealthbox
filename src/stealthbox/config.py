@@ -115,6 +115,10 @@ class Config:
     # Sharing and one-time pages
     share_start_seconds: float = 30.0        # how long cloudflared gets to print its address
     share_stop_seconds: float = 5.0          # how long it gets to exit before it is killed
+    # The client's wait for POST /v1/share: longer than the API's start and stop together,
+    # so a client never gives up and retries while the first start still runs.
+    share_request_seconds: float = 45.0
+    client_request_seconds: float = 30.0     # the client's wait for any other request
     key_check_seconds: float = 20.0          # asking OpenRouter whether a pasted key is real
 
     @classmethod
@@ -134,6 +138,8 @@ class Config:
                 raise ConfigError(f"{name} must be at least 1")
         if self.longest_wait_seconds > 90:
             raise ConfigError("a wait longer than 90 seconds does not survive a Cloudflare tunnel")
+        if self.share_request_seconds <= self.share_start_seconds + self.share_stop_seconds:
+            raise ConfigError("the client's share request must outlast the API's share start and stop")
 
 
 def _read(variables: Mapping[str, tuple[str, object]], environment: Mapping[str, str]) -> dict[str, object]:

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from stealthbox.api.context import CONTEXT
+from stealthbox.config import Config, ConfigError
 from stealthbox.share import Share
 from tests.api.conftest import sign_in
 from tests.api.test_links import NEW_PASSWORD
@@ -50,6 +53,25 @@ async def test_starting_twice_runs_one_tunnel(api, bearer, share):
     second = await (await api.post("/v1/share", headers=bearer)).json()
     assert first == second and share.process is process
     assert len(arguments_of(share)) == 1
+
+
+async def test_two_starts_at_once_run_one_tunnel_and_unshare_stops_it(api, bearer, share):
+    """A bot that retries `stealthbox share` races itself: the second start waits for the
+    first and gets its address, and stopping leaves no tunnel running."""
+    first, second = await asyncio.gather(api.post("/v1/share", headers=bearer), api.post("/v1/share", headers=bearer))
+    assert (await first.json()) == (await second.json())
+    assert len(arguments_of(share)) == 1
+    process = share.process
+    stopped = await (await api.delete("/v1/share", headers=bearer)).json()
+    assert stopped == {"stopped": True} and process.returncode is not None and share.url is None
+
+
+def test_the_client_waits_longer_for_a_share_than_the_api_gives_cloudflared():
+    """Else a client gives up and retries while the first start is still going."""
+    config = Config(data_dir=Path("/nowhere"))
+    assert config.share_request_seconds > config.share_start_seconds + config.share_stop_seconds
+    with pytest.raises(ConfigError, match="share"):
+        Config(data_dir=Path("/nowhere"), share_request_seconds=30.0).check()
 
 
 async def test_stopping_the_share_ends_the_process_and_signs_out_the_devices_that_came_through_it(

@@ -25,6 +25,7 @@ class Context:
     api: Api
     longest_wait_seconds: float
     link_seconds: float
+    share_request_seconds: float
 
 
 def quoted(value: str) -> str:
@@ -124,7 +125,7 @@ def status(context: Context, arguments: argparse.Namespace) -> Result:
 
 
 def share(context: Context, arguments: argparse.Namespace) -> Result:
-    shared = context.api.post("/v1/share")
+    shared = context.api.post("/v1/share", timeout=context.share_request_seconds)
     url = shared["console_url"]
     if url is None:
         password_url = shared["password_url"]

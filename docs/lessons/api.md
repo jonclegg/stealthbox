@@ -100,6 +100,7 @@ Each rule says why it exists and which test guards it. Tests are in `tests/api/`
 |---|---|---|
 | The tunnel's address is read from cloudflared's output, never `api.trycloudflare.com` | That name is the service cloudflared asks, and appears in its error lines | `test_the_address_is_not_taken_from_cloudflareds_own_service_name` |
 | A share that died on its own is not reported | Its address is dead; links must fall back | `test_a_share_that_died_on_its_own_is_not_reported` |
+| One share start or stop at a time: a second start waits for the first and gets its address; the client waits for a share longer than the API's start and stop together (`share_request_seconds`) | Two starts at once ran two tunnels and `unshare` stopped one; the client's 30 s equalled cloudflared's 30 s, so a retrying bot raced itself | `test_two_starts_at_once_run_one_tunnel_and_unshare_stops_it`, `test_the_client_waits_longer_for_a_share_than_the_api_gives_cloudflared` |
 | The app stops the tunnel when it closes | A child process must not outlive the API | `test_closing_the_app_stops_the_tunnel` |
 | The viewer answers with the `binary` subprotocol | A browser drops a socket whose server picks none of the subprotocols it offered (noVNC offers `binary`) | `test_bytes_go_both_ways_between_the_browser_and_the_screen` |
 | The screen is connected before the socket is upgraded | A dead screen is then a JSON 502, not a socket that opens and closes | `test_a_screen_that_does_not_answer_is_502`, `test_a_task_with_no_browser_to_show_is_503` |

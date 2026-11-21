@@ -33,6 +33,9 @@ class Share:
         self.process: asyncio.subprocess.Process | None = None
         self.address: str | None = None
         self.draining: asyncio.Task | None = None
+        # One start or stop at a time: a second `stealthbox share` while the first waits on
+        # cloudflared gets the first's address, not a second tunnel that unshare never stops.
+        self.lock = asyncio.Lock()
 
     @property
     def url(self) -> str | None:
@@ -49,7 +52,11 @@ class Share:
         return f"{self.base_url()}/console#{task_id}"
 
     async def start(self) -> str:
-        """Start the tunnel, or return the one already running."""
+        """Start the tunnel, or return the one already running (or starting)."""
+        async with self.lock:
+            return await self._start()
+
+    async def _start(self) -> str:
         if self.url is not None:
             return self.url
         try:
@@ -75,12 +82,13 @@ class Share:
         return address
 
     async def stop(self) -> bool:
-        """Stop the tunnel. True if one was running."""
-        process, self.process, self.address = self.process, None, None
-        if process is None or process.returncode is not None:
-            return False
-        await self._end(process)
-        return True
+        """Stop the tunnel, after a start in progress. True if one was running."""
+        async with self.lock:
+            process, self.process, self.address = self.process, None, None
+            if process is None or process.returncode is not None:
+                return False
+            await self._end(process)
+            return True
 
     async def _read_address(self, process: asyncio.subprocess.Process) -> str:
         assert process.stdout is not None

@@ -68,8 +68,8 @@ def context_from(environ: Mapping[str, str]) -> Context:
         config = Config.from_environment(environ)
     except ConfigError as error:
         raise ClientError(str(error), "Run the command through the `stealthbox` launcher, which sets it up.") from error
-    api = Api(f"http://127.0.0.1:{config.api_port}", Path(config.data_dir) / "api-token")
-    return Context(api, config.longest_wait_seconds, config.link_seconds)
+    api = Api(f"http://127.0.0.1:{config.api_port}", Path(config.data_dir) / "api-token", config.client_request_seconds)
+    return Context(api, config.longest_wait_seconds, config.link_seconds, config.share_request_seconds)
 
 
 def execute(argv: list[str], environ: Mapping[str, str]) -> Result:

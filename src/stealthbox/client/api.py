@@ -10,14 +10,13 @@ from pathlib import Path
 
 from stealthbox.client.result import EXIT_OWNER, ClientError
 
-REQUEST_SECONDS = 30.0
 # The API's one status for "the owner has to do something first" (no model key, no console password).
 PRECONDITION_FAILED = 412
 UNAUTHORIZED = 401
 
 
 class Api:
-    def __init__(self, base_url: str, token_path: Path, request_seconds: float = REQUEST_SECONDS):
+    def __init__(self, base_url: str, token_path: Path, request_seconds: float):
         self.base_url = base_url
         self.token_path = token_path
         self.request_seconds = request_seconds
@@ -31,8 +30,8 @@ class Api:
     def put(self, path: str, body: dict) -> dict:
         return self.request("PUT", path, body, self.request_seconds)
 
-    def post(self, path: str, body: dict | None = None) -> dict:
-        return self.request("POST", path, body if body is not None else {}, self.request_seconds)
+    def post(self, path: str, body: dict | None = None, timeout: float | None = None) -> dict:
+        return self.request("POST", path, body if body is not None else {}, timeout or self.request_seconds)
 
     def delete(self, path: str) -> dict:
         return self.request("DELETE", path, None, self.request_seconds)
