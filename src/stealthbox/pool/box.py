@@ -83,9 +83,11 @@ class Box:
             return False
         return True
 
-    def open(self, key: str, site: str | None) -> Opened:
-        """Open a task's browser, or find it running; a new one on the egress `site` needs."""
-        answer = self._request("POST", f"/sessions/{key}/open", {"site": site} if site else {}, self.open_seconds)
+    def open(self, key: str, site: str | None, egress: str | None = None) -> Opened:
+        """Open a task's browser, or find it running: a new one on `egress`, else on the egress
+        `site` needs, else on the box's default. A running one on another egress is refused (409)."""
+        body = {"egress": egress} if egress else {"site": site} if site else {}
+        answer = self._request("POST", f"/sessions/{key}/open", body, self.open_seconds)
         return Opened(display=answer["display"], rfb_port=answer["rfb_port"], egress=answer["egress"])
 
     def close(self, key: str) -> bool:

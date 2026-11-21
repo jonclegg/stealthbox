@@ -40,6 +40,22 @@ def test_a_task_finishes_with_an_answer_and_a_saved_file(stack):
     assert stack.box.opened == [(f"s_{task['id']}", {})]
     # It worked while it ran, and was let rest once done.
     assert stack.box.browsers[f"s_{task['id']}"].awake[-2:] == [True, False]
+    # What the site it entered showed, for the box's egress table, with the API token.
+    [report] = stack.box.reports
+    assert (report["site"], report["egress"], report["observation"]["title"]) == ("localhost", "direct", "Reports")
+    assert report["observation"]["final_url"].endswith("/download/") and report["observation"]["worked"] is False
+
+
+def test_a_site_on_another_egress_moves_the_tasks_browser_there(stack):
+    stack.box.egress_table["localhost"] = "proxy"
+    task = stack.client("chat", f"download {nonce()}", "--wait", "60").json["task"]
+    assert task["result"]["files"] == ["downloads/report.csv"], stack.logs()[-3000:]
+    key = f"s_{task['id']}"
+    assert stack.box.opened == [(key, {}), (key, {"site": "localhost"})]
+    assert stack.box.browsers[key].egress == "proxy" and stack.box.closed == [key]
+    did = [step["did"] for step in stack.http("GET", f"/v1/tasks/{task['id']}/steps")[1]["steps"]]
+    assert any(line.startswith("[egress direct -> proxy: the test's table puts it on proxy] open ") for line in did)
+    assert stack.box.reports[0]["egress"] == "proxy"
 
 
 def test_a_task_that_needs_the_user_is_answered_from_the_console_and_carries_on(stack):

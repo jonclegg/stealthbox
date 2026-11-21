@@ -253,7 +253,7 @@ class TaskBrowser:
             self._round_trip()
         except PlaywrightError as error:
             logger.info("Browser %s's connection ended (%s); its next run connects again", self.key, first_line(error))
-            self.connection = None
+            self._drop_connection()
 
     def _round_trip(self) -> None:
         try:
@@ -262,6 +262,13 @@ class TaskBrowser:
             # Patchright's detach races its own bookkeeping when the browser drops the session
             # first ("list.remove(x): x not in list", 2026-11-14). The round trip was made.
             logger.info("Browser %s: %s", self.key, error)
+
+    def _drop_connection(self) -> None:
+        connection, self.connection = self.connection, None
+        try:
+            connection.close()
+        except PlaywrightError:
+            pass  # gone already: what dropping it means
 
     # Opening and connecting
 
@@ -273,7 +280,7 @@ class TaskBrowser:
             try:
                 self._round_trip()
             except PlaywrightError:
-                self.connection = None
+                self._drop_connection()
         if self.connection is None:
             self._open(site)
         context = self.connection.contexts[0]
@@ -313,9 +320,17 @@ class TaskBrowser:
 
     def _open_in_box(self, site: str | None) -> Opened:
         box = self.services.box
+        # Connecting again to a browser this one opened: on the egress it was opened on.
+        egress = self.box_browser.egress if self.box_browser is not None else None
         try:
-            return box.open(self.key, site)
+            return box.open(self.key, site, egress)
         except BoxError as error:
+            if error.status == 409:
+                # A browser of this task's from before a restart, on another egress than the
+                # message's site needs: a fresh one on the right egress replaces it.
+                logger.info("Browser %s runs on another egress; opening it again: %s", self.key, error)
+                box.close(self.key)
+                return box.open(self.key, site)
             if error.status != 503:
                 raise
             # The box is at its cap with browsers the pool does not hold: a run cut off by a
@@ -361,10 +376,7 @@ class TaskBrowser:
                 self.save_cookies()
             except BoxError as error:
                 logger.warning("Browser %s's cookies were not copied before it closed: %s", self.key, error)
-            try:
-                self.connection.close()
-            except PlaywrightError:
-                pass  # already gone; the box closes it below either way
+            self._drop_connection()
         try:
             box.close(self.key)
         except BoxError as error:
@@ -455,13 +467,10 @@ class TaskBrowser:
         logger.info("Browser %s moves from %s to %s for %s (%s)", self.key, before, choice["egress"], site,
                     choice["reason"])
         self.save_cookies()
-        try:
-            self.connection.close()
-        except PlaywrightError:
-            pass  # already gone; it is closed in the box next either way
-        self.connection = None
+        self._drop_connection()
         box.close(self.key)
         self.page = None
+        self.box_browser = None
         self._open(choice["site"])
         self.fresh = False  # a move within the run, which the step's note tells the model
         page = self.connect(None)

@@ -56,10 +56,6 @@ class Data:
         return self.folder("tasks")
 
     @property
-    def smoke(self) -> Path:
-        return self.folder("smoke")
-
-    @property
     def notes(self) -> Path:
         return self.folder("notes")
 

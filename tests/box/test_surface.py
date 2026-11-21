@@ -1,0 +1,78 @@
+"""The product's Surface in the image: the screenshot is the task browser's own display cropped
+to the page and scaled to CSS pixels, input lands where it is aimed, and a window that was
+minimized or shrunk is brought back before either. Unrun until the image runs it."""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Iterator
+
+import pytest
+from box_support import BOX
+from PIL import Image, ImageChops, ImageStat
+
+from stealthbox.agent.page import cdp
+from stealthbox.config import Config
+from stealthbox.pool.box import Box
+from stealthbox.pool.surface import ScreenSurface
+
+pytestmark = pytest.mark.box
+
+KEY = "s_surface-test"
+TARGET_COLOUR = (0x88, 0xAA, 0xBB)     # the events page's #target
+# JPEG at quality 85 on both sides, and the display's own colour handling.
+MOST_DIFFERENCE = 12
+
+
+@pytest.fixture
+def surface(playwright, site, tmp_path) -> Iterator[ScreenSurface]:
+    config = Config(data_dir=tmp_path)
+    box = Box(BOX, tmp_path / "api-token", config.box_call_seconds, config.browser_open_seconds,
+              config.box_ready_seconds)
+    opened = box.open(KEY, None)
+    browser = playwright.chromium.connect_over_cdp(box.cdp_url(KEY))
+    page = browser.contexts[0].pages[0]
+    page.goto(site)
+    page.bring_to_front()
+    yield ScreenSurface(box, lambda: opened.display, page, config)
+    browser.close()
+    box.close(KEY)
+
+
+def image(jpeg: bytes) -> Image.Image:
+    return Image.open(io.BytesIO(jpeg)).convert("RGB")
+
+
+def test_the_screenshot_is_the_page_at_css_pixels(surface):
+    shot = surface.screenshot()
+    width, height = surface.page.evaluate("[document.documentElement.clientWidth, innerHeight]")
+    assert (shot.width, shot.height) == (width, height)
+    taken = image(shot.jpeg)
+    assert all(abs(a - b) <= MOST_DIFFERENCE for a, b in zip(taken.getpixel((280, 180)), TARGET_COLOUR))
+    reference = image(surface.page.screenshot(type="jpeg", quality=85, scale="css"))
+    assert reference.size == taken.size
+    assert max(ImageStat.Stat(ImageChops.difference(reference, taken)).mean) <= MOST_DIFFERENCE
+
+
+def test_input_lands_where_it_is_aimed_and_the_cursor_is_the_real_one(surface):
+    cursor = surface.send([{"type": "click", "x": 280, "y": 180}])
+    assert abs(cursor.x - 280) <= 1 and abs(cursor.y - 180) <= 1
+    surface.page.wait_for_function("recorded.some((event) => event.type === 'click' && event.target === 'target')")
+    assert surface.cursor() == cursor
+
+
+def test_a_minimized_window_is_brought_back_first(surface):
+    window = cdp(surface.page, "Browser.getWindowForTarget")
+    cdp(surface.page, "Browser.setWindowBounds", {"windowId": window["windowId"], "bounds": {"windowState": "minimized"}})
+    shot = surface.screenshot()
+    assert cdp(surface.page, "Browser.getWindowForTarget")["bounds"]["windowState"] != "minimized"
+    assert all(abs(a - b) <= MOST_DIFFERENCE for a, b in zip(image(shot.jpeg).getpixel((280, 180)), TARGET_COLOUR))
+
+
+def test_a_window_shrunk_below_the_minimum_is_maximized_again(surface):
+    window = cdp(surface.page, "Browser.getWindowForTarget")
+    cdp(surface.page, "Browser.setWindowBounds", {"windowId": window["windowId"], "bounds": {"windowState": "normal"}})
+    cdp(surface.page, "Browser.setWindowBounds",
+        {"windowId": window["windowId"], "bounds": {"width": 400, "height": 300}})
+    shot = surface.screenshot()
+    assert shot.width >= surface.config.window_min_width and shot.height >= surface.config.window_min_height

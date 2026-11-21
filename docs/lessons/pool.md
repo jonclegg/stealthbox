@@ -1,0 +1,90 @@
+# The pool's lessons
+
+Every rule and number the pool (`src/stealthbox/pool/`), the smoke test and the API's
+assembly carry over from Stealthbox 1, with why each is there and the test that guards it.
+Unit tests are in `tests/unit/` (run by `pytest`), whole-stack tests in `tests/stack/` and
+browser-command tests in `tests/stack/test_box_client.py` (run with `pytest -m browser`),
+and tests marked `box` in `tests/box/` (inside the built image; unrun until then).
+
+## Workers
+
+| Rule | Why | Guarded by |
+|---|---|---|
+| A browser's worker thread is the only one that touches its Patchright objects; others only queue work and set a run's controls | Sync Patchright belongs to the thread that started it | every stack test; `test_stop_mid_run_ends_it_cancelled`, `test_a_run_started_while_its_task_is_taken_over_starts_held_and_is_handed_back` |
+| A worker that dies, or the pool's housekeeping, ends the whole process (`os._exit(1)`) so the supervisor restarts the API | 2026-11-14: a box queued runs for a day and ran none; the API still answered and the container looked healthy | `test_a_worker_that_dies_takes_the_whole_process_down`, `test_the_pools_housekeeping_dying_takes_the_whole_process_down` (both in a subprocess) |
+| A bug or a broken browser in one run ends that run (`failed`, `error` or `browser`), not the worker; the task's text never carries the exception | The worker must outlive one bad run; an error message can hold anything | `test_a_broken_browser_or_a_bug_ends_the_run_and_not_the_worker` |
+| An idle worker makes one Patchright round trip every `Config.browser_check_seconds` (3) | Sync Patchright reads the driver only during a call; an idle browser held 2.6 GB of events after a night | `test_a_task_carries_on_after_the_control_server_restarts` (the round trip is how a dropped connection is found) |
+| Patchright's `CDPSession.detach` raising `ValueError` is a round trip made, not a failure | It races its own bookkeeping when the browser drops the session first (2026-11-14) | none: not reproducible on demand |
+| The pool's lock is never held across a call to a browser or the box | The API calls in on its event loop and a worker calls back from its thread; neither may wait on the other's browser | every test in `test_pool.py` (a fake browser and box take the lock from another thread on each call; the fixture fails the test if it was held) |
+| A run is marked started only if its message is still open, checked and written under the store's lock; the run's controls exist before | A stop landing between the check and the start logged a run for a message that already had its result | `test_a_run_cannot_start_for_a_message_that_was_stopped_first`, `test_a_message_stopped_before_its_run_started_is_never_worked` |
+
+## Browsers, the cap and idle close
+
+| Rule | Why | Guarded by |
+|---|---|---|
+| A browser per task, at most `Config.task_browsers` (3) | Each task works at once, with its own screen and input | `test_two_tasks_work_at_once_in_browsers_of_their_own`, `test_a_task_gets_a_browser_of_its_own_and_its_messages_queue_in_it` |
+| At the cap a task waits; the least recently used idle task gives its browser up, and one closing is enough | Closing another would leave a place spare | `test_at_the_cap_a_task_waits_until_a_browser_closes`, `test_the_least_recently_used_idle_task_gives_its_browser_up`, `test_only_one_browser_closes_to_make_room`, `test_a_fourth_task_waits_for_a_browser_then_runs` |
+| Idle means stopped, nothing queued, and nobody watching; a task waiting on the user or the caller is never idle | Stealthbox 1's idle close took browsers from tasks waiting on the owner, though its own docs said otherwise: the person finishing a sign-in lost the page | `test_a_task_waiting_on_the_user_or_the_caller_keeps_its_browser`, `test_an_idle_tasks_browser_closes_but_one_waiting_on_the_user_does_not` |
+| Idle browsers close after `Config.idle_seconds` (1800), counted from the end of the last run or view | Memory; a run that took 40 minutes must not be closed the moment it ends | `test_an_idle_tasks_browser_closes_after_idle_seconds`, `test_a_run_counts_as_use_until_it_ends`, `test_a_watched_task_keeps_its_browser_until_the_view_ends_and_its_idle_time_passes` |
+| A task whose browser was closed is told, in a `note` logged before its next run, that it starts in a new tab; the box's new browser is recognised by having only blank tabs | The model must not act on pages it no longer has; logged first, it is in the conversation the model is shown | `test_a_run_in_a_browser_new_since_the_last_one_is_told_it_starts_in_a_new_tab`, `test_an_idle_tasks_browser_closes_but_one_waiting_on_the_user_does_not` |
+| A live view counts as a watcher until the view ends (`Pool.viewer_closed`); a view of a task with no browser opens one, and says at once when there is no room | A watched task keeps its browser; the console must not hang on a full box | `test_a_view_of_a_task_with_no_browser_opens_one`, `test_a_view_with_no_room_for_a_browser_is_refused_at_once`, `tests/api/test_viewer.py` |
+| The box's browser is held awake (`/sessions/<key>/awake`) while it works or is watched, let rest otherwise | A resting browser's front tabs freeze; the live view would show a frozen frame | `test_a_task_finishes_with_an_answer_and_a_saved_file` (awake, then let go) |
+| The Patchright connection is kept for the browser's whole life | The box closes a task browser no client is connected to after its unattended time | every stack test with two messages |
+| A connection that dropped (Chrome quit with its last tab, the control server restarted) is made again on the next run; the browser and its tab are taken up, not replaced | The box's browsers outlive a control server restart | `test_a_task_carries_on_after_the_control_server_restarts` |
+| At the box's own cap (503) the pool closes box browsers no task holds (left by a restart) and tries once more | The pool, not the box, decides what goes | none: needs a restart that leaves browsers open past the cap |
+| Before connecting, tabs that do not answer `Network.setCacheDisabled` in 5 s, or have no URL after 2 s, are closed | Patchright's connect waits on every page: one hung renderer stalled every connection for the rest of a site-test shard | `test_a_healthy_browser_has_no_tab_to_close_and_no_idle_worker` (the healthy case only) |
+| Idle service workers (no page or frame of their origin open) are stopped at each check | Patchright's debugger keeps them alive; 106 of them filled 10 GB and swap after a 274-site smoke test | `test_service_workers_are_checked_in_each_open_browser`, `test_a_healthy_browser_has_no_tab_to_close_and_no_idle_worker` |
+| A clean stop closes every task browser (cookies copied back) and leaves a run it cut off without a result, so the next start reads it failed, interrupted | A restart is not the user's stop; the log must not say `cancelled` | `test_shutdown_closes_every_browser_and_stops_their_runs`, `test_a_run_cut_off_by_a_clean_stop_is_left_for_the_restart_to_end`, `test_the_assembled_api_runs_with_the_products_parts` |
+
+## Memory
+
+| Rule | Why | Guarded by |
+|---|---|---|
+| In use is the cgroup's `memory.current` less `inactive_file`, plus `memory.swap.current`, over `memory.max` | What the kernel cannot simply drop, and what it swapped out | `test_the_memory_guard_reads_the_cgroup_and_is_off_without_a_limit` |
+| No new browser above `Config.memory_no_new_browser` (0.70); above `Config.memory_close_one` (0.85), or above the first while a task waits, one idle browser closes per check (`Config.pool_check_seconds`, 10) | Tabs CDP clients left open filled a laptop's RAM and swap; the kernel killed processes host-wide and Chrome hung for three hours | `test_no_new_browser_opens_above_the_no_new_browser_mark`, `test_above_the_close_one_mark_one_idle_browser_closes_each_check`, `test_between_the_marks_an_idle_browser_closes_only_while_a_task_waits` |
+| With no limit (`memory.max` is `max`, or no cgroup at all) the guard is off, decided once at start and logged | Stealthbox 1 refused to start without a limit; a laptop run without Docker has none | `test_the_memory_guard_reads_the_cgroup_and_is_off_without_a_limit` |
+
+## Cookies
+
+| Rule | Why | Guarded by |
+|---|---|---|
+| Cookies a task browser set or changed are copied to the main browser when a run ends and when it closes; deleted ones are not | A sign-in made in one task is there for the next | `test_a_sign_in_made_in_one_task_is_there_in_the_next`, `test_cookies_go_from_a_task_browser_to_the_main_one` |
+| A new task browser gets the main browser's live cookies when it connects (new) | Its profile is a copy of the main one's on disk, and Chrome writes cookies to disk on a timer: a sign-in a moment ago may not be in the copy | `test_a_sign_in_made_in_one_task_is_there_in_the_next` |
+| A session cookie stays one when copied (no expiry set) | Setting an expiry would keep a session past its browser | none |
+
+## Egress
+
+| Rule | Why | Guarded by |
+|---|---|---|
+| A new browser opens on the egress of the first site its message names (not a file name, not an e-mail address) | Otherwise it starts on the box's egress and reopens at its first `open` | `test_the_site_a_message_names_opens_its_browser_on_that_sites_egress` |
+| `open` asks the box's egress table; on another egress, cookies are copied back, the browser closes and opens again there, and the step's log line says so | The site, its bot-check vendor and the browser's timezone and WebRTC must all see one IP | none on this machine (the fake box keeps every site direct); the box's own `test_a_task_browser_keeps_its_egress` |
+| `close_tab` goes through the box by the browser's key | The watchdog calls it from its own thread while Patchright is stuck, and the key is the same after an egress switch | `test_a_tab_is_closed_from_the_browsers_side` |
+| At the end of a run still on the site `open` entered, the page's title, first 5000 characters, frame URLs, seconds since entering and whether a bot check showed there go to `/egress/report` with the API token; nothing runs in the frames | The table learns which way works; a challenge frame notices code evaluated in it | `test_the_egress_report_alone_carries_the_api_token_and_no_error_shows_it` (the call); the report from a run is unrun here |
+
+## The screen
+
+| Rule | Why | Guarded by |
+|---|---|---|
+| The screenshot is the X display, not CDP | Input is real X11 events; browser UI over the page (permission prompts, the restore bubble, open dropdowns) took clicks the model could not explain | `tests/box/test_surface.py` (unrun) |
+| Cropped to the viewport from the window's real bounds: border = (width x scale - innerWidth x zoom) / 2 within [-scale, 8 scale], flush with the window's bottom | A popup with no side frame put a 4 px guess 8 px off screen and every screenshot of it failed (17.11.2026) | `test_the_crop_is_the_viewport_where_the_window_puts_it` (pinned to Stealthbox 1's numbers), `test_a_window_wider_than_its_page_and_a_frame_is_refused`, `test_a_pinch_zoomed_page_is_refused` |
+| A whole-number scale is a block average (`reduce`), anything else LANCZOS; JPEG 85 | 6 ms against 95 ms at 2x (06.11.2026) | `test_a_whole_number_scale_averages_each_block_of_pixels`, `test_any_other_scale_is_resampled_and_the_same_size_is_left_alone` |
+| A hidden page is brought to the front; a minimized window is restored; a window under 800x500 (`Config.window_min_width`, `window_min_height`) is maximized again | A minimized Chrome took every click and key nowhere while CDP still drew the page; another CDP client shrank a run's viewport to 300x250 for seven minutes | `test_a_minimized_window_is_brought_back_first`, `test_a_window_shrunk_below_the_minimum_is_maximized_again` (unrun) |
+| Input goes to the box's `/input` for the tab in use; `cursor` is the box's real pointer | Every move starts from the real cursor | `test_input_goes_to_the_tab_and_answers_the_real_cursor`, `test_input_lands_where_it_is_aimed_and_the_cursor_is_the_real_one` (unrun) |
+
+## The smoke test
+
+| Rule | Why | Guarded by |
+|---|---|---|
+| Each site is entered at `https://<site>/`, a bot check on it worked by the agent for at most `Config.smoke_check_steps` (12), then screenshotted | It proves the install reaches sites the way a person would | `test_the_smoke_test_visits_each_site_and_screenshots_it` |
+| It runs in a task browser of its own, which closes when it is done | It must never share a tab or a screen with a task | `test_a_borrowed_browser_does_its_chore_then_closes`, `test_the_smoke_test_visits_each_site_and_screenshots_it` |
+| Every tab a visit opened is closed after it | Left open, they piled up until the browser ran out of memory | `test_the_smoke_test_visits_each_site_and_screenshots_it` (its browser closes clean) |
+| A site that fails is a result with its reason, never an error of the whole test | One bad site must not hide the others | `test_a_smoke_test_runs_in_a_browser_of_its_own_and_reports_each_site` |
+| No sites means the bot-check module's own list | | `test_no_sites_means_the_bot_check_modules_own` |
+
+## Starting the API
+
+| Rule | Why | Guarded by |
+|---|---|---|
+| The task store recovers before the app answers, and logs each task the restart cut off | Restarts are honest: nothing reruns by itself | `test_the_assembled_api_runs_with_the_products_parts`, `test_a_restart_ends_the_run_it_cut_off_keeps_an_open_question_and_carries_on` |
+| `access_log=None` | The access log would write `/link/<code>` paths | (the assembly; `docs/lessons/api.md`) |
+| The pool's status (which asks the box) is read off the event loop | A slow box must not stop every other request | `test_status_says_ready_once_the_box_is` |

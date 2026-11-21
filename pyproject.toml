@@ -33,7 +33,7 @@ testpaths = ["tests/unit", "tests/api", "tests/cli"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
-    "browser: needs a real Chromium (run with: pytest -m browser tests/browser tests/console)",
+    "browser: needs a real Chromium (run with: pytest -m browser tests/browser tests/console tests/stack)",
     "box: runs inside the built image",
 ]
 addopts = "-q -p no:cacheprovider"
