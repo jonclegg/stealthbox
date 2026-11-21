@@ -58,11 +58,13 @@ def box(server, tmp_path):
 
 def test_a_tasks_browser_is_opened_for_the_site_its_message_names(server, box):
     server.answers["/sessions/s_task-one/open"] = (200, {"session": "s_task-one", "display": ":100",
-                                                         "rfb_port": 5901, "egress": "proxy"})
-    assert box.open(session_key("task-one"), "shop.example") == Opened(display=":100", rfb_port=5901, egress="proxy")
+                                                         "rfb_socket": "/run/stealthbox/screens/100",
+                                                         "egress": "proxy"})
+    assert box.open(session_key("task-one"), "shop.example") == Opened(display=":100", rfb_socket="/run/stealthbox/screens/100",
+                                                                  egress="proxy")
     box.open("s_task-one", None)
     assert [request["body"] for request in server.requests] == [{"site": "shop.example"}, {}]
-    assert box.cdp_url("s_task-one") == f"{box.url}/sessions/s_task-one" and box.host == "127.0.0.1"
+    assert box.cdp_url("s_task-one") == f"{box.url}/sessions/s_task-one"
 
 
 def test_a_refusal_says_which_route_and_carries_its_status(server, box):

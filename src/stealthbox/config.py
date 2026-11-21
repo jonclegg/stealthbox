@@ -257,6 +257,11 @@ class BoxConfig:
     def egress_table_path(self) -> Path:
         return self.egress_table or self.data_dir / "egress-table.json"
 
+    @property
+    def screens_dir(self) -> Path:
+        """The displays' RFB sockets: root's alone (displays.py)."""
+        return self.run_dir / "screens"
+
 
 def _display_size(raw: str) -> str:
     if not re.fullmatch(r"[1-9]\d{2,4}x[1-9]\d{2,4}", raw):

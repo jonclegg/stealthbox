@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from pathlib import Path
+
+import aiohttp
 
 from tests.stack.conftest import nonce
 
@@ -216,3 +219,23 @@ def test_status_says_ready_once_the_box_is(make_stack):
     assert after.code == 0, after.out
     assert after.json["ready"] and after.json["browser"] == {"ready": True, "browsers": 0, "waiting": 0,
                                                               "memory": 0.0}
+
+
+def test_the_live_view_reaches_the_tasks_screen_on_its_unix_socket(stack):
+    """The box serves each screen on a unix socket; the pool hands its path to the API, which
+    bridges the console's WebSocket to it."""
+    task = stack.client("chat", f"download {nonce()}", "--wait", "60").json["task"]
+    device = stack.device()
+    status, probe = stack.http("GET", f"/viewer/{task['id']}", headers=device)
+    assert (status, probe) == (200, {"browser_open": True}), stack.logs()[-3000:]
+    screen = stack.box.browsers[f"s_{task['id']}"].rfb_socket
+    assert screen is not None and Path(screen).is_socket()
+
+    async def view() -> tuple[bytes, bytes]:
+        async with aiohttp.ClientSession() as http:
+            async with http.ws_connect(f"{stack.url}/viewer/{task['id']}", headers=device,
+                                       protocols=("binary",)) as socket:
+                greeting = (await socket.receive(timeout=10)).data
+                await socket.send_bytes(b"hello")
+                return greeting, (await socket.receive(timeout=10)).data
+    assert asyncio.run(view()) == (b"RFB 003.008\n", b"hello")

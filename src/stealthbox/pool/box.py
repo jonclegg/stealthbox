@@ -43,7 +43,7 @@ class BoxError(Exception):
 @dataclass(frozen=True)
 class Opened:
     display: str                 # the X display the browser draws on
-    rfb_port: int                # where its screen is served (RFB)
+    rfb_socket: str              # the unix socket its screen is served on (RFB), in the box
     egress: str                  # which way its traffic leaves, for its whole life
 
 
@@ -64,11 +64,6 @@ class Box:
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, name="box-commands", daemon=True).start()
 
-    @property
-    def host(self) -> str:
-        """Where the box's RFB servers listen: on the control server's host."""
-        return urllib.parse.urlsplit(self.url).hostname or "127.0.0.1"
-
     def cdp_url(self, key: str) -> str:
         """The address Patchright connects to a task's browser at."""
         return f"{self.url}/sessions/{key}"
@@ -88,7 +83,7 @@ class Box:
         `site` needs, else on the box's default. A running one on another egress is refused (409)."""
         body = {"egress": egress} if egress else {"site": site} if site else {}
         answer = self._request("POST", f"/sessions/{key}/open", body, self.open_seconds)
-        return Opened(display=answer["display"], rfb_port=answer["rfb_port"], egress=answer["egress"])
+        return Opened(display=answer["display"], rfb_socket=answer["rfb_socket"], egress=answer["egress"])
 
     def close(self, key: str) -> bool:
         return self._request("POST", f"/sessions/{key}/close", {}, self.open_seconds)["terminated"]

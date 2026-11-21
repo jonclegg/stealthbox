@@ -12,12 +12,14 @@ import pytest
 
 from stealthbox.box import browsers as browsers_module, cdp, displays, processes, resting
 from stealthbox.box.browsers import (
-    MAIN, PROFILE_COPY_SKIPS, Browser, Browsers, copy_profile, established_ports, persistent_seed,
+    MAIN, PROFILE_COPY_SKIPS, Browser, Browsers, connected_unix_sockets, copy_profile, persistent_seed,
 )
 from stealthbox.box.displays import Display
 from stealthbox.box.egress import Egress
 from stealthbox.config import BoxConfig
 from tests.support.box.fakes import FakeChrome, FakeLauncher, FakeProcess
+
+SCREENS = Path("/run/stealthbox/screens")
 
 
 @pytest.fixture
@@ -32,7 +34,7 @@ def pool(config, launcher=None):
 
 
 def browser(key="main", port=5100, display=99, idle=0.0, process=None):
-    found = Browser(key, process or FakeProcess(), port, Path("/tmp/x"), Display(display), "12345", "direct",
+    found = Browser(key, process or FakeProcess(), port, Path("/tmp/x"), Display(display, SCREENS / str(display)), "12345", "direct",
                     "203.0.113.10", "America/New_York", "en-US")
     found.last_active = time.monotonic() - idle
     return found
@@ -54,7 +56,7 @@ class TestSeeds:
             persistent_seed(tmp_path)
 
     async def test_the_configured_seed_wins_and_task_browsers_take_the_main_one(self, config, monkeypatch):
-        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds: Display(number))
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
         found = pool(BoxConfig(**{**config.__dict__, "fingerprint_seed": "my-seed_01"}))
         await found.main()
         await found.open_task("s_one", "direct")
@@ -94,10 +96,13 @@ def test_displays_are_the_lowest_free_numbers_above_the_main_one():
     assert displays.lowest_free(taken) == 101
 
 
-def test_each_display_has_its_own_rfb_port():
-    assert Display(99).rfb_port == 5900 and Display(101).rfb_port == 5902
-    assert displays.rfb_server_command(101) == ["x11vnc", "-display", ":101", "-forever", "-shared", "-nopw",
-                                                "-localhost", "-rfbport", "5902", "-quiet"]
+def test_each_display_serves_its_screen_on_a_unix_socket_of_its_own_and_no_port():
+    """A page in a browser in the box could reach a port on 127.0.0.1; it cannot enter
+    root's screens folder."""
+    assert displays.rfb_socket(SCREENS, 101) == SCREENS / "101"
+    assert displays.rfb_server_command(101, SCREENS / "101") == [
+        "x11vnc", "-display", ":101", "-forever", "-shared", "-nopw", "-unixsock", str(SCREENS / "101"),
+        "-rfbport", "0", "-quiet"]
     assert displays.x_server_command(100, "2880x1800") == ["Xvfb", ":100", "-screen", "0", "2880x1800x24",
                                                            "-nolisten", "tcp"]
 
@@ -145,7 +150,7 @@ class TestKeepUp:
 
     async def test_a_dead_task_browser_gives_back_its_display(self, config, monkeypatch):
         stopped = []
-        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds: Display(number))
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
         monkeypatch.setattr(displays, "stop", lambda display: stopped.append(display.number))
         found = pool(BoxConfig(**{**config.__dict__, "rest_check_seconds": 0.01}))
         task = await found.open_task("s_one", "direct")
@@ -191,7 +196,7 @@ class TestResting:
             return [f"tab-{port}"]
 
         monkeypatch.setattr(cdp, "freeze_front_tabs", freeze)
-        monkeypatch.setattr(resting, "established_ports", lambda: set())
+        monkeypatch.setattr(resting, "watched_screens", lambda: set())
         await resting.rest_idle_browsers(found)
         assert frozen == [5100] and idle.frozen == ["tab-5100"] and not recent.frozen and not held.frozen
         await resting.rest_idle_browsers(found)
@@ -239,7 +244,7 @@ class TestResting:
         monkeypatch.setattr(cdp, "freeze_front_tabs", freeze)
         monkeypatch.setattr(cdp, "set_lifecycle_state", set_state)
         monkeypatch.setattr(resting, "show_windows", show)
-        monkeypatch.setattr(resting, "established_ports", lambda: set())
+        monkeypatch.setattr(resting, "watched_screens", lambda: set())
         rest = asyncio.create_task(resting.rest_idle_browsers(found))
         while "freezing" not in events:
             await asyncio.sleep(0)
@@ -271,8 +276,8 @@ class TestResting:
         monkeypatch.setattr(cdp, "set_lifecycle_state", set_state)
         monkeypatch.setattr(cdp, "freeze_front_tabs", freeze)
         monkeypatch.setattr(resting, "show_windows", show)
-        # The main display's RFB server (5900) has a viewer; the task's (5901) has none.
-        monkeypatch.setattr(resting, "established_ports", lambda: {5900, 41000})
+        # The main display's RFB server has a viewer; the task's has none.
+        monkeypatch.setattr(resting, "watched_screens", lambda: {str(SCREENS / "99"), "/tmp/.X11-unix/X99"})
         await resting.rest_idle_browsers(found)
         assert woken == [5100] and main.frozen == [] and frozen == [5101]
 
@@ -295,23 +300,14 @@ class TestResting:
             ["windowactivate", "11"], ["windowactivate", "33"], ["windowactivate", "22"]]
 
 
-def test_established_connections_are_read_from_proc(tmp_path, monkeypatch):
-    header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
-    listening = "   0: 0100007F:170C 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1\n"
-    connected = "   1: 0100007F:170D 0100007F:D2F4 01 00000000:00000000 00:00000000 00000000     0        0 2\n"
-    tcp = tmp_path / "tcp"
-    real_open = open
-
-    def fake_open(path, *args, **kwargs):
-        if path == "/proc/net/tcp":
-            return real_open(tcp, *args, **kwargs)
-        raise FileNotFoundError(path)
-
-    monkeypatch.setattr("builtins.open", fake_open)
-    tcp.write_text(header + listening)
-    assert established_ports() == set()
-    tcp.write_text(header + listening + connected)
-    assert established_ports() == {5901}
+def test_a_watched_screen_is_a_unix_socket_with_a_connection():
+    header = "Num       RefCount Protocol Flags    Type St Inode Path\n"
+    listening = "0000000000000000: 00000002 00000000 00010000 0001 01 41001 /run/stealthbox/screens/100\n"
+    accepted = "0000000000000000: 00000003 00000000 00000000 0001 03 41002 /run/stealthbox/screens/100\n"
+    client = "0000000000000000: 00000003 00000000 00000000 0001 03 41003\n"
+    other = "0000000000000000: 00000002 00000000 00010000 0001 01 41004 /run/stealthbox/screens/101\n"
+    assert connected_unix_sockets(header + listening + client + other) == set()
+    assert connected_unix_sockets(header + listening + accepted + client + other) == {"/run/stealthbox/screens/100"}
 
 
 class TestTakingBrowsersUp:
@@ -319,8 +315,9 @@ class TestTakingBrowsersUp:
     run folder lets the new one take them up."""
 
     async def test_running_browsers_are_taken_up_and_dead_ones_cleared(self, config, monkeypatch):
-        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds:
-                            Display(number, [FakeProcess(["Xvfb", f":{number}"]), FakeProcess(["openbox"])]))
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens:
+                            Display(number, screens / str(number),
+                                    [FakeProcess(["Xvfb", f":{number}"]), FakeProcess(["openbox"])]))
         before = pool(config)
         main = await before.main()
         task = await before.open_task("s_one", "direct")
@@ -373,7 +370,7 @@ class TestTakingBrowsersUp:
 
 
 async def test_shutdown_closes_task_browsers_then_the_main_one(config, monkeypatch):
-    monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds: Display(number))
+    monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
     monkeypatch.setattr(displays, "stop", lambda display: None)
     found = pool(config)
     order = []

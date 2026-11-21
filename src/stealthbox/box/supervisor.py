@@ -53,6 +53,9 @@ def clear_previous_run(config: BoxConfig, x_root: Path = Path("/tmp")) -> None:
     and an X server refuses to start over its lock."""
     shutil.rmtree(config.run_dir, ignore_errors=True)
     config.run_dir.mkdir(parents=True)
+    # Only root may enter: the RFB sockets in it have no password, and Chrome runs as another user.
+    config.screens_dir.mkdir(mode=0o700)
+    config.screens_dir.chmod(0o700)
     shutil.rmtree(config.browsers_dir, ignore_errors=True)
     config.browsers_dir.mkdir(parents=True)
     for lock in [*x_root.glob(".X*-lock"), *(x_root / ".X11-unix").glob("X*")]:
@@ -233,7 +236,7 @@ class Supervisor:
                  lambda: answers(f"http://127.0.0.1:{config.api_port}/v1/health")]
         return cls(config, prepare,
                    lambda: displays.start(displays.MAIN_DISPLAY, config.display_size, on_gpu,
-                                          config.display_start_seconds),
+                                          config.display_start_seconds, config.screens_dir),
                    services, ready)
 
     async def run(self) -> int:

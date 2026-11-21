@@ -367,10 +367,10 @@ class Pool(Protocol):
     def pause(self, task_id: str) -> None: ...
     def resume(self, task_id: str) -> None: ...
     def close(self, task_id: str) -> None: ...
-    def viewer(self, task_id: str) -> tuple[str, int] | None: ...  # where its RFB server listens, opening its
-                                                                   # browser if need be; a watcher until
-    def viewer_closed(self, task_id: str) -> None: ...             # that watcher has gone
-    def screen(self, task_id: str) -> tuple[str, int] | None: ...  # its open browser's RFB server, opening nothing
+    def viewer(self, task_id: str) -> str | None: ...              # the unix socket its RFB server listens on,
+                                                                   # opening its browser if need be; a watcher
+    def viewer_closed(self, task_id: str) -> None: ...             # until that watcher has gone
+    def screen(self, task_id: str) -> str | None: ...              # its open browser's RFB socket, opening nothing
     def can_open(self, task_id: str) -> bool: ...                  # whether a view could have a browser now
     def status(self) -> dict: ...                                  # {"ready", "browsers", "waiting", "memory"}
 ```
@@ -390,7 +390,11 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
 - `POST /input`: `{"target": "<tab id>", "actions": [...]}` with `move`, `path`, `down`,
   `up`, `click`, `wheel`, `type`, `key`, `sleep`, delivered as X11 events; answers with the
   real cursor position.
-- `POST /sessions/{key}/open`, `/close`, `/awake`: a task's browser on its own display.
+- `POST /sessions/{key}/open`, `/close`, `/awake`: a task's browser on its own display. The
+  open answer names the display's RFB server as `rfb_socket`, a unix socket in a folder only
+  root may enter (`/run/stealthbox/screens`): it has no password, so it listens on no TCP
+  port a page in the box could reach. The API, root in the same box, bridges the console's
+  WebSocket to it.
 - `GET /egress`, `POST /egress/report`: which way out a site gets, from the bot-check module.
 
 What decides how the browser looks to a site is carried over exactly, as data and as

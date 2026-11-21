@@ -36,8 +36,10 @@ def pids_of(module: str) -> list[int]:
     return [int(pid) for pid in found]
 
 
-def rfb_greeting(port: int) -> bytes:
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+def rfb_greeting(path: str) -> bytes:
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(5)
+        connection.connect(path)
         return connection.recv(12)
 
 
@@ -58,8 +60,8 @@ def test_a_task_browser_runs_on_its_own_display_with_its_own_rfb_server(playwrig
     opened = box_post(f"/sessions/{TASK}/open")
     try:
         number = int(opened["display"].lstrip(":"))
-        assert number > 99 and opened["rfb_port"] == 5900 + number - 99
-        assert rfb_greeting(opened["rfb_port"]).startswith(b"RFB 003.")
+        assert number > 99 and opened["rfb_socket"] == str(box_config.screens_dir / str(number))
+        assert rfb_greeting(opened["rfb_socket"]).startswith(b"RFB 003.")
         geometry = subprocess.run(["xdotool", "getdisplaygeometry"], env={**os.environ, "DISPLAY": opened["display"]},
                                   capture_output=True, text=True, check=True).stdout.split()
         assert tuple(int(value) for value in geometry) == box_config.display
@@ -78,7 +80,7 @@ def test_a_task_browser_runs_on_its_own_display_with_its_own_rfb_server(playwrig
         closed = box_post(f"/sessions/{TASK}/close")
     assert closed == {"session": TASK, "terminated": True}
     with pytest.raises(OSError):
-        rfb_greeting(opened["rfb_port"])
+        rfb_greeting(opened["rfb_socket"])
     assert not (box_config.browsers_dir / TASK).exists()
 
 
@@ -109,8 +111,9 @@ def test_ports_are_bound_as_documented(box_config):
     loopback = {"0100007F", "00000000000000000000000001000000"}
     # The control server and the API: published by Docker on the host's 127.0.0.1.
     assert ports[9222] & everywhere and ports[box_config.api_port] & everywhere
-    # Each display's RFB server, and every browser's own CDP port: this container only.
-    assert ports[5900] <= loopback
+    # No display's RFB server listens on TCP at all: a page could reach 127.0.0.1.
+    assert not [port for port in ports if 5900 <= port < 6000], ports
+    # Every browser's own CDP port: this container only.
     main = main_status()
     assert ports[main["port"]] <= loopback
     exposed = {port for port, addresses in ports.items() if addresses & everywhere}
@@ -124,6 +127,17 @@ def as_browser_user(argv: list[str]) -> bytes:
     browser's uid but root's groups, since the kernel compares the gids too."""
     return subprocess.run(argv, user="browser", group="browser", extra_groups=[], capture_output=True,
                           check=True).stdout
+
+
+def test_the_screens_are_root_s_alone(box_config):
+    """The RFB servers have no password: Chrome's user may not even reach their sockets."""
+    folder = box_config.screens_dir
+    assert folder.stat().st_mode & 0o777 == 0o700 and folder.stat().st_uid == 0
+    main_screen = str(folder / "99")
+    assert rfb_greeting(main_screen).startswith(b"RFB 003.")
+    with pytest.raises(subprocess.CalledProcessError) as refused:
+        as_browser_user(["python3", "-c", f"import socket; socket.socket(socket.AF_UNIX).connect({main_screen!r})"])
+    assert b"Permission denied" in refused.value.stderr
 
 
 def test_chrome_runs_as_the_browser_user_without_the_boxs_settings():

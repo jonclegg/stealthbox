@@ -9,8 +9,8 @@ remote-debugging port. The pool connects to it exactly as it connects in the box
     box.stop()
 
 What it does not do: displays, real input (`/input` is recorded and answers the cursor at
-0, 0) and resting. The screen it serves for a live view is a stand-in that greets with
-RFB's version line and echoes what it is sent.
+0, 0) and resting. The screen it serves for a live view, on a unix socket as the box's are,
+is a stand-in that greets with RFB's version line and echoes what it is sent.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from aiohttp import web
 
 from stealthbox.box import cdp
 from stealthbox.box.browsers import PROFILE_COPY_SKIPS, TASK_KEY
+from tests.support.fake_rfb import socket_folder
 
 CHROMIUM_START_SECONDS = 20.0
 CLOSE_SECONDS = 5.0
@@ -65,7 +66,7 @@ class FakeBrowser:
     egress: str
     display: str
     screen: asyncio.base_events.Server | None = None
-    rfb_port: int = 0
+    rfb_socket: str | None = None
     connections: int = 0
     unattended: asyncio.Task | None = None
     awake: list[bool] = field(default_factory=list)
@@ -92,6 +93,7 @@ class FakeBox:
         self.inputs: list[dict] = []
         self.reports: list[dict] = []
         self.most_open = 0                       # the most task browsers open at once
+        self.screens = socket_folder()           # the screens' unix sockets
         self.port = free_port()
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self.loop.run_forever, name="fake-box", daemon=True)
@@ -119,6 +121,7 @@ class FakeBox:
             self._call(self._discard(key))
         self.loop.call_soon_threadsafe(self.loop.stop)
         self.thread.join(5)
+        shutil.rmtree(self.screens)
 
     # Underneath, on the box's own loop
 
@@ -171,8 +174,8 @@ class FakeBox:
         browser = FakeBrowser(key=key, process=process, port=port, profile=profile, egress=egress,
                               display=f":{100 + len(self.browsers)}")
         if key != "main":
-            browser.screen = await asyncio.start_server(self._screen, "127.0.0.1", 0)
-            browser.rfb_port = browser.screen.sockets[0].getsockname()[1]
+            browser.rfb_socket = str(self.screens / f"{len(self.browsers)}-{port}")
+            browser.screen = await asyncio.start_unix_server(self._screen, browser.rfb_socket)
         self.browsers[key] = browser
         return browser
 
@@ -214,7 +217,7 @@ class FakeBox:
 
     async def status(self, request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "processes": {
-            key: {"port": browser.port, "rfb_port": browser.rfb_port, "connections": browser.connections,
+            key: {"port": browser.port, "rfb_socket": browser.rfb_socket, "connections": browser.connections,
                   "egress": browser.egress} for key, browser in self.browsers.items() if browser.running}})
 
     async def handle_ready(self, request: web.Request) -> web.Response:
@@ -284,7 +287,7 @@ class FakeBox:
             await asyncio.to_thread(copy_live_profile, self.browsers["main"].profile, profile)
             browser = await self._launch(key, profile, egress)
             self.most_open = max(self.most_open, len(self.open_keys()))
-        return web.json_response({"session": key, "display": browser.display, "rfb_port": browser.rfb_port,
+        return web.json_response({"session": key, "display": browser.display, "rfb_socket": browser.rfb_socket,
                                   "egress": browser.egress, "exit_ip": "192.0.2.1", "timezone": "UTC"})
 
     async def handle_close(self, request: web.Request) -> web.Response:

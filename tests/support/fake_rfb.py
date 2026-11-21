@@ -1,25 +1,35 @@
 """A fake RFB (VNC) server for the console's live view: it completes the handshake with no
 authentication, answers the first screen request with one picture (a solid colour, or an
-image), and records the pointer, key and clipboard messages it receives.
+image), and records the pointer, key and clipboard messages it receives. It listens on a
+unix socket, as the box's RFB servers do.
 
     screen = FakeScreen(width=1280, height=800)
-    pool.viewer_address = screen.address
+    pool.viewer_socket = screen.path
     ...
     assert screen.pointer_events() and not screen.keys()
 """
 
 from __future__ import annotations
 
+import shutil
 import socket
 import socketserver
 import struct
+import tempfile
 import threading
 import time
+from pathlib import Path
 
 from PIL import Image
 
 SECURITY_NONE = 1
 RAW, RRE = 0, 2
+
+
+def socket_folder() -> Path:
+    """A folder for unix sockets with a short path: macOS allows 104 bytes in one, and a
+    test's own folder is longer than that. The caller removes it."""
+    return Path(tempfile.mkdtemp(prefix="sb-", dir="/tmp"))
 
 
 class FakeScreen:
@@ -46,18 +56,20 @@ class FakeScreen:
                     with screen.lock:
                         screen.errors.append(f"{type(error).__name__}: {error}")
 
-        self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+        self.folder = socket_folder()
+        self.server = socketserver.ThreadingUnixStreamServer(str(self.folder / "screen"), Handler)
         self.server.daemon_threads = True
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
     @property
-    def address(self) -> tuple[str, int]:
-        return self.server.server_address
+    def path(self) -> str:
+        return str(self.folder / "screen")
 
     def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
+        shutil.rmtree(self.folder)
 
     # What tests read
 

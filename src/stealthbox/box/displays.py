@@ -1,8 +1,12 @@
 """A browser's display: its X server, its window manager and its RFB server.
 
 The main browser draws on :99; each task browser on a display of its own (:100, :101,
-...), with its own pointer, keyboard and live view. Display :N's RFB server listens on
-127.0.0.1:(5900 + N - 99); the API carries it to the console over a WebSocket.
+...), with its own pointer, keyboard and live view. Display :N's RFB server listens on a
+unix socket, <run>/screens/N, and on no TCP port: it has no password, and a page in any
+browser in the box could reach a port on 127.0.0.1 (the RFB library answers WebSocket
+handshakes too) and watch or drive the display. The screens folder is root's alone, and
+Chrome runs as the browser user. The API, root in the box, carries a socket to the console
+over a WebSocket.
 
 For the Linux and macOS personas on a host whose GPU the container was given, a headless
 Weston renders on that GPU and a rootful Xwayland on it is the X server: X clients get
@@ -23,7 +27,6 @@ from stealthbox.box import processes
 from stealthbox.box.processes import Process
 
 MAIN_DISPLAY = 99
-RFB_BASE_PORT = 5900
 X_SOCKETS = Path("/tmp/.X11-unix")
 
 
@@ -31,13 +34,15 @@ class DisplayError(RuntimeError):
     """A display did not start."""
 
 
-def rfb_port(number: int) -> int:
-    return RFB_BASE_PORT + number - MAIN_DISPLAY
+def rfb_socket(screens: Path, number: int) -> Path:
+    """Where display :number's RFB server listens, in the screens folder."""
+    return screens / str(number)
 
 
 @dataclass
 class Display:
     number: int
+    rfb_socket: Path
     # Stopped in this order: the RFB server, the window manager, the X server(s).
     processes: list[Process] = field(default_factory=list)
 
@@ -45,18 +50,15 @@ class Display:
     def name(self) -> str:
         return f":{self.number}"
 
-    @property
-    def rfb_port(self) -> int:
-        return rfb_port(self.number)
-
 
 def x_server_command(number: int, size: str) -> list[str]:
     return ["Xvfb", f":{number}", "-screen", "0", f"{size}x24", "-nolisten", "tcp"]
 
 
-def rfb_server_command(number: int) -> list[str]:
-    return ["x11vnc", "-display", f":{number}", "-forever", "-shared", "-nopw", "-localhost",
-            "-rfbport", str(rfb_port(number)), "-quiet"]
+def rfb_server_command(number: int, socket_path: Path) -> list[str]:
+    """x11vnc on a unix socket only: `-rfbport 0` turns its TCP listener off."""
+    return ["x11vnc", "-display", f":{number}", "-forever", "-shared", "-nopw", "-unixsock", str(socket_path),
+            "-rfbport", "0", "-quiet"]
 
 
 def remove_stale_locks(number: int) -> None:
@@ -95,14 +97,17 @@ def answers(number: int) -> bool:
                           capture_output=True).returncode == 0
 
 
-def start(number: int, size: str, on_gpu: bool, seconds: float) -> Display:
+def start(number: int, size: str, on_gpu: bool, seconds: float, screens: Path) -> Display:
     """Start display :number and wait until it answers, then its window manager and RFB
     server. Polled rather than slept: openbox started before X was ready failed to
     connect and never retried, and --start-maximized was then a silent no-op for the
     container's whole life."""
     remove_stale_locks(number)
+    socket_path = rfb_socket(screens, number)
+    # Left by an RFB server that was killed: x11vnc cannot listen over it.
+    socket_path.unlink(missing_ok=True)
     x_servers = start_gpu_x_server(number, size, seconds) if on_gpu else [processes.start(x_server_command(number, size))]
-    display = Display(number, list(x_servers))
+    display = Display(number, socket_path, list(x_servers))
     deadline = time.monotonic() + seconds
     while not answers(number):
         if time.monotonic() > deadline or any(process.poll() is not None for process in x_servers):
@@ -112,7 +117,7 @@ def start(number: int, size: str, on_gpu: bool, seconds: float) -> Display:
     environment = {**os.environ, "DISPLAY": display.name}
     # Window manager first: Chrome's --start-maximized is a no-op without one.
     display.processes.insert(0, processes.start(["openbox"], environment))
-    display.processes.insert(0, processes.start(rfb_server_command(number)))
+    display.processes.insert(0, processes.start(rfb_server_command(number, socket_path)))
     return display
 
 
@@ -120,6 +125,7 @@ def stop(display: Display) -> None:
     for process in display.processes:
         processes.stop(process)
     remove_stale_locks(display.number)
+    display.rfb_socket.unlink(missing_ok=True)
 
 
 def lowest_free(taken: set[int]) -> int:

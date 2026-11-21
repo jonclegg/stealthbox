@@ -21,7 +21,7 @@ import time
 import aiohttp
 
 from stealthbox.box import cdp, input as native_input
-from stealthbox.box.browsers import Browser, Browsers, established_ports
+from stealthbox.box.browsers import Browser, Browsers, watched_screens
 
 logger = logging.getLogger("stealthbox.box")
 
@@ -68,12 +68,12 @@ async def show_windows(browser: Browser) -> None:
 
 async def rest_idle_browsers(browsers: Browsers) -> None:
     """One pass: rest each browser unused for rest_seconds, and wake one someone watches."""
-    watched = await asyncio.to_thread(established_ports)
+    watched = await asyncio.to_thread(watched_screens)
     rest_seconds = browsers.config.rest_seconds
     for browser in list(browsers.browsers.values()):
         if not browser.running:
             continue
-        if browser.display.rfb_port in watched:
+        if str(browser.display.rfb_socket) in watched:
             await wake(browser)
             continue
         if browser.frozen or browser.kept_awake or time.monotonic() - browser.last_active < rest_seconds:

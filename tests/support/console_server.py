@@ -3,7 +3,7 @@ tests: a real task store and data folder, the FakePool playing the runs, a fake 
 the live view, and small fakes where the API meets saved logins, the smoke test and
 OpenRouter. It can be stopped and started again on the same port and data, as a restart.
 
-    server = ConsoleServer(tmp_path, screen.address)
+    server = ConsoleServer(tmp_path, screen.path)
     server.create("task-one", "Find a coffee maker under $50")
     server.started("task-one")
     server.step("task-one", "Clicked Search", observation="The shop's front page")
@@ -60,13 +60,13 @@ def jpeg(colour: tuple[int, int, int] = (230, 230, 228), size: tuple[int, int] =
 
 
 class ConsoleServer:
-    def __init__(self, folder: Path, screen_address: tuple[str, int] | None):
+    def __init__(self, folder: Path, screen_socket: str | None):
         self.folder = folder
         self.config = Config(data_dir=folder / "data", longest_wait_seconds=LONGEST_WAIT_SECONDS,
                              password_scrypt_n=2 ** 10)
         self.data = Data(self.config.data_dir)
         write_private(self.data.model_key, b"sk-or-v1-test\n")
-        self.screen_address = screen_address
+        self.screen_socket = screen_socket
         self.logins = Logins(self.data)
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
@@ -83,7 +83,7 @@ class ConsoleServer:
         self.store = TaskStore(self.data)
         self.store.recover()
         self.pool = FakePool(self.store)
-        self.pool.viewer_address = self.screen_address
+        self.pool.viewer_socket = self.screen_socket
         self.app = create_app(self.config, self.data, self.store, self.pool,
                               Share(self.config, command=[str(fake_cloudflared(self.folder))]), self.logins,
                               FakeSmoke(), validate_key=accept_key)

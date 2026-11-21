@@ -121,7 +121,7 @@ async def launch_setup(tmp_path, monkeypatch):
 
 async def test_a_launch_hands_the_launcher_the_whole_plan(launch_setup):
     setup = launch_setup
-    browser = await setup.launcher.launch("main", "12345", setup.profile, Display(99), "direct")
+    browser = await setup.launcher.launch("main", "12345", setup.profile, Display(99, Path("/run/stealthbox/screens/99")), "direct")
     desktop, (argv, process) = setup.started
     assert desktop[0] == "desktop" and desktop[1]["availHeight"] == 1032 and desktop[2] == ":99"
     assert argv[1:] == ["-m", "stealthbox.box.launcher"]
@@ -147,7 +147,7 @@ async def test_a_browser_that_cannot_be_placed_does_not_start(launch_setup):
 
     launch_setup.geo.place = fail
     with pytest.raises(BrowserError) as refused:
-        await launch_setup.launcher.launch("main", "1", launch_setup.profile, Display(99), "direct")
+        await launch_setup.launcher.launch("main", "1", launch_setup.profile, Display(99, Path("/run/stealthbox/screens/99")), "direct")
     assert refused.value.status == 502 and "GeoIP resolution failed" in str(refused.value)
     assert launch_setup.started == []
 
@@ -163,7 +163,7 @@ async def test_a_core_that_exits_at_once_is_a_failed_start(launch_setup, monkeyp
     monkeypatch.setattr(browsers_module.processes, "stop", stopped.append)
     await launch_setup.chrome.stop()
     with pytest.raises(BrowserError, match="Chrome failed to start"):
-        await launch_setup.launcher.launch("main", "1", launch_setup.profile, Display(99), "direct")
+        await launch_setup.launcher.launch("main", "1", launch_setup.profile, Display(99, Path("/run/stealthbox/screens/99")), "direct")
     assert len(stopped) == 1
 
 
@@ -172,7 +172,7 @@ async def test_a_core_whose_first_tab_cannot_be_focused_is_stopped(launch_setup,
     monkeypatch.setattr(browsers_module.processes, "stop", stopped.append)
     launch_setup.chrome.pages = []
     with pytest.raises(BrowserError, match="no tab to focus"):
-        await launch_setup.launcher.launch("main", "1", launch_setup.profile, Display(99), "direct")
+        await launch_setup.launcher.launch("main", "1", launch_setup.profile, Display(99, Path("/run/stealthbox/screens/99")), "direct")
     assert len(stopped) == 1, "no Chrome is left running that nothing knows of"
 
 

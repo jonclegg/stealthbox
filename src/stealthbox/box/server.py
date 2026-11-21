@@ -165,7 +165,8 @@ async def handle_task_open(request: web.Request) -> web.Response:
     body = await json_body(request, required=False)
     egress = await request.app[EGRESS].requested(body.get("egress"), body.get("site"))
     browser = await request.app[BROWSERS].open_task(key, egress)
-    return web.json_response({"session": key, "display": browser.display.name, "rfb_port": browser.display.rfb_port,
+    return web.json_response({"session": key, "display": browser.display.name,
+                              "rfb_socket": str(browser.display.rfb_socket),
                               "egress": browser.egress, "exit_ip": browser.exit_ip, "timezone": browser.timezone})
 
 

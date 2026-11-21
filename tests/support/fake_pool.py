@@ -21,8 +21,8 @@ class FakePool:
     def __init__(self, store: TaskStore):
         self.store = store
         self.calls: list[tuple] = []            # ("run", task_id, message), ("stop", task_id), ...
-        # Where the task's screen is; None: no browser can be opened for it.
-        self.viewer_address: tuple[str, int] | None = None
+        # The unix socket the task's screen is on; None: no browser can be opened for it.
+        self.viewer_socket: str | None = None
         self.browser_open = True                # False: it has none open yet, and a view would open one
         self.ready = True
         self.on_run: Callable[[str, int], None] | None = None   # plays a run itself, as `ScriptedRuns` does
@@ -49,18 +49,18 @@ class FakePool:
     def close(self, task_id: str) -> None:
         self.calls.append(("close", task_id))
 
-    def viewer(self, task_id: str) -> tuple[str, int] | None:
+    def viewer(self, task_id: str) -> str | None:
         self.calls.append(("viewer", task_id))
-        return self.viewer_address
+        return self.viewer_socket
 
     def viewer_closed(self, task_id: str) -> None:
         self.calls.append(("viewer_closed", task_id))
 
-    def screen(self, task_id: str) -> tuple[str, int] | None:
-        return self.viewer_address if self.browser_open else None
+    def screen(self, task_id: str) -> str | None:
+        return self.viewer_socket if self.browser_open else None
 
     def can_open(self, task_id: str) -> bool:
-        return self.viewer_address is not None
+        return self.viewer_socket is not None
 
     def status(self) -> dict:
         return {"ready": self.ready, "browsers": 0, "waiting": 0, "memory": 0.0}

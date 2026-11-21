@@ -25,8 +25,8 @@ class Pool(Protocol):
         """Give up the task's browser."""
         ...
 
-    def viewer(self, task_id: str) -> tuple[str, int] | None:
-        """Host and port of the RFB server showing the task's browser, opening the
+    def viewer(self, task_id: str) -> str | None:
+        """The unix socket of the RFB server showing the task's browser, opening the
         browser if the task has none; None when no browser can be opened right now.
         Blocks while it opens. A watcher counts until `viewer_closed`: a watched task
         keeps its browser."""
@@ -36,8 +36,8 @@ class Pool(Protocol):
         """A live view `viewer` answered has ended."""
         ...
 
-    def screen(self, task_id: str) -> tuple[str, int] | None:
-        """Host and port of the RFB server of the task's open browser; None while it has
+    def screen(self, task_id: str) -> str | None:
+        """The unix socket of the RFB server of the task's open browser; None while it has
         none open. Opens nothing and counts no watcher."""
         ...
 

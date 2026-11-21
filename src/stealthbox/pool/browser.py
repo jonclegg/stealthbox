@@ -175,10 +175,10 @@ class TaskBrowser:
         return self.working or not self.queue.empty()
 
     @property
-    def address(self) -> tuple[str, int] | None:
-        """Where its screen is served, once it is open."""
+    def screen_socket(self) -> str | None:
+        """The unix socket its screen is served on, once it is open."""
         opened = self.box_browser
-        return (self.services.box.host, opened.rfb_port) if opened is not None else None
+        return opened.rfb_socket if opened is not None else None
 
     def stop_run(self) -> None:
         controls = self.controls

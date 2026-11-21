@@ -189,7 +189,7 @@ def screen():
 
 @pytest.fixture
 def server(tmp_path, screen):
-    api = ConsoleServer(tmp_path, screen.address)
+    api = ConsoleServer(tmp_path, screen.path)
     yield api
     api.stop()
 

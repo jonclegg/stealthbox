@@ -89,7 +89,7 @@ async def test_the_box_starts_in_order_restarts_the_api_and_stops_browsers_last(
 
     def start_display():
         events.append("display")
-        return displays.Display(99, [DisplayProcess()])
+        return displays.Display(99, config.screens_dir / "99", [DisplayProcess()])
 
     found = Supervisor(config, [lambda: events.append("clear"), lambda: events.append("tcp"),
                                 lambda: events.append("timezone"), lambda: events.append("fonts"),
@@ -118,7 +118,7 @@ async def test_the_api_stops_before_the_control_server(config, tmp_path):
     async def ready():
         return True
 
-    found = Supervisor(config, [], lambda: displays.Display(99, [DisplayProcess()]),
+    found = Supervisor(config, [], lambda: displays.Display(99, config.screens_dir / "99", [DisplayProcess()]),
                        [service("control", log), service("api", log)], [ready])
     config.run_dir.mkdir(parents=True)
     running = asyncio.create_task(found.run())
@@ -141,7 +141,7 @@ async def test_a_dead_display_stops_the_box(config, tmp_path, monkeypatch):
     async def ready():
         return False
 
-    found = Supervisor(config, [], lambda: displays.Display(99, [display_process]), [service("control", log)], [ready])
+    found = Supervisor(config, [], lambda: displays.Display(99, config.screens_dir / "99", [display_process]), [service("control", log)], [ready])
     running = asyncio.create_task(found.run())
     await until(lambda: "control started" in lines(log))
     display_process.returncode = 1
@@ -170,7 +170,9 @@ def test_a_previous_containers_leftovers_are_cleared(config, tmp_path):
     for name in (".X99-lock", ".X100-lock", ".X11-unix/X99", ".X11-unix/X100"):
         (x_root / name).write_text("")
     supervisor.clear_previous_run(config, x_root)
-    assert list(config.run_dir.iterdir()) == [] and list(config.browsers_dir.iterdir()) == []
+    assert list(config.run_dir.iterdir()) == [config.screens_dir] and list(config.browsers_dir.iterdir()) == []
+    # The displays' RFB sockets have no password: only root, not Chrome's user, may enter.
+    assert list(config.screens_dir.iterdir()) == [] and config.screens_dir.stat().st_mode & 0o777 == 0o700
     assert sorted(path.name for path in x_root.rglob("*")) == [".X11-unix"]
 
 

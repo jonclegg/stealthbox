@@ -62,8 +62,8 @@ class FakeBrowser:
         return self.working
 
     @property
-    def address(self):
-        return ("127.0.0.1", 5901)
+    def screen_socket(self):
+        return "/run/stealthbox/screens/100"
 
     def start(self) -> None:
         self.started = True
@@ -235,7 +235,7 @@ def test_a_task_waiting_on_the_user_or_the_caller_keeps_its_browser(world):
 
 def test_a_watched_task_keeps_its_browser_until_the_view_ends_and_its_idle_time_passes(world):
     world.task("task-one", state="stopped")
-    assert world.pool.viewer("task-one") == ("127.0.0.1", 5901)
+    assert world.pool.viewer("task-one") == "/run/stealthbox/screens/100"
     assert world.pool.watched("s_task-one") and world.browser("task-one").items[-1] == AWAKE
     world.later(10_000)
     world.pool.tick()
@@ -264,7 +264,7 @@ def test_a_run_counts_as_use_until_it_ends(world):
 
 def test_a_view_of_a_task_with_no_browser_opens_one(world):
     world.store.create("task-one", "Find one", CALLER)
-    assert world.pool.viewer("task-one") == ("127.0.0.1", 5901)
+    assert world.pool.viewer("task-one") == "/run/stealthbox/screens/100"
     assert world.browser("task-one").items[0] == OPEN
 
 
@@ -384,7 +384,7 @@ def test_the_memory_guard_reads_the_cgroup_and_is_off_without_a_limit(tmp_path):
 def test_the_screen_of_an_open_browser_is_found_without_opening_or_watching(world):
     world.task("task-one")
     world.store.create("task-two", "Find two", CALLER)
-    assert world.pool.screen("task-one") == ("127.0.0.1", 5901) and world.pool.screen("task-two") is None
+    assert world.pool.screen("task-one") == "/run/stealthbox/screens/100" and world.pool.screen("task-two") is None
     assert len(world.pool.browsers) == 1 and not world.pool.watched("s_task-one")
 
 

@@ -10,6 +10,7 @@ import pytest
 from patchright.sync_api import expect
 
 from tests.support.console_server import jpeg
+from tests.support.fake_rfb import socket_folder
 
 pytestmark = pytest.mark.browser
 
@@ -20,17 +21,18 @@ def working_task(server, task_id="task-live"):
     server.step(task_id, 'click (45,355) "Under $50"', "48 results", "Only makers under $50.", shot=jpeg((200, 60, 60)))
 
 
-def a_closed_port() -> tuple[str, int]:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()
-    # The socket is closed on leaving: nothing listens there.
+def a_closed_socket() -> str:
+    """A unix socket nothing listens on any more."""
+    folder = socket_folder()
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.bind(str(folder / "screen"))
+    return str(folder / "screen")
 
 
 def test_no_browser_says_so_and_shows_the_last_screenshot(console, server, screen):
     console.allow(503)
     working_task(server)
-    server.pool.viewer_address = None
+    server.pool.viewer_socket = None
     page = console.sign_in("task-live")
     message = page.locator("#view-message")
     expect(message).to_contain_text("No browser can be opened for this task right now. Showing the last screenshot.")
@@ -41,7 +43,7 @@ def test_no_browser_says_so_and_shows_the_last_screenshot(console, server, scree
     expect(poster).to_have_attribute("src", "/v1/tasks/task-live/shots/00001.jpg")
     assert poster.evaluate("image => image.complete && image.naturalWidth") == 1280
 
-    server.pool.viewer_address = screen.address
+    server.pool.viewer_socket = screen.path
     console.tap(message.get_by_role("button", name="Try again"))
     expect(page.locator("#view")).to_have_attribute("data-mode", "live")
     expect(poster).to_be_hidden()
@@ -50,7 +52,7 @@ def test_no_browser_says_so_and_shows_the_last_screenshot(console, server, scree
 def test_a_screen_that_does_not_answer_says_so(console, server):
     console.allow(502)
     working_task(server)
-    server.pool.viewer_address = a_closed_port()
+    server.pool.viewer_socket = a_closed_socket()
     page = console.sign_in("task-live")
     expect(page.locator("#view-message")).to_contain_text(
         "The browser's screen did not answer. Showing the last screenshot.")

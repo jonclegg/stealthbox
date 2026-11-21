@@ -31,9 +31,9 @@ def box_config(tmp_path):
 def fake_displays(monkeypatch):
     seen = SimpleNamespace(started=[], stopped=[])
 
-    def start(number, size, on_gpu, seconds):
+    def start(number, size, on_gpu, seconds, screens):
         seen.started.append(number)
-        return displays.Display(number, [FakeProcess(["Xvfb", f":{number}"])])
+        return displays.Display(number, displays.rfb_socket(screens, number), [FakeProcess(["Xvfb", f":{number}"])])
 
     monkeypatch.setattr(displays, "start", start)
     monkeypatch.setattr(displays, "stop", lambda display: seen.stopped.append(display.number))
@@ -181,7 +181,8 @@ async def test_a_cross_site_post_never_reaches_a_route(box):
 async def test_a_task_browser_opens_on_its_own_display(box, fake_displays):
     answer = await box.client.post("/sessions/s_task-one/open")
     assert answer.status == 200
-    assert await answer.json() == {"session": "s_task-one", "display": ":100", "rfb_port": 5901, "egress": "direct",
+    assert await answer.json() == {"session": "s_task-one", "display": ":100",
+                                   "rfb_socket": str(box.browsers.config.screens_dir / "100"), "egress": "direct",
                                    "exit_ip": PROXY_IP, "timezone": "America/New_York"}
     main, task = box.launcher.launches
     assert task == {"key": "s_task-one", "seed": main["seed"], "profile": box.browsers.config.browsers_dir / "s_task-one",
@@ -287,9 +288,10 @@ async def test_the_status_names_each_browser(box):
     status = await (await box.client.get("/")).json()
     assert status["active"] == 1 and status["max_processes"] == 4
     main = status["processes"][MAIN]
-    assert main["display"] == ":99" and main["rfb_port"] == 5900 and main["egress"] == "direct"
+    assert main["display"] == ":99" and main["egress"] == "direct"
+    assert main["rfb_socket"] == str(box.browsers.config.screens_dir / "99")
     assert set(main) == {"pid", "port", "seed", "connections", "idle_cleanup_pending", "timezone", "locale", "egress",
-                         "exit_ip", "geoip", "display", "rfb_port", "resting", "kept_awake", "idle_seconds"}
+                         "exit_ip", "geoip", "display", "rfb_socket", "resting", "kept_awake", "idle_seconds"}
 
 
 def page_answers(chrome, bounds, metrics, inner_width):

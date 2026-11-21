@@ -31,13 +31,13 @@ async def view_task(request: web.Request) -> web.StreamResponse:
     socket = web.WebSocketResponse(protocols=("binary",))
     if not socket.can_prepare(request).ok:
         return await probe(context, task_id)
-    address = await asyncio.get_running_loop().run_in_executor(None, context.pool.viewer, task_id)
-    if address is None:
+    screen = await asyncio.get_running_loop().run_in_executor(None, context.pool.viewer, task_id)
+    if screen is None:
         raise no_browser()
     # Watched until this ends: a watched task keeps its browser.
     try:
         try:
-            reader, writer = await asyncio.open_connection(*address)
+            reader, writer = await asyncio.open_unix_connection(screen)
         except OSError as error:
             raise no_screen() from error
         try:
@@ -60,13 +60,13 @@ async def view_task(request: web.Request) -> web.StreamResponse:
 async def probe(context: Context, task_id: str) -> web.Response:
     """200 when a view would work now, 503 when no browser can be opened for the task, 502
     when its screen does not answer. Opens no browser and keeps no connection."""
-    address = context.pool.screen(task_id)
-    if address is None:
+    screen = context.pool.screen(task_id)
+    if screen is None:
         if not context.pool.can_open(task_id):
             raise no_browser()
         return reply({"browser_open": False})
     try:
-        reader, writer = await asyncio.open_connection(*address)
+        reader, writer = await asyncio.open_unix_connection(screen)
     except OSError as error:
         raise no_screen() from error
     try:

@@ -120,7 +120,7 @@ class Browser:
             "pid": self.process.pid, "port": self.port, "seed": self.seed, "connections": self.connections,
             "idle_cleanup_pending": self.unattended is not None, "timezone": self.timezone, "locale": self.locale,
             "egress": self.egress, "exit_ip": self.exit_ip, "geoip": True, "display": self.display.name,
-            "rfb_port": self.display.rfb_port, "resting": bool(self.frozen), "kept_awake": self.kept_awake,
+            "rfb_socket": str(self.display.rfb_socket), "resting": bool(self.frozen), "kept_awake": self.kept_awake,
             "idle_seconds": round(time.monotonic() - self.last_active),
         }
 
@@ -144,21 +144,25 @@ def copy_profile(source: Path, destination: Path) -> None:
     shutil.copytree(source, destination, symlinks=True, ignore=PROFILE_COPY_SKIPS)
 
 
-def established_ports() -> set[int]:
-    """Local ports with an established TCP connection: an RFB server someone watches."""
+UNIX_SOCKETS = Path("/proc/net/unix")
+UNIX_CONNECTED = "03"
+
+
+def connected_unix_sockets(table: str) -> set[str]:
+    """The paths of unix sockets with a connection, from /proc/net/unix: an RFB server
+    someone watches. A connection the server accepted carries its listener's path; the
+    listener itself is unconnected (01)."""
     found = set()
-    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
-        try:
-            with open(path) as table:
-                next(table)
-                for line in table:
-                    fields = line.split()
-                    # 01 is ESTABLISHED; a listening socket is 0A.
-                    if fields[3] == "01":
-                        found.add(int(fields[1].rsplit(":", 1)[1], 16))
-        except FileNotFoundError:
-            continue
+    for line in table.splitlines()[1:]:
+        fields = line.split()
+        # Num RefCount Protocol Flags Type St Inode Path
+        if len(fields) == 8 and fields[5] == UNIX_CONNECTED:
+            found.add(fields[7])
     return found
+
+
+def watched_screens() -> set[str]:
+    return connected_unix_sockets(UNIX_SOCKETS.read_text())
 
 
 async def cdp_answers(port: int, timeout: float) -> bool:
@@ -334,8 +338,9 @@ class Browsers:
             profile = self.config.profile_dir
             profile.mkdir(parents=True, exist_ok=True)
             seed = self.config.fingerprint_seed or persistent_seed(profile)
-            browser = await self.launcher.launch(MAIN, seed, profile, Display(displays.MAIN_DISPLAY),
-                                                 self.egress.default())
+            main_display = Display(displays.MAIN_DISPLAY,
+                                   displays.rfb_socket(self.config.screens_dir, displays.MAIN_DISPLAY))
+            browser = await self.launcher.launch(MAIN, seed, profile, main_display, self.egress.default())
             self.browsers[MAIN] = browser
             self.save()
             return browser
@@ -375,7 +380,8 @@ class Browsers:
             self._displays.add(number)
             try:
                 display = await asyncio.to_thread(displays.start, number, self.config.display_size,
-                                                  self.launcher.on_gpu(), self.config.display_start_seconds)
+                                                  self.launcher.on_gpu(), self.config.display_start_seconds,
+                                                  self.config.screens_dir)
             except BaseException:
                 self._displays.discard(number)
                 await asyncio.to_thread(shutil.rmtree, profile, True)
@@ -546,8 +552,10 @@ class Browsers:
                 if record["key"] != MAIN:
                     await asyncio.to_thread(shutil.rmtree, profile, True)
                     displays.remove_stale_locks(record["display"])
+                    displays.rfb_socket(self.config.screens_dir, record["display"]).unlink(missing_ok=True)
                 continue
-            display = Display(record["display"], display_processes)
+            display = Display(record["display"], displays.rfb_socket(self.config.screens_dir, record["display"]),
+                              display_processes)
             browser = Browser(record["key"], core, record["port"], profile, display, record["seed"],
                               record["egress"], record["exit_ip"], record["timezone"], record["locale"])
             self.browsers[browser.key] = browser

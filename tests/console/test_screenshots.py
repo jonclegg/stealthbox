@@ -46,7 +46,7 @@ def photographed(browser, tmp_path):
     picture = Image.open(io.BytesIO(page.screenshot(type="png")))
     page.close()
     screen = FakeScreen(image=picture)
-    server = ConsoleServer(tmp_path, screen.address)
+    server = ConsoleServer(tmp_path, screen.path)
     shot = jpeg(image=picture)
     server.create("task-coffee", "Find a 12-cup coffee maker under $50 with good reviews")
     server.started("task-coffee")

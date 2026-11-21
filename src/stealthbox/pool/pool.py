@@ -54,7 +54,7 @@ class PoolBrowser(Protocol):
     def busy(self) -> bool: ...
 
     @property
-    def address(self) -> tuple[str, int] | None: ...
+    def screen_socket(self) -> str | None: ...
 
     def start(self) -> None: ...
 
@@ -151,8 +151,8 @@ class TaskPool:
             if browser is not None and not browser.closing:
                 self._close(browser, "its task was closed")
 
-    def viewer(self, task_id: str) -> tuple[str, int] | None:
-        """Where the task's screen is served; the browser is opened first if the task has
+    def viewer(self, task_id: str) -> str | None:
+        """The unix socket the task's screen is served on; the browser is opened first if the task has
         none. Counts a watcher until `viewer_closed`. Blocks while the browser opens: the
         API calls it off its event loop."""
         key = session_key(task_id)
@@ -178,7 +178,7 @@ class TaskPool:
                 browser = self.browsers.get(key)
             if browser is not None and not browser.closing and browser.opened.is_set():
                 browser.put(AWAKE)
-                return browser.address
+                return browser.screen_socket
             time.sleep(VIEWER_POLL_SECONDS)
         with self.lock:
             self._unwatch(key)
@@ -190,14 +190,14 @@ class TaskPool:
         with self.lock:
             self._unwatch(key)
 
-    def screen(self, task_id: str) -> tuple[str, int] | None:
-        """Where the task's open browser's screen is served; None while it has no browser
-        open. Opens nothing and counts no watcher."""
+    def screen(self, task_id: str) -> str | None:
+        """The unix socket the task's open browser's screen is served on; None while it has no
+        browser open. Opens nothing and counts no watcher."""
         with self.lock:
             browser = self.browsers.get(session_key(task_id))
         if browser is None or browser.closing or not browser.opened.is_set():
             return None
-        return browser.address
+        return browser.screen_socket
 
     def can_open(self, task_id: str) -> bool:
         """Whether a live view could have a browser for the task now: it has one, or there is
