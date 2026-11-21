@@ -1,0 +1,7 @@
+<!doctype html><title>Clock</title>
+<h1>Working</h1>
+<p id="clock" style="font-size:48px"></p>
+<script>
+  // A screen that changes on its own, so a run that only waits is never "stuck".
+  setInterval(() => { document.getElementById('clock').textContent = Date.now(); }, 50);
+</script>

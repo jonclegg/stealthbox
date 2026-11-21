@@ -1,0 +1,22 @@
+<!doctype html><title>Create an account</title>
+<h1>Create an account</h1>
+<form id="form">
+  <input id="email" type="email" placeholder="Email" style="display:block; width:300px; height:30px; margin:8px 0">
+  <input id="password" type="password" placeholder="New password" style="display:block; width:300px; height:30px; margin:8px 0">
+  <input id="again" type="password" placeholder="Confirm password" style="display:block; width:300px; height:30px; margin:8px 0">
+  <input id="nickname" type="text" placeholder="Passport number" style="display:block; width:300px; height:30px; margin:8px 0">
+  <input id="labelled" type="text" aria-label="Password" style="display:block; width:300px; height:30px; margin:8px 0">
+  <button id="go" type="submit" style="width:120px; height:32px">Create</button>
+</form>
+<div id="host"></div>
+<p id="result"></p>
+<script>
+  // A second form in an open shadow root, as a shop's sign-up modal is.
+  document.getElementById('host').attachShadow({mode: 'open'}).innerHTML =
+    '<input id="shadow-password" type="password" placeholder="Shadow password" style="display:block; width:300px; height:30px">';
+  document.getElementById('form').onsubmit = (event) => {
+    event.preventDefault();
+    const same = document.getElementById('password').value === document.getElementById('again').value;
+    document.getElementById('result').textContent = same ? 'Account made' : 'Passwords differ';
+  };
+</script>

@@ -1,0 +1,139 @@
+"""A browser's display: its X server, its window manager and its RFB server.
+
+The main browser draws on :99; each task browser on a display of its own (:100, :101,
+...), with its own pointer, keyboard and live view. Display :N's RFB server listens on a
+unix socket, <run>/screens/N, and on no TCP port: it has no password, and a page in any
+browser in the box could reach a port on 127.0.0.1 (the RFB library answers WebSocket
+handshakes too) and watch or drive the display. The screens folder is root's alone, and
+Chrome runs as the browser user. The API, root in the box, carries a socket to the console
+over a WebSocket.
+
+For the Linux and macOS personas on a host whose GPU the container was given, a headless
+Weston renders on that GPU and a rootful Xwayland on it is the X server: X clients get
+DRI3, so Chrome's ANGLE renders through Mesa on the real GPU as a Linux desktop's Chrome
+does. Xvfb cannot hand out hardware GL (Mesa answers it with llvmpipe). xdotool,
+openbox, the RFB server and screenshots work on the rootful Xwayland as on Xvfb.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from stealthbox.box import processes
+from stealthbox.box.processes import Process
+
+MAIN_DISPLAY = 99
+X_SOCKETS = Path("/tmp/.X11-unix")
+
+
+class DisplayError(RuntimeError):
+    """A display did not start."""
+
+
+def rfb_socket(screens: Path, number: int) -> Path:
+    """Where display :number's RFB server listens, in the screens folder."""
+    return screens / str(number)
+
+
+@dataclass
+class Display:
+    number: int
+    rfb_socket: Path
+    # Stopped in this order: the RFB server, the window manager, the X server(s).
+    processes: list[Process] = field(default_factory=list)
+
+    @property
+    def name(self) -> str:
+        return f":{self.number}"
+
+
+def x_server_command(number: int, size: str) -> list[str]:
+    return ["Xvfb", f":{number}", "-screen", "0", f"{size}x24", "-nolisten", "tcp"]
+
+
+def rfb_server_command(number: int, socket_path: Path) -> list[str]:
+    """x11vnc on a unix socket only. `-rfbport 0` turns its IPv4 listener off and
+    `-rfbportv6 0` its IPv6 one: the image's x11vnc listens on IPv6 as well by default, and
+    on the linux host kind's IPv6 network it served the display with no password on
+    [::]:5900 (`-noipv6` left that listener open)."""
+    return ["x11vnc", "-display", f":{number}", "-forever", "-shared", "-nopw", "-unixsock", str(socket_path),
+            "-rfbport", "0", "-rfbportv6", "0", "-quiet"]
+
+
+def remove_stale_locks(number: int) -> None:
+    """Left by an X server that was killed or a container that restarted (/tmp is not a
+    tmpfs): the X server refuses to start over its lock, and every launch then died with
+    "Missing X server"."""
+    for stale in (Path(f"/tmp/.X{number}-lock"), X_SOCKETS / f"X{number}"):
+        stale.unlink(missing_ok=True)
+
+
+def start_gpu_x_server(number: int, size: str, seconds: float) -> list[Process]:
+    """Headless Weston on the GPU and a rootful Xwayland on it; [Xwayland, Weston]."""
+    runtime = Path(f"/tmp/xdg-{number}")
+    runtime.mkdir(mode=0o700, exist_ok=True)
+    socket = f"wayland-{number}"
+    width, height = size.split("x")
+    environment = {**os.environ, "XDG_RUNTIME_DIR": str(runtime)}
+    weston = processes.start(["weston", "--backend=headless", "--renderer=gl", f"--width={width}",
+                              f"--height={height}", f"--socket={socket}", "--idle-time=0"],
+                             environment, log=Path(f"/tmp/weston-{number}.log"))
+    deadline = time.monotonic() + seconds
+    while not (runtime / socket).is_socket():
+        if weston.poll() is not None or time.monotonic() > deadline:
+            processes.stop(weston)
+            raise DisplayError(f"weston for :{number} did not start (/tmp/weston-{number}.log)")
+        time.sleep(0.2)
+    # -ac: any local client, as Xvfb lets in. Rootful Xwayland otherwise admits only its
+    # own user, and refused the API ("Authorization required": no screenshots).
+    xwayland = processes.start(["Xwayland", f":{number}", "-geometry", size, "-nolisten", "tcp", "-ac"],
+                               {**environment, "WAYLAND_DISPLAY": socket})
+    return [xwayland, weston]
+
+
+def answers(number: int) -> bool:
+    return subprocess.run(["xdotool", "getdisplaygeometry"], env={**os.environ, "DISPLAY": f":{number}"},
+                          capture_output=True).returncode == 0
+
+
+def start(number: int, size: str, on_gpu: bool, seconds: float, screens: Path) -> Display:
+    """Start display :number and wait until it answers, then its window manager and RFB
+    server. Polled rather than slept: openbox started before X was ready failed to
+    connect and never retried, and --start-maximized was then a silent no-op for the
+    container's whole life."""
+    remove_stale_locks(number)
+    socket_path = rfb_socket(screens, number)
+    # Left by an RFB server that was killed: x11vnc cannot listen over it.
+    socket_path.unlink(missing_ok=True)
+    x_servers = start_gpu_x_server(number, size, seconds) if on_gpu else [processes.start(x_server_command(number, size))]
+    display = Display(number, socket_path, list(x_servers))
+    deadline = time.monotonic() + seconds
+    while not answers(number):
+        if time.monotonic() > deadline or any(process.poll() is not None for process in x_servers):
+            stop(display)
+            raise DisplayError(f"X server :{number} did not start")
+        time.sleep(0.2)
+    environment = {**os.environ, "DISPLAY": display.name}
+    # Window manager first: Chrome's --start-maximized is a no-op without one.
+    display.processes.insert(0, processes.start(["openbox"], environment))
+    display.processes.insert(0, processes.start(rfb_server_command(number, socket_path)))
+    return display
+
+
+def stop(display: Display) -> None:
+    for process in display.processes:
+        processes.stop(process)
+    remove_stale_locks(display.number)
+    display.rfb_socket.unlink(missing_ok=True)
+
+
+def lowest_free(taken: set[int]) -> int:
+    """The lowest display number above the main one that no browser has."""
+    number = MAIN_DISPLAY + 1
+    while number in taken:
+        number += 1
+    return number

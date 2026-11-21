@@ -1,0 +1,15 @@
+<!doctype html><title>Frames</title>
+<body style="margin:0; height:4000px; font-family:sans-serif">
+<iframe name="shown" src="/frames/shown.html" style="width:400px; height:200px"></iframe>
+<iframe name="below" src="/frames/below.html" style="position:absolute; top:3000px; width:400px; height:200px"></iframe>
+<iframe name="hidden" src="/frames/hidden.html" style="display:none"></iframe>
+<iframe src="/frames/ad.html" style="position:absolute; top:3500px; width:400px; height:200px"></iframe>
+<iframe name="other" src="http://127.0.0.1:{{PORT}}/frames/shown.html?other" style="position:absolute; left:450px; top:0; width:400px; height:200px"></iframe>
+<div id="host" style="position:absolute; top:260px"></div>
+<script>
+  // Content in an open shadow root: a button, and a frame.
+  document.getElementById('host').attachShadow({mode: 'open'}).innerHTML =
+    '<button id="shadow-button" style="width:220px; height:40px">Shadow button</button>' +
+    '<iframe name="shadow" src="/frames/shadow.html" style="display:block; width:300px; height:100px"></iframe>';
+</script>
+</body>

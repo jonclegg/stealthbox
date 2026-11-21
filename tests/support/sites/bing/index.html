@@ -1,0 +1,21 @@
+<!doctype html><title>Search</title>
+<!-- Bing's front page as the search action meets it: a consent banner, the query box
+     (textarea name=q) and the search button (#search_icon). -->
+<body style="font-family:sans-serif">
+<div id="consent" style="padding:8px; background:#eee">We use cookies. <button id="bnp_btn_accept">Accept</button></div>
+<form id="sb_form" action="/bing/search" style="margin:120px auto; width:600px">
+  <textarea name="q" id="sb_form_q" rows="1" style="width:480px; height:34px"></textarea>
+  <div id="search_icon" role="button" style="display:inline-block; width:60px; height:34px; background:#36c"></div>
+</form>
+<script>
+  const form = document.getElementById('sb_form');
+  document.getElementById('bnp_btn_accept').onclick = () => document.getElementById('consent').remove();
+  document.getElementById('search_icon').onclick = () => form.submit();
+  form.q.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); form.submit(); } });
+  if (location.search.includes('challenge')) {
+    const challenge = document.createElement('input');
+    challenge.type = 'hidden'; challenge.name = 'challenge'; challenge.value = '1';
+    form.append(challenge);
+  }
+</script>
+</body>

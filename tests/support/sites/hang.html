@@ -1,0 +1,3 @@
+<!doctype html><title>Hangs</title>
+<!-- A renderer that stops answering: the button starts a loop that never ends. -->
+<button id="hang" style="width:200px; height:40px" onclick="setTimeout(() => { while (true) {} }, 50)">Load more</button>

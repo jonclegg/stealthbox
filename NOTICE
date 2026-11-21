@@ -1,0 +1,64 @@
+Stealthbox
+==========
+
+Stealthbox's own code is licensed under the MIT License (see LICENSE).
+
+The browser
+  Stealthbox's browser is Chromium with Fury's fingerprint patches, built for Linux
+  and downloaded prebuilt from the Stealthbox repository's releases (upstream
+  https://github.com/furyteamtop/fury-antidetect-browser).
+  - Chromium is BSD-3-Clause licensed by The Chromium Authors, with third-party
+    components under their own licenses (listed at chrome://credits in the browser).
+    The core is built with proprietary_codecs (H.264, AAC), as Chrome is.
+  - Fury's patch series is BSD-3-Clause licensed by The Fury Authors
+    (LICENSES/fury-patches-BSD-3-Clause.txt).
+  - src/stealthbox/box/personas/personas.json is derived from Fury's persona catalogue
+    (shared-rs/src/catalogue.rs, AGPL-3.0-or-later) by its `catalogue` example, and is
+    under that license.
+  - The patched llvmpipe the image downloads is Mesa (MIT), built from Debian's source
+    with Stealthbox's patches.
+
+The bot-check module
+  stealthbox_botcheck, which the image downloads prebuilt, is closed source.
+  Copyright (c) 2026 Stealthbox contributors, all rights reserved; it may be used and
+  redistributed only as part of Stealthbox.
+
+The control server
+  The CDP front in src/stealthbox/box (the Origin guard, the /json rewriting and the
+  socket proxy) is adapted from the MIT licensed CloakBrowser wrapper by CloakHQ
+  (https://github.com/CloakHQ/CloakBrowser): its cloakserve. See
+  LICENSES/cloakbrowser-MIT.txt. Stealthbox does not contain or download CloakHQ's
+  proprietary binary.
+
+Patchright (https://github.com/Kaliiiiiiiiii-Vinyzu/patchright, Apache-2.0) is installed
+from PyPI at build time; stealthbox.box.patchright_fixes changes a few lines of its
+driver in the image.
+
+The live view uses x11vnc (GPL-2.0) as each display's RFB server, and ships noVNC's
+client (MPL-2.0; its vnc.html is BSD-2-Clause per its file header) for the console, both
+installed unmodified from Debian packages at build time.
+
+The image downloads at build time, unmodified: Selawik (Microsoft, SIL OFL 1.1) from its
+GitHub release, and the Ubuntu font (Canonical, Ubuntu Font Licence 1.0) and Ubuntu's
+build of Noto Color Emoji (SIL OFL 1.1) from Ubuntu's archive.
+box/fonts/ubuntu-cjk-aliases.conf is Ubuntu's 30-cjk-aliases.conf from
+language-selector-common (GPL-2+), unchanged but for a header comment.
+
+The browser's other fonts are installed unmodified at build time from Debian 13 packages.
+The ones the personas' font files (box/fonts/*.conf) name, and their licenses:
+  - Liberation Sans, Serif and Mono (fonts-liberation): OFL-1.1
+  - DejaVu Sans, Serif and Sans Mono (fonts-dejavu-core): Bitstream Vera license;
+    DejaVu's changes are public domain
+  - URW base35 (fonts-urw-base35): AGPL-3.0 with font exception
+  - Lato (fonts-lato), Comic Neue (fonts-comic-neue), Carlito (fonts-crosextra-carlito),
+    Caladea (fonts-crosextra-caladea): OFL-1.1
+  - Inconsolata (fonts-inconsolata): OFL-1.0
+  - Noto (fonts-noto-*): OFL-1.1
+  - WenQuanYi Zen Hei (fonts-wqy-zenhei): GPL-2.0 with font embedding exception, and
+    the M+ FONTS license for the glyphs it takes from M+
+  - IPAGothic (fonts-ipafont-gothic): IPA Font License 1.0
+  - FreeSans (fonts-freefont-ttf): GPL-3.0-or-later with font exception
+  - Loma (fonts-tlwg-loma-otf): GPL-2.0-or-later with font exception
+
+Stealthbox is an independent project and is not affiliated with or endorsed by CloakHQ
+or the Fury authors.

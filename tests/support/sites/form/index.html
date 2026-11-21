@@ -1,0 +1,90 @@
+<!doctype html><title>Sign-up details</title>
+<!-- The shapes seen on sign-up forms: native lists; TikTok's role=combobox div whose
+     role=option rows sit in a short scrolling list; a combobox naming its list with
+     aria-controls, the list elsewhere in the page; a shop's phone codes as plain <li>s
+     with no role; a menu button that is not a dropdown; a date picker. -->
+<style>
+  body {font-family: sans-serif; margin: 0}
+  .field {position: absolute; left: 20px}
+  .box {position: absolute; height: 36px; border: 1px solid #888; background: #fff; line-height: 36px; padding: 0 6px; box-sizing: border-box}
+  #days {display: none; position: absolute; left: 420px; top: 64px; width: 110px; height: 200px; overflow-y: auto; border: 1px solid #888; background: #fff; z-index: 5}
+  #days.open {display: block}
+  #days [role=option] {height: 30px}
+  #months {display: none; position: absolute; left: 600px; top: 64px; margin: 0; padding: 0; list-style: none; background: #fff; border: 1px solid #888; z-index: 5}
+  #months.open {display: block}
+  #months li {height: 28px; width: 160px}
+  #genders {display: none}
+  #codes {display: none; position: absolute; left: 820px; top: 64px; width: 220px; height: 150px; overflow-y: auto; margin: 0; padding: 0; list-style: none; background: #fff; border: 1px solid #888; z-index: 5}
+  #codes.open {display: block}
+  #codes li {height: 30px}
+  #calendar {display: none; position: absolute; left: 20px; top: 380px; background: #fff; border: 1px solid #888; padding: 6px; z-index: 5}
+  #calendar.open {display: grid; grid-template-columns: repeat(7, 36px); gap: 2px}
+  #calendar button {width: 36px; height: 30px}
+  nav {position: absolute; left: 1100px; top: 20px}
+</style>
+<label class="field" style="top:20px">Month
+  <select id="month" style="width:160px; height:36px"><option>Month</option><option>January</option><option>February</option><option>March</option></select></label>
+<label class="field" style="top:80px">Year <select id="year" style="width:160px; height:36px"></select></label>
+<label class="field" style="top:140px">Country
+  <select id="country" style="width:220px; height:36px"><option>Country</option><option>United Arab Emirates</option><option>United Kingdom</option><option>United States</option></select></label>
+<div id="day" class="box" role="combobox" aria-haspopup="listbox" aria-label="Day" style="left:420px; top:20px; width:110px">1</div>
+<div id="days" role="listbox"></div>
+<div id="birth-month" class="box" role="combobox" aria-controls="months" aria-label="Birth month" style="left:600px; top:20px; width:160px"><span>Birth month</span></div>
+<ul id="genders" role="listbox"><li role="option">Female</li><li role="option">Male</li></ul>
+<ul id="months" role="listbox"></ul>
+<button id="code" aria-haspopup="true" style="position:absolute; left:820px; top:20px; width:140px; height:36px">+1</button>
+<ul id="codes"></ul>
+<nav><button id="account" aria-haspopup="true">Account</button><ul id="menu" style="display:none"><li><a href="/shop/">Business</a></li></ul></nav>
+<label class="field" style="top:330px">Arrival <input id="arrival" readonly placeholder="Pick a date" style="width:160px; height:30px"></label>
+<div id="calendar"></div>
+<button id="save" style="position:absolute; left:20px; top:640px; width:120px; height:36px">Save</button>
+<p id="saved" style="position:absolute; left:200px; top:640px"></p>
+<script>
+  const year = document.getElementById('year');
+  year.innerHTML = '<option>Year</option>' + Array.from({length: 122}, (_, index) => '<option>' + (2026 - index) + '</option>').join('');
+
+  const day = document.getElementById('day'), days = document.getElementById('days');
+  for (let number = 1; number <= 31; number++) {
+    const row = document.createElement('div');
+    row.setAttribute('role', 'option');
+    row.textContent = number;
+    row.onclick = () => { day.textContent = number; days.classList.remove('open'); };
+    days.append(row);
+  }
+  day.onclick = () => days.classList.toggle('open');
+
+  const birth = document.getElementById('birth-month'), months = document.getElementById('months');
+  for (const month of ['January', 'February', 'March', 'April', 'May', 'June']) {
+    const row = document.createElement('li');
+    row.setAttribute('role', 'option');
+    row.textContent = month;
+    row.onclick = () => { birth.firstChild.textContent = month; months.classList.remove('open'); };
+    months.append(row);
+  }
+  birth.onclick = () => months.classList.add('open');
+
+  const code = document.getElementById('code'), codes = document.getElementById('codes');
+  for (const [name, dial] of [['Canada', '+1'], ['France', '+33'], ['Germany', '+49'], ['India', '+91'],
+                              ['Mexico', '+52'], ['Spain', '+34'], ['United Kingdom', '+44'], ['United States', '+1']]) {
+    const item = document.createElement('li');
+    item.textContent = name + ' ' + dial;
+    item.onclick = () => { code.textContent = name + ' ' + dial; codes.classList.remove('open'); };
+    codes.append(item);
+  }
+  code.onclick = () => codes.classList.toggle('open');
+  document.getElementById('account').onclick = () => { document.getElementById('menu').style.display = 'block'; };
+
+  const arrival = document.getElementById('arrival'), calendar = document.getElementById('calendar');
+  for (let number = 1; number <= 30; number++) {
+    const button = document.createElement('button');
+    button.textContent = number;
+    button.onclick = () => { arrival.value = '2026-12-' + String(number).padStart(2, '0'); calendar.classList.remove('open'); };
+    calendar.append(button);
+  }
+  arrival.onclick = () => calendar.classList.add('open');
+
+  document.getElementById('save').onclick = () => {
+    document.getElementById('saved').textContent = ['month', 'year', 'country'].map((id) => document.getElementById(id).value)
+      .concat([day.textContent, birth.textContent, code.textContent, arrival.value]).join(' | ');
+  };
+</script>

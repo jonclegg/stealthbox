@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stealthbox"
+version = "2.0.0.dev0"
+description = "A browser for the sites that block your agent"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "aiohttp>=3.11,<4",
+    "cryptography>=44",
+    "patchright==1.63.0",
+    "pillow>=11",
+]
+
+[project.optional-dependencies]
+box = ["mss>=10", "geoip2>=5", "httpx[socks]>=0.28"]
+test = ["pytest>=8", "pytest-asyncio>=0.25", "pytest-aiohttp>=1.1", "pyyaml>=6"]
+
+[project.scripts]
+stealthbox-client = "stealthbox.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+stealthbox = ["console/*", "console/**/*", "agent/page_scripts/*.js", "agent/guidance/*.md", "box/personas/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit", "tests/api", "tests/cli"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "browser: needs a real Chromium (run with: pytest -m browser tests/browser tests/console tests/stack)",
+    "box: runs inside the built image",
+]
+addopts = "-q -p no:cacheprovider"

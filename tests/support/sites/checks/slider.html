@@ -1,0 +1,26 @@
+<!doctype html><title>Security check</title>
+<!-- A slider check: drag the handle to the end of its track. A jump straight there, with
+     no path between, fails. -->
+<body style="font-family:sans-serif">
+<p>Slide to verify</p>
+<div id="track" style="position:relative; width:300px; height:40px; background:#ddd">
+  <div id="handle" role="button" aria-label="slider handle" style="position:absolute; left:0; top:0; width:40px; height:40px; background:#36c"></div>
+</div>
+<p id="state"></p>
+<script>
+  const handle = document.getElementById('handle'), track = document.getElementById('track');
+  let start = null, moves = 0;
+  handle.addEventListener('mousedown', (event) => { start = event.clientX; moves = 0; });
+  addEventListener('mousemove', (event) => {
+    if (start === null) return;
+    moves += 1;
+    handle.style.left = Math.max(0, Math.min(260, event.clientX - start)) + 'px';
+  });
+  addEventListener('mouseup', () => {
+    if (start === null) return;
+    start = null;
+    if (parseFloat(handle.style.left) >= 240 && moves >= 10) location.href = '/checks/passed.html';
+    else { document.getElementById('state').textContent = 'Try again'; handle.style.left = '0px'; }
+  });
+</script>
+</body>

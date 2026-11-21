@@ -1,0 +1,308 @@
+"""The control server: `python -m stealthbox.box.server`, on port 9222 in the box.
+
+    GET  /                                     every browser's state
+    GET  /ready                                200 once the main browser answers, else 503
+    GET  /json/version, /json/list, /json      the main browser's, socket addresses rewritten
+    GET  /devtools/<path>                      the main browser's CDP sockets, frame for frame
+    POST /input {"target", "actions"}          native input to a tab (input.py)
+    POST /awake {"awake": bool}                the API holds the main browser awake, or lets it rest
+    POST /sessions/<key>/open [{"egress"} | {"site"}]   a task's browser on its own display
+    POST /sessions/<key>/close                 close it and delete its profile copy
+    POST /sessions/<key>/awake {"awake": bool}
+    GET  /sessions/<key>/json/version|list     a task browser's, as above
+    GET  /sessions/<key>/devtools/<path>
+    GET  /egress[?site=], POST /egress/report  egress.py
+
+Every error is {"error": "..."} with a fitting status.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import re
+from pathlib import Path
+
+from aiohttp import web
+
+from stealthbox.box import cdp, egress as egress_module, geometry, input as native_input, resting
+from stealthbox.box.browsers import IMAGE_FONTS, RENDER_NODE, Browser, BrowserError, Browsers, Launcher
+from stealthbox.box.egress import Egress, EgressError
+from stealthbox.box.geoip import GeoIP
+from stealthbox.box.guards import host_is_loopback, origin_is_allowed
+from stealthbox.box.persona import Catalogue, Host
+from stealthbox.config import BoxConfig
+from stealthbox.data import Data
+
+logger = logging.getLogger("stealthbox.box")
+
+BROWSERS = web.AppKey("browsers", Browsers)
+EGRESS = web.AppKey("egress", Egress)
+TOKEN_FILE = web.AppKey("token_file", Path)
+PAGE_TARGET = r"[A-Fa-f0-9]{8,64}"
+
+
+def error(message: str, status: int) -> web.Response:
+    return web.json_response({"error": message}, status=status)
+
+
+@web.middleware
+async def guard_and_answer_errors(request: web.Request, handler):
+    """Nothing for a name but this computer's, no POST from a web page on another site
+    (guards.py), and every refusal as JSON."""
+    if not host_is_loopback(request.headers.get("Host")):
+        logger.warning("Refused %s %s for Host %r", request.method, request.path, request.headers.get("Host"))
+        return error("this server answers only to this computer's name", 403)
+    if request.method == "POST" and not origin_is_allowed(request.headers.get("Origin"), request.headers.get("Host")):
+        return error("untrusted origin", 403)
+    try:
+        return await handler(request)
+    except (BrowserError, EgressError) as failure:
+        return error(str(failure), failure.status)
+    except native_input.InputError as failure:
+        return error(str(failure), 400)
+    except geometry.GeometryError as failure:
+        return error(str(failure), 409)
+
+
+async def json_body(request: web.Request, required: bool) -> dict:
+    if not request.can_read_body:
+        if required:
+            raise native_input.InputError("this route takes a JSON body")
+        return {}
+    if request.content_type != "application/json":
+        raise BrowserError("Content-Type must be application/json", 415)
+    try:
+        body = await request.json()
+    except json.JSONDecodeError as failure:
+        raise native_input.InputError(f"the body is not JSON: {failure}") from failure
+    if not isinstance(body, dict):
+        raise native_input.InputError("the body must be a JSON object")
+    return body
+
+
+def socket_base(request: web.Request, prefix: str) -> str:
+    """Where a client reaches the browser's sockets: the loopback name and port it used (the
+    guard lets nothing else in), so a client on the host gets the port published there."""
+    return f"ws://{request.headers['Host']}/{prefix}devtools/"
+
+
+async def chrome_json(request: web.Request, browser: Browser, endpoint: str, prefix: str) -> web.Response:
+    """Chrome's /json/version or /json/list, its sockets routed through this server.
+    prefix is the route in front of /devtools/: "" for the main browser, "sessions/<key>/"."""
+    try:
+        data = await cdp.fetch_json(browser.port, endpoint)
+    except (OSError, asyncio.TimeoutError) as failure:
+        logger.error("Chrome on port %d did not answer: %s", browser.port, failure)
+        return error("CDP endpoint unreachable", 502)
+    return web.json_response(cdp.rewrite_socket_urls(data, socket_base(request, prefix)))
+
+
+async def handle_root(request: web.Request) -> web.Response:
+    return web.json_response(request.app[BROWSERS].status())
+
+
+async def handle_ready(request: web.Request) -> web.Response:
+    readiness = await request.app[BROWSERS].ready()
+    return web.json_response(readiness, status=200 if readiness["ready"] else 503)
+
+
+async def handle_main_json(request: web.Request) -> web.Response:
+    if request.query:
+        return error(f"the main browser takes no parameters ({', '.join(request.query)}); "
+                     "open a task's browser with POST /sessions/<key>/open", 400)
+    browser = await request.app[BROWSERS].main()
+    return await chrome_json(request, browser, request.match_info.get("endpoint", "list"), "")
+
+
+async def handle_task_json(request: web.Request) -> web.Response:
+    key = request.match_info["key"]
+    browser = request.app[BROWSERS].task(key)
+    return await chrome_json(request, browser, request.match_info["endpoint"], f"sessions/{key}/")
+
+
+async def proxy_devtools(request: web.Request, browser: Browser) -> web.WebSocketResponse:
+    browsers = request.app[BROWSERS]
+    client = web.WebSocketResponse(max_msg_size=0)
+    await client.prepare(request)
+    # While a client is connected the browser stays; once the last one leaves a task
+    # browser closes after unattended_seconds.
+    browsers.connect(browser)
+    try:
+        await cdp.proxy_socket(client, f"ws://127.0.0.1:{browser.port}/devtools/{request.match_info['path']}",
+                               lambda: resting.wake(browser))
+    finally:
+        browsers.disconnect(browser)
+    return client
+
+
+def refuse_untrusted_socket(request: web.Request) -> web.Response | None:
+    if origin_is_allowed(request.headers.get("Origin"), request.headers.get("Host")):
+        return None
+    logger.warning("Refused a CDP socket from Origin %r for Host %r", request.headers.get("Origin"),
+                   request.headers.get("Host"))
+    return web.Response(status=403, text="Forbidden: untrusted WebSocket origin\n")
+
+
+async def handle_main_devtools(request: web.Request) -> web.StreamResponse:
+    refused = refuse_untrusted_socket(request)
+    if refused is not None:
+        return refused
+    return await proxy_devtools(request, await request.app[BROWSERS].main())
+
+
+async def handle_task_devtools(request: web.Request) -> web.StreamResponse:
+    refused = refuse_untrusted_socket(request)
+    if refused is not None:
+        return refused
+    return await proxy_devtools(request, request.app[BROWSERS].task(request.match_info["key"]))
+
+
+async def handle_task_open(request: web.Request) -> web.Response:
+    key = request.match_info["key"]
+    body = await json_body(request, required=False)
+    egress = await request.app[EGRESS].requested(body.get("egress"), body.get("site"))
+    browser = await request.app[BROWSERS].open_task(key, egress)
+    return web.json_response({"session": key, "display": browser.display.name,
+                              "rfb_socket": str(browser.display.rfb_socket),
+                              "egress": browser.egress, "exit_ip": browser.exit_ip, "timezone": browser.timezone})
+
+
+async def handle_task_close(request: web.Request) -> web.Response:
+    key = request.match_info["key"]
+    return web.json_response({"session": key, "terminated": await request.app[BROWSERS].close(key)})
+
+
+async def handle_awake(request: web.Request) -> web.Response:
+    """Hold a browser awake, or let it rest again. The API holds one while it works in it
+    or someone watches it; let go, it rests after rest_seconds unused."""
+    if request.content_type != "application/json":
+        return error("Content-Type must be application/json", 415)
+    awake = (await json_body(request, required=True)).get("awake")
+    if not isinstance(awake, bool):
+        return error("awake must be true or false", 400)
+    browsers = request.app[BROWSERS]
+    if "key" in request.match_info:
+        browser = browsers.task(request.match_info["key"])
+    else:
+        browser = browsers.running("main")
+        if browser is None:
+            return error("the main browser is not running", 404)
+    browser.kept_awake = awake
+    # Let go, it rests rest_seconds from now, as after any other use.
+    await resting.wake(browser)
+    return web.json_response({"awake": awake})
+
+
+async def handle_input(request: web.Request) -> web.Response:
+    if request.content_type != "application/json":
+        return error("Content-Type must be application/json", 415)
+    body = await json_body(request, required=True)
+    target = body.get("target")
+    if not isinstance(target, str) or not re.fullmatch(PAGE_TARGET, target):
+        return error("target must be a page target id", 400)
+    actions = native_input.check_actions(body.get("actions"))
+    # The browser that has the tab, and so the display its input goes to.
+    browser = await request.app[BROWSERS].browser_for_target(target)
+    # A frozen page would take the input without drawing it.
+    await resting.wake(browser)
+    async with cdp.session(cdp.page_url(browser.port, target)) as session:
+        await session.send("Page.bringToFront")
+        window = await session.send("Browser.getWindowForTarget")
+        metrics = await session.send("Page.getLayoutMetrics")
+        inner_width = await cdp.isolated_inner_width(session)
+    viewport = geometry.viewport(window["bounds"], metrics, inner_width)
+    steps = [step for action in actions for step in native_input.xdotool_steps(action, viewport.origin, viewport.zoom)]
+    await native_input.run_script(steps, browser.display.name)
+    cursor = await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name)
+    return web.json_response({"ok": True, "origin": list(viewport.origin), "zoom": viewport.zoom,
+                              "actions": len(actions), "cursor": cursor})
+
+
+async def handle_egress(request: web.Request) -> web.Response:
+    return web.json_response(await request.app[EGRESS].describe(request.query.get("site")))
+
+
+async def handle_egress_report(request: web.Request) -> web.Response:
+    """What a page on an egress showed. Moves the site when the evidence settles it, and
+    then drops the protection vendor's cookies for it from the main browser, so the
+    site judges it afresh on its new egress. Only with the box's API token."""
+    if not egress_module.has_api_token(request.headers.get("Authorization", ""), request.app[TOKEN_FILE]):
+        return error("the egress report takes the box's API token as a bearer token", 401)
+    body = await json_body(request, required=True)
+    verdict, result = await request.app[EGRESS].record(body)
+    dropped = None
+    if result["drop_cookies"]:
+        main = request.app[BROWSERS].running("main")
+        if main is not None:
+            dropped = await egress_module.drop_cookies(main.port, result["site"], result["drop_cookies"])
+        logger.info("Egress for %s moved to %s (%s); vendor cookies dropped: %s",
+                    result["site"], result["egress"], result["reason"], dropped)
+    return web.json_response({"verdict": verdict, **result, "cookies_dropped": dropped})
+
+
+def make_app(browsers: Browsers, egress: Egress, token_file: Path) -> web.Application:
+    app = web.Application(middlewares=[guard_and_answer_errors])
+    app[BROWSERS] = browsers
+    app[EGRESS] = egress
+    app[TOKEN_FILE] = token_file
+    app.router.add_get("/", handle_root)
+    app.router.add_get("/ready", handle_ready)
+    for path in ("/json", "/json/"):
+        app.router.add_get(path, handle_main_json)
+    for path in ("/json/{endpoint:version|list}", "/json/{endpoint:version|list}/"):
+        app.router.add_get(path, handle_main_json)
+    app.router.add_get("/devtools/{path:.+}", handle_main_devtools)
+    app.router.add_post("/input", handle_input)
+    app.router.add_post("/awake", handle_awake)
+    app.router.add_post("/sessions/{key}/open", handle_task_open)
+    app.router.add_post("/sessions/{key}/close", handle_task_close)
+    app.router.add_post("/sessions/{key}/awake", handle_awake)
+    for path in ("/sessions/{key}/json/{endpoint:version|list}", "/sessions/{key}/json/{endpoint:version|list}/"):
+        app.router.add_get(path, handle_task_json)
+    app.router.add_get("/sessions/{key}/devtools/{path:.+}", handle_task_devtools)
+    app.router.add_get("/egress", handle_egress)
+    app.router.add_post("/egress/report", handle_egress_report)
+    app.cleanup_ctx.append(run_browsers)
+    return app
+
+
+async def run_browsers(app: web.Application):
+    """Take up what an earlier control server left running, start the main browser
+    (not waiting for a first client), and watch them; close them all on the way out."""
+    browsers = app[BROWSERS]
+    await browsers.launcher.start()
+    await browsers.adopt()
+    watchers = [asyncio.create_task(browsers.keep_up(), name="keep-up"),
+                asyncio.create_task(browsers.watch_for_hangs(), name="hang-watch")]
+    if browsers.config.rest_seconds > 0:
+        watchers.append(asyncio.create_task(resting.rest_idle(browsers), name="rest"))
+    yield
+    for watcher in watchers:
+        watcher.cancel()
+    for watcher in watchers:
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
+    await browsers.shutdown()
+
+
+def build(config: BoxConfig) -> web.Application:
+    geoip = GeoIP(config.cache_dir, config.geoip_timeout_seconds, config.geoip_refresh_seconds,
+                  config.geoip_request_seconds, config.geoip_download_seconds)
+    egress = Egress(config.egress_table_path, config.proxy, geoip.exit_ip)
+    host = Host.detect(RENDER_NODE, IMAGE_FONTS)
+    launcher = Launcher(config, geoip, egress, host, Catalogue.load())
+    return make_app(Browsers(config, launcher, egress), egress, Data(config.data_dir).api_token)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s box %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    config = BoxConfig.from_environment()
+    web.run_app(build(config), host="0.0.0.0", port=config.port, print=None,
+                shutdown_timeout=config.browser_close_seconds)
+
+
+if __name__ == "__main__":
+    main()

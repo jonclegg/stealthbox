@@ -1,0 +1,107 @@
+# Tests, shell and PowerShell checks and an image build, on every pull request and every push to main.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Stealthbox with its test dependencies
+        run: pip install -e ".[test,box]"
+      - name: Run the fast tests
+        # The configured test paths: tests/unit, tests/api and tests/cli.
+        run: python -m pytest
+      - name: Run the launcher and installer tests
+        # Against fake docker, curl and engine installers; minutes of shell, so not in the everyday run.
+        run: python -m pytest tests/install
+
+  browser-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Stealthbox with its test dependencies
+        run: pip install -e ".[test,box]"
+      - name: Install Patchright's Chromium
+        run: python -m patchright install --with-deps chromium
+      - name: Run the browser tests
+        run: python -m pytest -m browser tests/browser tests/console tests/stack
+
+  shell:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck the launcher, the installer and the clean-machine scripts
+        run: shellcheck -s sh bin/stealthbox install.sh tests/install/on-a-clean-machine/*.sh tests/install/on-a-clean-machine/machine/entrypoint.sh
+      - name: Run them under dash and BusyBox ash as well as bash
+        run: |
+          sudo apt-get install -y -qq dash busybox >/dev/null
+          for shell in dash "busybox ash" bash; do
+            $shell -n bin/stealthbox
+            $shell -n install.sh
+          done
+
+  powershell:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the PowerShell scripts parse
+        shell: pwsh
+        run: |
+          foreach ($script in "install.ps1", "bin/stealthbox.ps1") {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors | ForEach-Object { Write-Error "${script}: $_" }; exit 1 }
+          }
+
+  image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the prebuilt release files can be downloaded without a login
+        id: files
+        # The browser, the GPU library and the bot-check module are release assets of the product's
+        # repository, which is private for now: GitHub answers an anonymous request with 404. A build
+        # would fail on that for a reason that is not a break in the code, so it is skipped, and says so.
+        run: |
+          public=true
+          for prefix in FURY_CORE LLVMPIPE BOTCHECK; do
+            repository=$(sed -n "s/^ARG ${prefix}_REPO=//p" box/Dockerfile)
+            tag=$(sed -n "s/^ARG ${prefix}_TAG=//p" box/Dockerfile)
+            case $prefix in
+              FURY_CORE) name=fury-core-linux-x64.tar.xz ;;
+              LLVMPIPE) name=stealthbox-llvmpipe-linux-x86_64.tar.xz ;;
+              BOTCHECK) name=stealthbox-botcheck-linux-x86_64.tar.gz ;;
+            esac
+            url="https://github.com/$repository/releases/download/$tag/$name"
+            if ! curl -fsSIL --retry 2 -o /dev/null "$url"; then
+              echo "::notice title=Image build skipped::$url cannot be downloaded without a login. The build runs once the release files are public."
+              public=false
+            fi
+          done
+          echo "public=$public" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+        if: steps.files.outputs.public == 'true'
+      - name: Build the image
+        if: steps.files.outputs.public == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: box/Dockerfile
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=ci
+          cache-to: type=gha,scope=ci,mode=max

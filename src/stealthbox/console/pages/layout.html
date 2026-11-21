@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{title}}</title>
+<link rel="icon" href="/console/brand/favicon.png">
+<link rel="stylesheet" href="/console/style.css">
+</head>
+<body class="one-time"><main>
+<p class="brand"><img src="/console/brand/favicon.png" alt="" width="28" height="28">Stealthbox</p>
+<div class="card">
+{{body}}
+</div>
+<script>
+(() => {
+  // A form says it is working as soon as it is sent: checking a key can take a while.
+  for (const form of document.forms) {
+    const button = form.querySelector('button[type=submit]');
+    const label = button.textContent;
+    form.addEventListener('submit', () => {
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = button.dataset.working;
+    });
+    // Back from the next page restores this one as it was left: a working button again.
+    // The first field hears an input, so a page that checks its fields as they change
+    // (the password page) decides again whether the button may be pressed.
+    addEventListener('pageshow', () => {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      button.textContent = label;
+      form.querySelector('input:not([hidden]):not([type=hidden])').dispatchEvent(new Event('input'));
+    });
+  }
+})();
+</script>
+</main></body></html>

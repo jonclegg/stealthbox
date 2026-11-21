@@ -1,0 +1,151 @@
+"""The product's Surface: what the agent sees is the task browser's X display, and what it
+touches is real X11 input through the box.
+
+The screenshot is taken from the display, not with CDP: input is real X11 events, so the
+model has to see what they land on. A CDP screenshot leaves out browser UI drawn over the
+page (a permission prompt, the crash-restore bubble, an open dropdown or autofill list),
+and each of those took clicks the model could not explain. The display is cropped to the
+page's viewport, placed from the window's real bounds as the box places input
+(stealthbox.box.geometry), and scaled to CSS pixels, so a screenshot pixel is a CSS pixel.
+"""
+
+from __future__ import annotations
+
+import io
+import random
+from collections.abc import Callable
+from typing import Protocol
+
+import mss
+import mss.exception
+from patchright.sync_api import Error as PlaywrightError
+from patchright.sync_api import Page
+from PIL import Image
+
+from stealthbox.agent.page import cdp, target_id
+from stealthbox.agent.types import Cursor, Screenshot, Surface, SurfaceError
+from stealthbox.box.geometry import GeometryError, viewport
+from stealthbox.config import Config
+from stealthbox.pool.box import Box, BoxError
+
+JPEG_QUALITY = 85
+
+
+class TabSurface(Surface, Protocol):
+    """A Surface that says which tab it is on: the run's last tab, once the run is over."""
+
+    page: Page
+
+
+def crop(bounds: dict, metrics: dict, inner_width: float) -> tuple[dict, tuple[int, int]]:
+    """Where the page's viewport is on the display, as an mss region in X11 pixels, and its
+    size in CSS pixels. `bounds` are Browser.getWindowForTarget's, `metrics` are
+    Page.getLayoutMetrics', `inner_width` the page's innerWidth. Raises GeometryError for a
+    window wider than its page plus a frame (a docked DevTools pane) or a pinch-zoomed page.
+
+    The frame's width is measured, not assumed: a normal Chrome window has a 4 px frame,
+    but a popup (Stripe's Link checkout) gets the window manager's title bar and none at
+    the sides. Assuming 4 px there put the capture 8 device pixels past the screen's edge,
+    and every screenshot of it failed (17.11.2026). innerWidth, unlike the visual viewport,
+    counts a classic scrollbar, so the difference is the frame alone."""
+    placed = viewport(bounds, metrics, inner_width)
+    device, css = metrics["visualViewport"], metrics["cssVisualViewport"]
+    region = {"left": placed.origin[0], "top": placed.origin[1],
+              "width": round(device["clientWidth"]), "height": round(device["clientHeight"])}
+    return region, (round(css["clientWidth"]), round(css["clientHeight"]))
+
+
+def to_css_pixels(image: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """The grab at CSS scale. A whole-number scale (the HiDPI personas' 2x) averages each
+    block of pixels: 6 ms on a Linux laptop against 95 ms for LANCZOS (06.11.2026,
+    2880x1376)."""
+    if image.size == size:
+        return image
+    factor = image.width // size[0]
+    whole = factor >= 1 and image.width == factor * size[0] and image.height == factor * size[1]
+    return image.reduce(factor) if whole else image.resize(size, Image.LANCZOS)
+
+
+class ScreenSurface:
+    def __init__(self, box: Box, display: Callable[[], str], page: Page, config: Config):
+        self.box = box
+        self.display = display                # the browser's display now: an egress switch moves it
+        self.page = page
+        self.config = config
+
+    def use(self, page: Page) -> None:
+        self.page = page
+
+    def screenshot(self) -> Screenshot:
+        try:
+            if self.page.evaluate("document.visibilityState") != "visible":
+                # A hidden tab brought to the front restores its minimized window too, and
+                # the display shows the page only once Chrome paints it again: grabbed at
+                # once, it was black (the first run in the image, 0.05-0.3 s).
+                self.page.bring_to_front()
+                self.page.wait_for_timeout(random.uniform(*self.config.window_restore_seconds) * 1000)
+            bounds, inner_width = self._window_on_screen()
+            metrics = cdp(self.page, "Page.getLayoutMetrics")
+        except PlaywrightError as error:  # the page navigated or closed mid-call; the loop retries
+            raise SurfaceError(f"the window could not be read: {str(error).splitlines()[0][:200]}") from error
+        try:
+            region, size = crop(bounds, metrics, inner_width)
+        except GeometryError as error:
+            raise SurfaceError(str(error)) from error
+        try:
+            with mss.MSS(display=self.display()) as screen:
+                raw = screen.grab(region)
+        except mss.exception.ScreenShotError as error:  # the region is off the X screen; the loop retries
+            raise SurfaceError(f"the display could not be read at {region}: {error}") from error
+        image = to_css_pixels(Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), size)
+        out = io.BytesIO()
+        image.save(out, "JPEG", quality=JPEG_QUALITY)
+        return Screenshot(jpeg=out.getvalue(), width=image.width, height=image.height)
+
+    def send(self, actions: list[dict]) -> Cursor:
+        try:
+            self._window_on_screen()
+            target = target_id(self.page)
+        except PlaywrightError as error:
+            raise SurfaceError(f"the tab could not be reached: {str(error).splitlines()[0][:200]}") from error
+        try:
+            x, y = self.box.input(target, actions)
+        except BoxError as error:
+            raise SurfaceError(f"input was not delivered: {error}") from error
+        return Cursor(x, y)
+
+    def cursor(self) -> Cursor:
+        """The real pointer: every move starts from it, or the page sees one pointermove
+        hundreds of pixels long."""
+        return self.send([])
+
+    def _window_on_screen(self) -> tuple[dict, float]:
+        """The window's bounds and the page's innerWidth, once it is on screen at a usable size.
+
+        Real X11 input needs the window on screen. Chrome restores a window's saved state
+        after a crash, and a minimized one stays unmapped: every click and key then lands
+        nowhere while CDP screenshots still render the page (a whole site-test shard typed
+        into an empty Bing box). A CDP client sharing the browser shrank a run's viewport to
+        300x250 for seven minutes; a window under the minimum size is maximized again."""
+        window = cdp(self.page, "Browser.getWindowForTarget")
+        if window["bounds"]["windowState"] == "minimized":
+            self._set_window(window["windowId"], "normal")
+        width, height = self.page.evaluate("[innerWidth, innerHeight]")
+        if width < self.config.window_min_width or height < self.config.window_min_height:
+            self._set_window(window["windowId"], "normal")
+            self._set_window(window["windowId"], "maximized")
+            # Measured again: the width from before measured a maximized window as a 500 px
+            # page in a 710 px frame, and the screenshot was refused (first run in the image).
+            width = self.page.evaluate("innerWidth")
+        return cdp(self.page, "Browser.getWindowForTarget")["bounds"], width
+
+    def _set_window(self, window: int, state: str) -> None:
+        cdp(self.page, "Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": state}})
+        self.page.wait_for_timeout(random.uniform(*self.config.window_restore_seconds) * 1000)
+
+
+def screen_surfaces(box: Box, config: Config):
+    """The product's surface factory: a ScreenSurface on the task browser's display."""
+    def make(display: Callable[[], str], page: Page) -> ScreenSurface:
+        return ScreenSurface(box, display, page, config)
+    return make
