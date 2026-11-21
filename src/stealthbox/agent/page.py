@@ -209,7 +209,7 @@ def read_page(page: Page, config: Config) -> str:
 # ---------------------------------------------------------------- fields
 
 def describe_field(element: ElementHandle) -> dict:
-    """{frame, typable, textField, password, labelledPassword, holds}: describe_field.js."""
+    """{frame, typable, textField, password, labelledPassword, withheld, holds}: describe_field.js."""
     return element.evaluate(script("describe_field"))
 
 

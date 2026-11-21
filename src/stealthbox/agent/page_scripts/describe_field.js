@@ -4,21 +4,26 @@
   const input = tag === 'INPUT';
   const named = [el.id, el.name, el.autocomplete, el.getAttribute('aria-label'), el.placeholder].join(' ');
   const card = /(^|\s)cc-/.test(el.getAttribute('autocomplete') || '');
-  // What the field holds, for the log line after a click: never a password's or a card's,
-  // and buttons and checkboxes are inputs with a value too.
+  const password = input && el.type === 'password';
+  const textInput = input && ['text', 'search', 'email', 'url', 'tel', 'number'].includes(el.type);
+  const passwordWords = /password|passwd|pwd|\bpass\b/i.test(named);
+  // Buttons and checkboxes are inputs with a value too; these are the fields text is typed into.
+  const textField = tag === 'TEXTAREA' || textInput || el.isContentEditable;
+  // What the field holds, for the log line after a click: never a card's, nor a password's,
+  // whether the page masks it or only labels it one.
+  const withheld = card ? 'a card detail' : (password || passwordWords) && textField ? 'a password' : null;
   let holds = null;
-  if (card) holds = '(a card detail, not shown)';
-  else if (tag === 'TEXTAREA') holds = el.value;
-  else if (input && ['text', 'search', 'email', 'url', 'tel', 'number'].includes(el.type)) holds = el.value;
-  else if (el.isContentEditable) holds = el.innerText.trim();
+  if (withheld === null && (tag === 'TEXTAREA' || textInput)) holds = el.value;
+  else if (withheld === null && el.isContentEditable) holds = el.innerText.trim();
   return {
     frame,
     // What typing can go into. A field inside a frame is focused through the frame element.
     typable: frame || el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag),
-    textField: holds !== null,
-    password: input && el.type === 'password',
+    textField,
+    password,
     // A text field the page labels as a password (Temu's sign-up password is type=text).
-    labelledPassword: input && el.type === 'text' && /password|passwd|pwd|\bpass\b/i.test(named),
+    labelledPassword: input && el.type === 'text' && passwordWords,
+    withheld,
     holds,
   };
 }

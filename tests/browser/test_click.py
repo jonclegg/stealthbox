@@ -71,3 +71,12 @@ def test_a_click_that_focuses_a_text_field_says_what_it_holds(harness):
 def test_a_password_field_click_never_shows_its_value(harness):
     step = clicked(harness, '<input type="password" value="hunter2" style="width:300px; height:40px">', y=20)
     assert "hunter2" not in step.did and step.did == "click (100,20)"
+
+
+def test_a_text_field_labelled_password_never_shows_its_value(harness):
+    for html in ('<input type="text" aria-label="Password" value="hunter2" style="width:300px; height:40px">',
+                 '<input type="email" placeholder="Your password" value="hunter2" style="width:300px; height:40px">'):
+        harness.steps.clear()
+        step = clicked(harness, html, y=20)
+        assert "hunter2" not in step.did
+        assert step.did == "click (100,20): a text field holding a password (not shown) has focus; `type` replaces what it holds"

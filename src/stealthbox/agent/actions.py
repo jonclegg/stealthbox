@@ -75,6 +75,7 @@ class Run:
     scan: Scan = field(default_factory=lambda: Scan(blocks=[], hints=[]))
     last_read: str = ""
     new_passwords: set[tuple[str, str]] = field(default_factory=set)
+    typed_secrets: list[str] = field(default_factory=list)  # saved values Stealthbox typed for a placeholder
     entered: str | None = None                            # the site the last `open` entered
     files: list[str] = field(default_factory=list)        # saved, under the task's files folder
     cost_usd: float = 0.0
@@ -170,9 +171,7 @@ def click(run: Run, decision: Decision) -> str:
         focused = None
     if focused is not None and focused[1]["textField"]:
         # Said, or the model clicks a field again and again "to focus it first".
-        holds = focused[1]["holds"]
-        holding = f"holding {holds[:80]!r}" if holds else "that is empty"
-        return f"click ({x},{y}): a text field {holding} has focus; `type` replaces what it holds"
+        return f"click ({x},{y}): a text field {_holding(run, focused[1])} has focus; `type` replaces what it holds"
     if aimed != (x, y):
         return f"click ({x},{y}), sent to the challenge checkbox where it is now {aimed}"
     if covered and page_url(page) == url_before:
@@ -186,6 +185,19 @@ def click(run: Run, decision: Decision) -> str:
             return (f"click ({x},{y}) landed on {covered['cover']}, which covers the {covered['control']} "
                     f"under it; scroll so the control is clear of it, or press Enter in the form")
     return f"click ({x},{y})"
+
+
+def _holding(run: Run, field: dict) -> str:
+    """What a focused text field holds, for the model, never a secret: not a password or a card
+    detail, and not a saved value Stealthbox typed into it for a placeholder."""
+    if field["withheld"]:
+        return f"holding {field['withheld']} (not shown)"
+    holds = field["holds"]
+    if not holds:
+        return "that is empty"
+    if any(secret in holds for secret in run.typed_secrets):
+        return "holding what Stealthbox typed from a saved login (not shown)"
+    return f"holding {holds[:80]!r}"
 
 
 def hover(run: Run, decision: Decision) -> str:

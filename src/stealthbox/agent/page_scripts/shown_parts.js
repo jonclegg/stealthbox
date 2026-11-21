@@ -3,6 +3,8 @@
   // its text nodes outside any list of options it holds (an open list inside it would
   // otherwise show every option as chosen).
   const field = dropdown.matches('input') ? dropdown : dropdown.querySelector('input');
+  // Never a password's value: it would reach the step's log line.
+  if (field && field.type === 'password') return ['(a password, not shown)'];
   if (field && field.value) return [field.value.trim()];
   const parts = [];
   const walker = document.createTreeWalker(dropdown, NodeFilter.SHOW_TEXT);

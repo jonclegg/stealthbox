@@ -193,3 +193,23 @@ def test_a_new_login_on_a_subdomain_is_saved_under_the_site_the_run_opened(harne
                 reply(), message="Sign up with shop@signup.example")
     assert harness.did()[2].endswith("on shop.localhost, saved in Stealthbox)")
     assert harness.logins.get("shop.localhost")[0] == "shop@signup.example"
+
+
+def test_a_field_stealthbox_typed_a_saved_value_into_never_shows_it_on_a_click(harness):
+    harness.logins.save("localhost", USERNAME, PASSWORD)
+    harness.open("/signin/")
+    clicking = lambda label: lambda request: click(hint(request, label=label))  # noqa: E731
+    outcome = harness.run(typing("Email", "{login.username}"), clicking("Email"), reply("Typed."))
+    assert harness.did()[1] == ("click (%d,%d): a text field holding what Stealthbox typed from a saved login "
+                                "(not shown) has focus; `type` replaces what it holds" % (harness.steps[1].x, harness.steps[1].y))
+    assert USERNAME not in everything_recorded(harness, outcome)
+
+
+def test_a_new_password_typed_into_a_field_labelled_password_never_shows_on_a_click(harness):
+    page = harness.open("/signup/")
+    outcome = harness.run(typing("Password", "{login.new_password}", username="shop@signup.example"),
+                          lambda request: click(hint(request, label="Password")), reply(),
+                          message="Sign up with shop@signup.example")
+    password = harness.logins.get("localhost")[1]
+    assert page.input_value("#labelled") == password
+    assert "not shown" in harness.did()[1] and password not in everything_recorded(harness, outcome)

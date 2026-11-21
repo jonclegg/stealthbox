@@ -84,7 +84,9 @@ def _type_login(run: Run, placeholder: str) -> str:
     # A field the page merely labels a password never gets a saved one: it shows on screen.
     if placeholder == LOGIN_PASSWORD and (focused is None or not focused[1]["password"]):
         return f"type {placeholder} refused: the password goes only into a password field"
-    run.send(input.typing(login[0] if placeholder == LOGIN_USERNAME else login[1]))
+    value = login[0] if placeholder == LOGIN_USERNAME else login[1]
+    run.typed_secrets.append(value)
+    run.send(input.typing(value))
     return f"type {placeholder} (the {site} login saved in Stealthbox)"
 
 
@@ -170,6 +172,7 @@ def _type_new_password(run: Run, username: str | None) -> str:
         return f"type {LOGIN_NEW_PASSWORD} refused: {error}; ask the user"
     if made:
         run.new_passwords.add(key)
+    run.typed_secrets.append(password)
     run.send(input.typing(password))
     shown = " into a field labelled password that is not masked" if kind == "labelled" else ""
     return f"type {LOGIN_NEW_PASSWORD}{shown} (a new password for {username} on {site}, saved in Stealthbox)"
