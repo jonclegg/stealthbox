@@ -169,6 +169,12 @@ async def cdp_answers(port: int, timeout: float) -> bool:
         return False
 
 
+def hand_plan(process: subprocess.Popen, plan: dict) -> None:
+    """The launcher reads its plan to the end, then the pipe closes."""
+    process.stdin.write(json.dumps(plan).encode())
+    process.stdin.close()
+
+
 class Launcher:
     """Starts a browser's core for the persona, from the control server, as root."""
 
@@ -251,8 +257,7 @@ class Launcher:
         logger.info("Launching %s: persona %s (%s), seed %s, port %d, %s via %s, %s, %s", key, persona.name,
                     persona.rendering, seed, launch.port, egress, place.exit_ip, place.timezone, place.locale)
         process = processes.start([sys.executable, "-m", "stealthbox.box.launcher"], stdin=subprocess.PIPE)
-        process.stdin.write(json.dumps(plan).encode())
-        process.stdin.close()
+        await asyncio.to_thread(hand_plan, process, plan)
         if not await self.wait_for_cdp(process, launch.port):
             processes.stop(process)
             raise BrowserError("Chrome failed to start", 502)
@@ -266,13 +271,13 @@ class Launcher:
         maximized window fills the persona's available area."""
         config = chrome.openbox_config(OPENBOX_SYSTEM_CONFIG.read_text(), desktop)
         await asyncio.to_thread(chrome.write_atomically, OPENBOX_CONFIG, config)
-        # The openbox of this browser's display; the desktop count in rc.xml is read only
-        # when openbox starts, so it is set now too.
-        await native_input.run_xdotool(["set_num_desktops", "1"], display)
+        # The openbox of this browser's display.
         reconfigure = await asyncio.create_subprocess_exec("openbox", "--reconfigure",
                                                            env={**os.environ, "DISPLAY": display})
         if await reconfigure.wait() != 0:
             raise BrowserError(f"openbox on {display} did not take its new desktop", 500)
+        # The desktop count in rc.xml is read only when openbox starts; set it now.
+        await native_input.run_xdotool(["set_num_desktops", "1"], display)
 
     async def wait_for_cdp(self, process: Process, port: int) -> bool:
         deadline = time.monotonic() + self.config.browser_start_seconds

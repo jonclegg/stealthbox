@@ -183,6 +183,13 @@ def sysctls(tmp_path, ttl, timestamps, maximum):
     return folder
 
 
+def test_a_display_no_catalogue_machine_has_stops_the_box(tmp_path):
+    supervisor.check_persona(BoxConfig(data_dir=tmp_path, persona="macos", display_size="2880x1800"))
+    supervisor.check_persona(BoxConfig(data_dir=tmp_path, persona="linux", display_size="1280x800"))
+    with pytest.raises(SupervisorError, match="STEALTHBOX_DISPLAY_SIZE"):
+        supervisor.check_persona(BoxConfig(data_dir=tmp_path, persona="macos", display_size="1920x1080"))
+
+
 def test_the_windows_handshake_needs_its_sysctls(tmp_path):
     loaded = []
     config = BoxConfig(data_dir=tmp_path, tcp_fingerprint="windows")
@@ -294,7 +301,7 @@ def test_the_image_supervisor_runs_the_control_server_and_the_api_under_faulthan
     assert [service.name for service in found.services] == ["control server", "api"]
     assert [service.argv[1:] for service in found.services] == [
         ["-X", "faulthandler", "-u", "-m", "stealthbox.box.server"], ["-X", "faulthandler", "-u", "-m", "stealthbox.api"]]
-    assert len(found.prepare) == 6 and len(found.ready_checks) == 2
+    assert len(found.prepare) == 7 and len(found.ready_checks) == 2
 
 
 def test_the_launcher_child_is_importable_without_the_control_servers_dependencies():

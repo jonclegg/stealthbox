@@ -1,7 +1,7 @@
 """The box's first process under tini: `python -m stealthbox.box.supervisor`.
 
-In order: clear what a previous container left, check the Windows TCP handshake's
-settings, set the container's clock, install the persona's fonts, prepare the profile,
+In order: clear what a previous container left, check that a catalogue machine has the
+display's size and the Windows TCP handshake's settings, set the container's clock, install the persona's fonts, prepare the profile,
 fetch Widevine, start the main display (X server, window manager, RFB server), then the
 control server and the API. It restarts the control server and the API whenever they
 exit, writes <run>/ready once the main browser and the API answer, and stops the box
@@ -29,7 +29,7 @@ import aiohttp
 from stealthbox.box import displays, processes
 from stealthbox.box.browsers import RENDER_NODE
 from stealthbox.box.chrome import BROWSER_HOME, BROWSER_USER, CORE
-from stealthbox.box.persona import GPU, Host, detect_gpu, rendering_for
+from stealthbox.box.persona import GPU, Catalogue, Host, PersonaError, choose_machine, detect_gpu, rendering_for
 from stealthbox.config import BoxConfig
 
 logger = logging.getLogger("stealthbox.box")
@@ -57,6 +57,17 @@ def clear_previous_run(config: BoxConfig, x_root: Path = Path("/tmp")) -> None:
     config.browsers_dir.mkdir(parents=True)
     for lock in [*x_root.glob(".X*-lock"), *(x_root / ".X11-unix").glob("X*")]:
         lock.unlink(missing_ok=True)
+
+
+def check_persona(config: BoxConfig, catalogue: Catalogue | None = None) -> None:
+    """A macOS or Windows persona is a catalogue machine whose screen is the display: a
+    display none has stops the box here, not at every launch."""
+    if config.persona == "linux":
+        return
+    try:
+        choose_machine(catalogue or Catalogue.load(), config.persona, 0, config.display)
+    except PersonaError as error:
+        raise SupervisorError(str(error)) from error
 
 
 def check_tcp_fingerprint(config: BoxConfig, sysctls: Path = Path("/proc/sys/net/ipv4"),
@@ -205,6 +216,7 @@ class Supervisor:
         on_gpu = rendering_for(config.persona, Host(os.uname().machine, detect_gpu(RENDER_NODE), frozenset())) == GPU
         prepare = [
             lambda: clear_previous_run(config),
+            lambda: check_persona(config),
             lambda: check_tcp_fingerprint(config),
             lambda: set_timezone(config.container_timezone),
             lambda: install_fonts(config.persona),
