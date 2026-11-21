@@ -143,9 +143,9 @@ class Logins:
         matches = [site for site in saved if host == site or host.endswith("." + site)]
         return max(matches, key=len) if matches else None
 
-    def sites(self) -> list[dict]:
+    def list(self) -> list[dict]:
         """Each saved login without its password: site, username, when it was saved."""
         with self.lock:
             logins = self._read()
-        return [{"site": site, "username": login["username"], "saved": login["saved"]}
+        return [{"site": site, "username": login["username"], "when": login["saved"]}
                 for site, login in sorted(logins.items())]
