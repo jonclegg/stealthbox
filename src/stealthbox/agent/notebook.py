@@ -128,7 +128,7 @@ def note_site(site: str | None, url: str) -> str:
     if name == "general":
         return "general"
     named = site_of(name if "://" in name else "https://" + name) if name else ""
-    if SITE_NAME.fullmatch(named) and "." in named:
+    if SITE_NAME.fullmatch(named):
         return named
     return site_of(url) or "general"
 

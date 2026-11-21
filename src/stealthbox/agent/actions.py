@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 import stealthbox_botcheck as botcheck
 from patchright.sync_api import Error as PlaywrightError
 from patchright.sync_api import Page
+from patchright.sync_api import TimeoutError as PlaywrightTimeout
 
 from stealthbox.agent import images, input, search, secrets, selects
 from stealthbox.agent.page import (
@@ -142,7 +143,12 @@ def click(run: Run, decision: Decision) -> str:
     # about 1.1 s, 06.11.2026). A window that opens later still is followed at the next step.
     opened: list[Page] = []
     for poll in range(input.CLICK_POLLS):
-        page.wait_for_timeout(random.randint(*input.CLICK_POLL_MS))
+        try:
+            page.wait_for_timeout(random.randint(*input.CLICK_POLL_MS))
+        except PlaywrightError:
+            if page.is_closed():  # a Close button; the next step goes back to the window that opened it
+                return f"click ({x},{y}) closed the window"
+            raise
         opened = [item for item in page.context.pages if item not in before]
         if opened:
             break
@@ -262,11 +268,22 @@ def wait(run: Run, decision: Decision) -> str:
     return "wait"
 
 
-def back(run: Run, decision: Decision) -> str:
-    # Single-page sites go back without a load event, so wait only for the commit.
-    run.page.go_back(wait_until="commit", timeout=run.job.config.back_seconds * 1000)
+def _loaded(run: Run, load: Callable[[], object], seconds: float) -> str:
+    """Load a page; "" when it loaded, else what happened. A load that runs out of time is
+    stopped: left pending, the tab answered nothing more until the watchdog closed it."""
+    try:
+        load()
+    except PlaywrightTimeout:
+        cdp(run.page, "Page.stopLoading")
+        return f": the page did not load in {seconds:.0f} s, so Stealthbox stopped loading it"
     run.pause(input.AFTER_NAVIGATION)
-    return "back"
+    return ""
+
+
+def back(run: Run, decision: Decision) -> str:
+    seconds = run.job.config.back_seconds
+    # Single-page sites go back without a load event, so wait only for the commit.
+    return "back" + _loaded(run, lambda: run.page.go_back(wait_until="commit", timeout=seconds * 1000), seconds)
 
 
 def web_search(run: Run, decision: Decision) -> str:
@@ -298,28 +315,28 @@ def open_site(run: Run, decision: Decision) -> str:
         run.watcher.watch(run.page.context)
         run.job.surface.use(run.page)
     run.entered = site
-    load = run.job.config.load_seconds * 1000
+    seconds = run.job.config.load_seconds
     # The front page, as a person typing its address: on 2026-11-15, 370 visits to 25
     # bot-protected sites were challenged as often entering from Bing (27%) as from the
     # front page (26%), Bing took 10 s more each time and put its own check in front of a
     # fresh browser on a datacenter IP.
-    run.page.goto(front_page, wait_until="domcontentloaded", timeout=load)
-    run.pause(input.AFTER_NAVIGATION)
-    if deep:
+    failed = _loaded(run, lambda: run.page.goto(front_page, wait_until="domcontentloaded", timeout=seconds * 1000),
+                     seconds)
+    if deep and not failed:
         # Then the page asked for: a search or item page loaded cold was challenged more
         # (33% of 120 visits against 26% for the front page, 2026-11-15).
-        run.page.goto(deep, wait_until="domcontentloaded", timeout=load)
-        run.pause(input.AFTER_NAVIGATION)
-    return f"{note}open {decision.text} -> {page_url(run.page)[:URL_SHOWN]}"
+        failed = _loaded(run, lambda: run.page.goto(deep, wait_until="domcontentloaded", timeout=seconds * 1000),
+                         seconds)
+    return f"{note}open {decision.text} -> {page_url(run.page)[:URL_SHOWN]}{failed}"
 
 
 def goto(run: Run, decision: Decision) -> str:
     text = decision.text.strip()
     if site_of(text) != site_of(page_url(run.page)):
         return f"goto refused: {site_of(text) or text} is not the site you are on; enter it with open first"
-    run.page.goto(text, wait_until="domcontentloaded", timeout=run.job.config.load_seconds * 1000)
-    run.pause(input.AFTER_NAVIGATION)
-    return f"goto {text}"
+    seconds = run.job.config.load_seconds
+    return f"goto {text}" + _loaded(run, lambda: run.page.goto(text, wait_until="domcontentloaded",
+                                                                timeout=seconds * 1000), seconds)
 
 
 def read(run: Run, decision: Decision) -> str:

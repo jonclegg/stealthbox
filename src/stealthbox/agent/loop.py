@@ -292,15 +292,11 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
         return _outcome(run, kind, decision.text, why)
 
     taken.target = _target(run, decision)
-    refused = outside(run, decision)
-    if refused:
-        did = refused
-    else:
-        try:
-            did = BY_NAME[decision.action].handler(run, decision)
-        except (PlaywrightError, SurfaceError) as error:
-            # One bad action does not end the run; the next step looks again.
-            did = f"action failed: {_first_line(error)}"
+    try:
+        did = outside(run, decision) or BY_NAME[decision.action].handler(run, decision)
+    except (PlaywrightError, SurfaceError) as error:
+        # One bad action does not end the run; the next step looks again.
+        did = f"action failed: {_first_line(error)}"
     if progress.repeats(run.history, taken):
         # Two sites were lost this way: the same click 20 times over.
         did += REPEATED
@@ -366,7 +362,8 @@ def _finish(run: Run, outcome: Outcome) -> Outcome:
         job.notebook.log_run(site, entry)
     trouble = outcome.kind != DONE or blocks or any("failed" in taken.did or "refused" in taken.did
                                                     for taken in run.history)
-    if not trouble or not sites or outcome.kind == CANCELLED or outcome.why == MODEL:
+    # Not when the model is out of reach or the message is out of money.
+    if not trouble or not sites or outcome.kind == CANCELLED or outcome.why in (MODEL, COST_CAP):
         return outcome
     steps = [{"step": taken.number, "url": taken.url, "action": taken.action, "did": taken.did,
               "blocks": taken.blocks} for taken in run.history]
