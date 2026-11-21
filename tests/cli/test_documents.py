@@ -7,6 +7,11 @@ import shlex
 from pathlib import Path
 
 import pytest
+import yaml
+
+from stealthbox.box import patchright_fixes
+from stealthbox.client import EXIT_CODES
+from stealthbox.client.commands import DEFAULT_WAIT_SECONDS
 
 from tests.cli.test_golden import message
 from tests.install.conftest import RELEASE, Sandbox
@@ -16,7 +21,7 @@ DOCUMENTS = ["AGENTS.md", "README.md"]
 MAXIMUM_AGENT_DOCUMENT_LINES = 120
 
 # Code spans in the documents that look like field names and are not.
-NOT_FIELDS = {"stealthbox", "page.mouse", "app", "app.previous", "data", "stealthbox_botcheck"}
+NOT_FIELDS = {"stealthbox", "page.mouse", "page.keyboard", "fill", "app", "app.previous", "data", "stealthbox_botcheck"}
 # Words that are values, not fields: the states and outcomes of a task, who a question is for, the
 # states and kinds of stop that the launcher and installer report.
 VALUES = {"working", "waiting", "stopped", "done", "failed", "cancelled", "user", "caller", "docker",
@@ -271,3 +276,65 @@ def test_the_installer_lines_name_the_installers_that_exist():
     for name in re.findall(r"main/(install\.(?:sh|ps1))", text):
         assert (REPOSITORY / name).exists()
     assert RELEASE.startswith("v")
+
+
+# ---------------------------------------------------------------- numbers, exit codes, driving it yourself
+
+def test_every_wait_the_document_states_is_the_clients_and_the_launchers():
+    """A bot sizes its shell's limit by these: a document that says 100 when the client waits
+    75, or a launcher that runs past what the document promises, gets the bot cut off."""
+    text = read("AGENTS.md")
+    stated = {int(number) for number in re.findall(r"(\d+) seconds", text)}
+    stated |= {int(number) for number in re.findall(r"wait (\d+) unless told", text)}
+    assert DEFAULT_WAIT_SECONDS in stated and stated <= {int(DEFAULT_WAIT_SECONDS), 90}, stated
+    assert f"waits up to {DEFAULT_WAIT_SECONDS:g} seconds" in text
+    launcher = read("bin/stealthbox")
+    start_seconds = int(re.search(r"STEALTHBOX_START_SECONDS:-(\d+)", launcher).group(1))
+    assert DEFAULT_WAIT_SECONDS < 90 and start_seconds < 90
+
+
+def test_the_documents_exit_codes_are_the_clients_and_the_launchers(installed_launcher_help):
+    text = read("AGENTS.md")
+    line = re.search(r"Exit codes: (.*?)\. Your shell", text).group(1)
+    documented = dict(re.findall(r"(\d) ([^;]+)", line))
+    assert set(documented) == {"0", "1", "2", "3", "4"}
+    for code in documented:
+        assert f"{code} " in EXIT_CODES and f"{code} " in installed_launcher_help, code
+    assert "3 this computer needs a container engine" in EXIT_CODES
+    assert "3 this computer needs a container engine" in installed_launcher_help
+
+
+@pytest.fixture
+def installed_launcher_help(tmp_path) -> str:
+    sandbox = Sandbox(tmp_path)
+    launcher = sandbox.install_app()
+    return sandbox.run([str(launcher), "--help"]).stdout
+
+
+def test_the_drive_it_yourself_lines_are_exact():
+    """Every name in them is one the product has: the Patchright pin, the fixes' file and the
+    example as the installed app holds them, the port, and the box's input route and body."""
+    text = read("AGENTS.md")
+    [line] = [line for line in text.splitlines() if line.startswith("- **Driving the browser yourself.**")]
+    assert f"pip install patchright=={patchright_fixes.PATCHRIGHT_VERSION}" in line
+    assert f'"patchright=={patchright_fixes.PATCHRIGHT_VERSION}"' in read("pyproject.toml")
+    # The installed app is this repository as released.
+    named = re.findall(r"~/\.stealthbox2/app/([\w./-]+)", line)
+    assert {"src/stealthbox/box/patchright_fixes.py", "examples/drive_it_yourself.py"} <= set(named)
+    for path in named:
+        assert (REPOSITORY / path).is_file(), path
+    port = yaml.safe_load(read("box/compose.yml"))["services"]["box"]["ports"][0]
+    assert port == "127.0.0.1:${STEALTHBOX_CDP_PORT:-9222}:9222" and "http://127.0.0.1:9222" in line
+    server = read("src/stealthbox/box/server.py")
+    assert '"/input"' in server and 'body.get("target")' in server and 'body.get("actions")' in server
+    assert '`POST http://127.0.0.1:9222/input` (`{"target": "<tab\'s target id>", "actions": [...]}`)' in line
+    example = read("examples/drive_it_yourself.py")
+    for name in ("connect_over_cdp", "contexts[0]", "/input", f"patchright=={patchright_fixes.PATCHRIGHT_VERSION}",
+                 "~/.stealthbox2/app/src/stealthbox/box/patchright_fixes.py"):
+        assert name in example and name in line, name
+
+
+def test_the_document_never_contradicts_itself_on_the_data_folder():
+    text = read("AGENTS.md")
+    assert "results[].screenshot" in text and "task.files_folder" in text
+    assert "Do not read the files in the data folder" not in text

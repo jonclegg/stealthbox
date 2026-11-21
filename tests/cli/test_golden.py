@@ -145,7 +145,7 @@ GOLDEN = {
         '  tasks         List the tasks: id, state, site, first message, when.',
         '  stop-task     Stop the run in progress.',
         '  close         Close a task: it leaves the list and gives up its browser.',
-        '  share         Start the console link for other devices and print it.',
+        '  share         Start the console link for other devices and print it; with no console password yet, a link through it to choose one.',
         '  unshare       Stop the console link for other devices.',
         '  key           Print a one-time link for the owner to set the model key.',
         '  password      Print a one-time link for the owner to set the console password.',

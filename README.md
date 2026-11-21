@@ -67,7 +67,7 @@ Out of the box, Stealthbox listens only on your own computer. To open the consol
 stealthbox share
 ```
 
-It gives you a private HTTPS link through a Cloudflare tunnel, with nothing to set up and no account. The console still asks for your password. The link is new each time you share, and `stealthbox unshare` turns it off.
+It gives you a private HTTPS link through a Cloudflare tunnel, with nothing to set up and no account. The console still asks for your password; if you have not chosen one yet, it gives you a one-time link through the tunnel to choose it first, so you can set it up from your phone. The link is new each time you share, and `stealthbox unshare` turns it off.
 
 For an address that stays the same and that only your own devices can reach, use [Tailscale](https://tailscale.com) instead. On the computer running Stealthbox, run `tailscale serve --bg 8423`, set `STEALTHBOX_URL=https://<computer>.<tailnet>.ts.net` in `~/.stealthbox2/app/box/.env`, and run `stealthbox start`. Every link Stealthbox sends then uses that address.
 

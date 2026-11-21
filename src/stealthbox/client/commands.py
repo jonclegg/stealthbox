@@ -284,7 +284,8 @@ COMMANDS = {command.name: command for command in [
     Command("tasks", "", "List the tasks: id, state, site, first message, when.", no_arguments, tasks),
     Command("stop-task", "<task>", "Stop the run in progress.", task_argument, stop_task),
     Command("close", "<task>", "Close a task: it leaves the list and gives up its browser.", task_argument, close),
-    Command("share", "", "Start the console link for other devices and print it.", no_arguments, share),
+    Command("share", "", "Start the console link for other devices and print it; with no console password yet, a link "
+            "through it to choose one.", no_arguments, share),
     Command("unshare", "", "Stop the console link for other devices.", no_arguments, unshare),
     Command("key", "", "Print a one-time link for the owner to set the model key.", no_arguments, key),
     Command("password", "", "Print a one-time link for the owner to set the console password.",
