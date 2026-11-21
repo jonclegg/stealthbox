@@ -117,19 +117,31 @@ def test_ports_are_bound_as_documented(box_config):
     assert exposed <= {9222, box_config.api_port}, exposed
 
 
+def as_browser_user(argv: list[str]) -> bytes:
+    """A command run as the browser user and group, as a page in Chrome would. Root in the
+    box has no CAP_SYS_PTRACE (Docker drops it), so it may not read another user's
+    /proc/<pid>/environ or fd links ("Permission denied"); nor may a process with the
+    browser's uid but root's groups, since the kernel compares the gids too."""
+    return subprocess.run(argv, user="browser", group="browser", extra_groups=[], capture_output=True,
+                          check=True).stdout
+
+
 def test_chrome_runs_as_the_browser_user_without_the_boxs_settings():
     pid = main_status()["pid"]
     status = Path(f"/proc/{pid}/status").read_text()
     assert next(line for line in status.splitlines() if line.startswith("Uid:")).split()[1] == "1500"
-    environment = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    environment = as_browser_user(["cat", f"/proc/{pid}/environ"]).split(b"\0")
     names = {entry.split(b"=", 1)[0].decode() for entry in environment if entry}
     assert not any(name.startswith(("STEALTHBOX_", "COMPOSE_")) or "TOKEN" in name or "KEY" in name for name in names)
     assert {"DISPLAY", "HOME"} <= names
     arguments = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
     assert b"--fury-fp-fd=3" in arguments and b"--start-maximized" in arguments
-    descriptor = Path(f"/proc/{pid}/fd/3")
-    if descriptor.exists():
-        assert os.readlink(descriptor).endswith("(deleted)"), "the config on descriptor 3 is on no disk"
+    # The core reads descriptor 3 to its end and closes it, and the number is then reused
+    # (seen: /opt/fury/icudtl.dat), so what it holds now says nothing. The launcher
+    # unlinked the config before the core started: no copy is left on disk.
+    assert not list(Path("/tmp").glob("fury-config-*")), "the persona config is on no disk"
+    descriptors = as_browser_user(["find", f"/proc/{pid}/fd", "-type", "l", "-printf", "%l\n"]).decode()
+    assert not [link for link in descriptors.splitlines() if "fury-config-" in link and not link.endswith("(deleted)")]
 
 
 def test_the_main_browsers_window_is_maximized_on_one_desktop():
