@@ -105,12 +105,6 @@ def driver_bundle():
     return pathlib.Path(spec.origin).parent / "driver" / "package" / "lib" / "coreBundle.js"
 
 
-def is_patched(bundle):
-    """True when this Patchright driver carries every fix."""
-    source = bundle.read_text()
-    return all(_applied(source, old, new, count) for old, new, count in PATCHES)
-
-
 class PatchrightChanged(Exception):
     """The driver no longer has the code a fix replaces."""
 

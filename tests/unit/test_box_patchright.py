@@ -29,7 +29,7 @@ def test_every_fix_applies_cleanly_to_the_pinned_driver(tmp_path):
         unpatched = unpatched.replace(new, old) if patchright_fixes._applied(source, old, new, count) else unpatched
     bundle.write_text(unpatched)
     assert patchright_fixes.patch(bundle) == len(patchright_fixes.PATCHES) == 6
-    assert patchright_fixes.is_patched(bundle)
+    assert patchright_fixes.patched(bundle.read_text())[1] == 0
     assert patchright_fixes.patch(bundle) == 0, "applying again changes nothing"
 
 
@@ -81,7 +81,7 @@ def test_the_fixes_run_as_a_file_with_any_python_that_has_patchright(tmp_path):
     bundle = installed_patchright(tmp_path, patchright_fixes.PATCHRIGHT_VERSION, unpatched_driver())
     finished = run_alone(tmp_path)
     assert finished.returncode == 0, finished.stderr
-    assert "6 of 6 fixes applied" in finished.stderr and patchright_fixes.is_patched(bundle)
+    assert "6 of 6 fixes applied" in finished.stderr and patchright_fixes.patched(bundle.read_text())[1] == 0
     again = run_alone(tmp_path)
     assert again.returncode == 0 and "0 of 6 fixes applied" in again.stderr
 
