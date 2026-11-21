@@ -51,6 +51,9 @@ class FakePool:
         self.calls.append(("viewer", task_id))
         return self.viewer_address
 
+    def viewer_closed(self, task_id: str) -> None:
+        self.calls.append(("viewer_closed", task_id))
+
     def status(self) -> dict:
         return {"ready": self.ready, "browsers": 0, "waiting": 0, "memory": 0.0}
 

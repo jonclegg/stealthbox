@@ -47,6 +47,12 @@ async def test_bytes_go_both_ways_between_the_browser_and_the_screen(api, bearer
         assert echoed == payload
     await asyncio.wait_for(echo_server.closed.wait(), 2)
     assert ("viewer", "task-one") in pool.calls
+    # The watcher is let go once the view ends: a watched task keeps its browser.
+    for _ in range(50):
+        if ("viewer_closed", "task-one") in pool.calls:
+            break
+        await asyncio.sleep(0.02)
+    assert ("viewer_closed", "task-one") in pool.calls
 
 
 async def test_the_screen_closing_closes_the_socket(api, bearer, device, pool):
@@ -108,6 +114,7 @@ async def test_a_screen_that_does_not_answer_is_502(api, bearer, device, pool):
     with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
         await api.ws_connect("/viewer/task-one", headers=device)
     assert refused.value.status == 502
+    assert ("viewer_closed", "task-one") in pool.calls, "a view that never opened is not counted as watching"
 
 
 async def test_an_unknown_task_has_no_viewer(api, device):

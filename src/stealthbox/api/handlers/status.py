@@ -16,7 +16,8 @@ async def health(request: web.Request) -> web.Response:
 
 async def status(request: web.Request) -> web.Response:
     context = context_of(request)
-    browser = context.pool.status()
+    # The pool asks the box whether it is ready, which can take seconds: off the event loop.
+    browser = await asyncio.to_thread(context.pool.status)
     return reply({"ready": browser["ready"], "browser": browser,
                   "model_key_set": context.data.model_key.exists(),
                   "console_password_set": context.password.is_set(),
