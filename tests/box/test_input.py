@@ -5,13 +5,18 @@ from __future__ import annotations
 import statistics
 
 import pytest
-
 from box_support import in_page, main_status, send_input
+
+from stealthbox.box.input import KEY_HOLD_SECONDS
 
 pytestmark = pytest.mark.box
 
 # A little slack over the box's own ranges for the X server and the page's clock.
 SLACK_MS = 15
+# xdotool 3.20160805 waits its default --delay after every keydown and keyup it sends, in a
+# `xdotool -` script too (measured: commands 0 ms apart arrived 13 ms apart). Stealthbox 1
+# sent the same commands, so this is what sites have always seen.
+COMMAND_DELAY_MS = (12, 14)
 
 
 def recorded(page, kind):
@@ -43,15 +48,21 @@ def test_typing_keeps_every_key_with_human_holds_and_overlaps(page):
     assert page.input_value("#field") == text, "no key dropped (a key pressed while down is lost)"
     downs, ups = recorded(page, "keydown"), recorded(page, "keyup")
     assert all(event["trusted"] for event in downs + ups)
-    holds = []
+    shortest, longest = (seconds * 1000 for seconds in KEY_HOLD_SECONDS)
+    keys = sorted(downs + ups, key=lambda event: event["time"])
     for down in downs:
         if down["key"] == "Shift":
             continue
         # By the physical key: a key let go after Shift names itself unshifted ("!" goes
         # down and "1" comes up).
         up = next(event for event in ups if event["code"] == down["code"] and event["time"] >= down["time"])
-        holds.append(up["time"] - down["time"])
-    assert 70 - SLACK_MS <= min(holds) and max(holds) <= 170 + SLACK_MS
+        # The hold a page sees is the planned one plus xdotool's delay after each key
+        # command from this key's down to its up: its own down and every other key's down
+        # or up in between (fluent typing overlaps keys).
+        commands = 1 + sum(1 for event in keys if down["time"] < event["time"] < up["time"])
+        hold = up["time"] - down["time"]
+        assert (shortest + commands * COMMAND_DELAY_MS[0] - SLACK_MS <= hold
+                <= longest + commands * COMMAND_DELAY_MS[1] + SLACK_MS), (down["key"], hold, commands)
     gaps = [later["time"] - earlier["time"] for earlier, later in zip(downs, downs[1:]) if later["key"] != "Shift"]
     assert statistics.median(gaps) > 30 and statistics.stdev(gaps) > 5
     shift = [event for event in downs if event["key"] == "Shift"]
