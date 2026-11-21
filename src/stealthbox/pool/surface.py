@@ -29,8 +29,6 @@ from stealthbox.config import Config
 from stealthbox.pool.box import Box, BoxError
 
 JPEG_QUALITY = 85
-# How long a window takes to come back on screen after it is restored.
-RESTORE_SECONDS = (0.4, 0.8)
 
 
 class TabSurface(Surface, Protocol):
@@ -85,7 +83,7 @@ class ScreenSurface:
                 # the display shows the page only once Chrome paints it again: grabbed at
                 # once, it was black (the first run in the image, 0.05-0.3 s).
                 self.page.bring_to_front()
-                self.page.wait_for_timeout(random.uniform(*RESTORE_SECONDS) * 1000)
+                self.page.wait_for_timeout(random.uniform(*self.config.window_restore_seconds) * 1000)
             bounds, inner_width = self._window_on_screen()
             metrics = cdp(self.page, "Page.getLayoutMetrics")
         except PlaywrightError as error:  # the page navigated or closed mid-call; the loop retries
@@ -143,7 +141,7 @@ class ScreenSurface:
 
     def _set_window(self, window: int, state: str) -> None:
         cdp(self.page, "Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": state}})
-        self.page.wait_for_timeout(random.uniform(*RESTORE_SECONDS) * 1000)
+        self.page.wait_for_timeout(random.uniform(*self.config.window_restore_seconds) * 1000)
 
 
 def screen_surfaces(box: Box, config: Config):
