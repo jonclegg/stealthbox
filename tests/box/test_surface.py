@@ -5,6 +5,7 @@ minimized or shrunk is brought back before either."""
 from __future__ import annotations
 
 import io
+import time
 from collections.abc import Iterator
 
 import pytest
@@ -12,6 +13,7 @@ from box_support import BOX, in_page
 from PIL import Image, ImageChops, ImageStat
 
 from stealthbox.agent.page import cdp
+from stealthbox.agent.types import Screenshot
 from stealthbox.config import Config
 from stealthbox.pool.box import Box
 from stealthbox.pool.surface import ScreenSurface
@@ -34,7 +36,14 @@ def surface(playwright, site, tmp_path) -> Iterator[ScreenSurface]:
     page = browser.contexts[0].pages[0]
     page.goto(site)
     page.bring_to_front()
-    yield ScreenSurface(box, lambda: opened.display, page, config)
+    surface = ScreenSurface(box, lambda: opened.display, page, config)
+    # A loaded page reaches the display a moment later (Chrome paints, then X shows it): the
+    # first run in the image grabbed the screen before it, 2 times in 16.
+    deadline = time.monotonic() + 5
+    while not shows_the_target(surface.screenshot()):
+        assert time.monotonic() < deadline, "the page never showed on the display"
+        time.sleep(0.1)
+    yield surface
     browser.close()
     box.close(KEY)
 
@@ -43,13 +52,17 @@ def image(jpeg: bytes) -> Image.Image:
     return Image.open(io.BytesIO(jpeg)).convert("RGB")
 
 
+def shows_the_target(shot: Screenshot) -> bool:
+    return all(abs(a - b) <= MOST_DIFFERENCE for a, b in zip(image(shot.jpeg).getpixel((280, 180)), TARGET_COLOUR))
+
+
 def test_the_screenshot_is_the_page_at_css_pixels(surface):
     shot = surface.screenshot()
     width, height, inner_width = in_page(surface.page,
                                          "[document.documentElement.clientWidth, innerHeight, innerWidth]")
     assert (shot.width, shot.height) == (width, height)
+    assert shows_the_target(shot)
     taken = image(shot.jpeg)
-    assert all(abs(a - b) <= MOST_DIFFERENCE for a, b in zip(taken.getpixel((280, 180)), TARGET_COLOUR))
     # CDP's screenshot has the page's scrollbar at its right, innerWidth wide (1920 px, first
     # run in the image); the surface stops at the client area (1905 px), as clientWidth does.
     reference = image(surface.page.screenshot(type="jpeg", quality=85, scale="css"))
@@ -70,7 +83,7 @@ def test_a_minimized_window_is_brought_back_first(surface):
     cdp(surface.page, "Browser.setWindowBounds", {"windowId": window["windowId"], "bounds": {"windowState": "minimized"}})
     shot = surface.screenshot()
     assert cdp(surface.page, "Browser.getWindowForTarget")["bounds"]["windowState"] != "minimized"
-    assert all(abs(a - b) <= MOST_DIFFERENCE for a, b in zip(image(shot.jpeg).getpixel((280, 180)), TARGET_COLOUR))
+    assert shows_the_target(shot)
 
 
 def test_a_window_shrunk_below_the_minimum_is_maximized_again(surface):
