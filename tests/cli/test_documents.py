@@ -338,3 +338,15 @@ def test_the_document_never_contradicts_itself_on_the_data_folder():
     text = read("AGENTS.md")
     assert "results[].screenshot" in text and "task.files_folder" in text
     assert "Do not read the files in the data folder" not in text
+
+
+def test_ci_runs_exactly_the_documented_test_commands():
+    architecture = read("docs/architecture.md")
+    workflow = yaml.safe_load(read(".github/workflows/ci.yml"))
+    commands = [step["run"] for job in workflow["jobs"].values() for step in job["steps"] if "run" in step]
+    assert "python -m pytest" in commands
+    assert "python -m pytest -m browser tests/browser tests/console tests/stack" in commands
+    assert "`pytest -m browser tests/browser\ntests/console tests/stack`" in architecture
+    configured = re.search(r"testpaths = \[(.*?)\]", read("pyproject.toml")).group(1)
+    assert configured == '"tests/unit", "tests/api", "tests/cli", "tests/install"'
+    assert "`pytest` runs the first four (the configured test paths)" in architecture

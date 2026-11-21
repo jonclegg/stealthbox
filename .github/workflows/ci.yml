@@ -20,8 +20,9 @@ jobs:
       - name: Install Stealthbox with its test dependencies
         run: pip install -e ".[test,box]"
       - name: Run the fast tests
-        # tests/install runs the launcher and installer against fake docker, curl and engine installers.
-        run: python -m pytest tests/unit tests/api tests/cli tests/install
+        # The configured test paths: tests/unit, tests/api, tests/cli and tests/install (the launcher
+        # and installer against fake docker, curl and engine installers).
+        run: python -m pytest
 
   browser-tests:
     runs-on: ubuntu-24.04
@@ -34,14 +35,8 @@ jobs:
         run: pip install -e ".[test,box]"
       - name: Install Patchright's Chromium
         run: python -m patchright install --with-deps chromium
-      - name: Run the browser tests that exist
-        # Not every folder exists yet; the job runs the ones that do.
-        run: |
-          folders=""
-          for folder in tests/browser tests/console tests/stack; do
-            if [ -d "$folder" ]; then folders="$folders $folder"; fi
-          done
-          python -m pytest -m browser $folders
+      - name: Run the browser tests
+        run: python -m pytest -m browser tests/browser tests/console tests/stack
 
   shell:
     runs-on: ubuntu-24.04

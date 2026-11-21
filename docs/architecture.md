@@ -68,22 +68,26 @@ src/stealthbox/
   api/app.py                   the HTTP application and its route table
   api/auth.py                  API token, console password, devices
   api/links.py                 one-time links
-  api/handlers/*.py            tasks, console, setup, logins, share, status, viewer
+  api/handlers/*.py            tasks, console, links, logins, share, smoke, status, viewer
   logins.py                    saved logins, encrypted
   share.py                     the quick tunnel
   smoke.py                     visit sites, screenshot each, report
-  cli.py                       the client
+  cli.py, client/              the client: commands, the next sentence for each state, text output
   console/                     the console's pages, script and stylesheet (no build step)
-  box/                         the box's control server and browser launcher (see "The box")
-box/                           Dockerfile, compose file, supervisor, fonts
-bin/stealthbox, bin/stealthbox.cmd   host launcher: start, stop, update; forwards the rest
+  box/                         the box's supervisor, control server and browser launcher (see "The box");
+                               box/patchright_fixes.py also runs alone, with any Python that has Patchright
+box/                           Dockerfile, compose.yml (with each host kind's block), .env.example, fonts,
+                               intel-pci (the PCI bus of the llvmpipe host kind), windows-syn.nft
+bin/stealthbox, bin/stealthbox.ps1, bin/stealthbox.cmd   host launcher: start, stop, update; forwards the rest
 install.sh, install.ps1
+examples/drive_it_yourself.py  driving the saved browser yourself: CDP with Patchright, input through the box
 AGENTS.md                      the one document for bots (also served at /agents.md)
-docs/                          architecture.md, lessons/<area>.md, release.md
-tests/unit, tests/api, tests/browser, tests/console, tests/cli, tests/stack, tests/box, tests/install
+docs/                          architecture.md, lessons/<area>.md (agent, api, box, console, install, pool), release.md
+tests/unit, tests/api, tests/cli, tests/install, tests/browser, tests/console, tests/stack, tests/box
 tests/support/                 fakes, the box's control server played locally, and the local test sites
-e2e/, nightly/                 real model, real sites
 ```
+
+`e2e/` and `nightly/` (real model, real sites) are not written yet.
 
 Python 3.12. HTTP is aiohttp, in the API and in the box's control server. Browser
 automation is Patchright (pinned, with the driver patches). Tests are pytest.
@@ -103,7 +107,7 @@ nowhere else.** Entries carry `seq` (1, 2, 3 ... within the task), `time` (secon
 |---|---|---|
 | `created` | caller, user | |
 | `message` | caller, user | `id` (the sender's), `text`, `answers` (the question's seq, when it answers one) |
-| `started` | stealthbox | `message` (its seq) |
+| `started` | stealthbox | `message` (its seq), `site` (the site the message names, or null) |
 | `question` | stealthbox | `message`, `for` (`user` or `caller`), `text`, `url` (where the user acts, or null), `cost_usd`, `site`, `remembered` |
 | `result` | stealthbox, system | `message`, `outcome`, `why`, `text`, `files`, `cost_usd`; from stealthbox also `site`, `remembered` |
 | `stop` | caller, user | |
@@ -111,12 +115,18 @@ nowhere else.** Entries carry `seq` (1, 2, 3 ... within the task), `time` (secon
 | `note` | system | `text` (the task's browser closed, a restart) |
 | `closed` | caller, user | the task leaves the lists and gives up its browser |
 
-`site` is the site the browser was on when the run ended. `remembered` is what the model kept
-with `remember` during the run: every later message of the task is worked with all of it.
+`site` is known as soon as a run starts on a message that names one (the pool opens the
+browser on that site's way out), and is then the site the browser was on when the run
+ended. `remembered` is what the model kept with `remember` during the run: every later
+message of the task is worked with all of it.
 
-A run's steps are not in the log. They are in `<data>/tasks/<id>/steps.jsonl` (one line a
-step: observation, action, what it did, why, seconds, cost, model) with screenshots in
-`<data>/tasks/<id>/shots/`, and files it saved in `<data>/tasks/<id>/files/`.
+A run's steps are not in the log. They are in `<data>/tasks/<id>/steps.jsonl`, one JSON
+line a step: `number`, `time`, `message` (the seq of the message whose run took it), `url`,
+`observation`, `action`, `x`, `y`, `text` (what was typed, chosen, searched or opened: a
+placeholder, never a secret), `did`, `reason`, `thinking`, `model`, `cost_usd`, `seconds`
+(per phase) and `shot` (the file under `<data>/tasks/<id>/shots/`). Files a run saved are
+in `<data>/tasks/<id>/files/`. Steps are counted by the task store: the pool tells it when
+each is on disk, and a long wait on the task can end at the next step.
 
 ### State
 
@@ -143,14 +153,21 @@ failure, so a caller can tell "gave up" from "broken":
 A task as the API gives it:
 
 ```json
-{"id": "...", "state": "waiting", "paused": false, "site": "example.com",
- "created": 1700000000.0, "updated": 1700000100.0, "seq": 7,
+{"id": "...", "state": "waiting", "paused": false, "closed": false, "site": "example.com",
+ "message": "<the first message>", "created": 1700000000.0, "updated": 1700000100.0, "seq": 7,
+ "steps": 12, "files_folder": "/Users/amy/.stealthbox2/data/tasks/<id>/files",
  "waiting": {"for": "user", "text": "...", "url": "https://.../console#<id>", "seq": 7},
  "result": null,
  "entries": [ ...the entries after `after`... ]}
 ```
 
-`waiting` is null unless waiting; `result` is null unless stopped after a run.
+`waiting` is null unless waiting; `result` (`outcome`, `why`, `text`, `files`, `cost_usd`)
+is null unless stopped after a run. `steps` is how many steps its runs have recorded.
+`files_folder` is where `result.files` are on the caller's computer (the data folder as the
+host names it, `STEALTHBOX_HOST_DATA`, which the box's compose file passes in; without it,
+the data folder itself). A question for the user's `url` is the console at the task from
+the address that works now (the share's while shared), whatever it was when asked; the
+log keeps the one it had then. `entries` are there only when `after` was given.
 
 ### Rules
 
@@ -172,8 +189,10 @@ A task as the API gives it:
 ## The API
 
 Every response is JSON (pages and files aside). An error is
-`{"error": "<what failed>", "next": "<what to do, or null>"}` with a fitting status;
-never a bare 500 page. Who may call a route is declared in the route table:
+`{"error": "<what failed>", "next": "<a stealthbox command, or null>"}` with a fitting
+status; never a bare 500 page. `next` is read by a bot on the command line and by a person
+in the console, so it is a `stealthbox ...` command where one helps (an unknown task:
+`stealthbox tasks`), and never HTTP. Who may call a route is declared in the route table:
 
 - `none`: anyone who can reach the port.
 - `token`: `Authorization: Bearer <api token>` (the file `<data>/api-token`, mode 0600).
@@ -186,7 +205,7 @@ never a bare 500 page. Who may call a route is declared in the route table:
 | `GET /v1/status` | device | ready, browser, model key set, console password set, share url, console url, version; no secret, so Settings shows it |
 | `PUT /v1/tasks/{id}` | device | `{"message": "..."}`: create the task and send its first message; the sender is `caller` for the token and `user` for a device. `201`, or `200` if it already exists with that message. `412` while the model key is not set |
 | `POST /v1/tasks/{id}/messages` | device | `{"id": "...", "text": "...", "answers": 7}`. `412` while the model key is not set |
-| `GET /v1/tasks/{id}?after=12&wait=25` | device | the task; waits up to `wait` seconds (at most 25) for an entry after `after` |
+| `GET /v1/tasks/{id}?after=12&steps_after=3&wait=25` | device | the task; waits up to `wait` seconds (at most 25) for an entry after `after` or, when `steps_after` is given, a step after that many |
 | `GET /v1/tasks` | device | every task not closed, newest first, without entries |
 | `GET /v1/tasks/{id}/steps?after=0` | device | the steps after a step number |
 | `GET /v1/tasks/{id}/shots/{name}`, `/files/{path}` | device | a screenshot, a saved file |
@@ -194,21 +213,22 @@ never a bare 500 page. Who may call a route is declared in the route table:
 | `POST /v1/tasks/{id}/pause`, `/resume` | device | the user takes over; the agent holds after its current step, and looks again when handed back |
 | `POST /v1/tasks/{id}/close` | device | |
 | `GET /v1/changes?after=<n>&wait=25` | device | a counter that moves whenever any task changes, for the console's list |
-| `GET /viewer/{id}` (WebSocket) | device | the task's live browser (RFB over WebSocket) |
+| `GET /viewer/{id}` (WebSocket) | device | the task's live browser (RFB over WebSocket), opening its browser if it has none |
+| `GET /viewer/{id}` (no upgrade) | device | whether a view would work, opening nothing and keeping no connection: 200 `{"browser_open": bool}`, 503 no browser can be opened, 502 its screen does not answer |
 | `POST /v1/links` | token | `{"kind": "key" or "password" or "login", "site": "..."}`: a one-time link, good 15 minutes |
 | `GET /link/{code}`, `POST /link/{code}` | code | the page behind a one-time link, and its form |
 | `GET /v1/logins`, `DELETE /v1/logins/{site}` | device | saved logins: site, username, when; never a password |
-| `POST /v1/share`, `DELETE /v1/share` | token | start or stop the quick tunnel. Starting is `412` while the console has no password |
+| `POST /v1/share`, `DELETE /v1/share` | token | start or stop the quick tunnel. With no console password yet it starts all the same (nobody can sign in) and answers a one-time link through it to choose one |
 | `POST /v1/smoke`, `GET /v1/smoke/{id}` | token | visit sites and report: `state` and one result per site |
 | `GET /console`, `POST /console/sign-in`, `POST /console/sign-out` | none | the console or its sign-in page |
+| `GET /console/{path}` | none | the console's script, stylesheet, images and noVNC; never the app page or the templates |
 | `GET /v1/devices`, `POST /v1/devices/{id}/sign-out`, `POST /v1/devices/sign-out-all`, `POST /v1/password` | device | the devices; sign one out; sign every one out, the caller's too; change the password |
 | `GET /agents.md` | none | the document for bots |
 
 **Needs the owner (`412`).** When a request cannot work until the owner does something, the
 answer is `412` with the usual body, and the client exits 4: `PUT /v1/tasks/{id}` and
 `POST /v1/tasks/{id}/messages` without a model key (`"the model key is not set"`, next
-`stealthbox key`; nothing is written to the task's log), and `POST /v1/share` without a
-console password (`"the console has no password yet"`, next `stealthbox password`).
+`stealthbox key`; nothing is written to the task's log).
 
 ### Shapes
 
@@ -219,16 +239,21 @@ GET /v1/status       {"ready": true, "browser": {"ready": true, "browsers": 0, "
                       "model_key_set": true, "console_password_set": true, "share_url": null,
                       "console_url": "http://127.0.0.1:8423/console", "version": "2.0.0.dev0"}
                      (`browser` is what the pool reports; `share_url` is the tunnel's address while shared;
-                      `console_url` is the link the owner opens: the share's, STEALTHBOX_URL's, else this computer's)
+                      `console_url` is the link the owner opens: STEALTHBOX_URL's, else the share's, else this computer's)
 POST /v1/links       201 {"url": "http://127.0.0.1:8423/link/<code>", "kind": "key", "site": null,
                           "expires_in_seconds": 900}            (`site` is set for kind `login`)
 GET /v1/logins       {"logins": [{"site": "example.com", "username": "amy@example.com", "when": 1700000000.0}]}
-POST /v1/share       {"url": "https://<name>.trycloudflare.com", "console_url": "https://<name>.trycloudflare.com/console"}
+POST /v1/share       {"url": "https://<name>.trycloudflare.com", "console_url": "https://<name>.trycloudflare.com/console",
+                      "password_url": null}
+                     (with no console password yet: "console_url": null and "password_url":
+                      "https://<name>.trycloudflare.com/link/<code>", a one-time link to choose it)
 DELETE /v1/share     {"stopped": true}                         (false when nothing was shared)
 POST /v1/smoke       202 {"id": "<smoke id>"}
 GET /v1/smoke/{id}   {"id": "<smoke id>", "state": "running" | "done",
                       "results": [{"site": "example.com", "reached": true,
-                                   "screenshot": "<path>" | null, "error": null | "<why>"}]}
+                                   "screenshot": "<path on the caller's computer>" | null, "error": null | "<why>"}]}
+GET /v1/tasks        {"tasks": [ ...each task as above, without entries... ]}
+GET /v1/tasks/{id}/steps   {"steps": [ ...the steps after `after`, each as in steps.jsonl... ]}
 GET /v1/changes      {"changes": 41}
 GET /v1/devices      {"devices": [{"id": "...", "label": "iPhone · Safari", "host": "...", "signed_in": 1700000000.0,
                                    "expires": 1702592000.0, "current": false}]}
@@ -319,7 +344,10 @@ used idle one to close. Idle means stopped and not watched: a task waiting on th
 the caller keeps its browser. No new browser above 70% of the memory limit; above 85% an
 idle one is closed; with no limit the guard is off. A browser worker that dies ends the
 whole API process, so the supervisor restarts it: a box must never queue work it will not
-run. `docs/lessons/pool.md` has every rule with its test.
+run. A smoke test borrows a task browser of its own, under a key no task has, and it closes
+when the smoke test is done. A run tells the task store when it starts (with the site its
+message names) and when each step is on disk. `docs/lessons/pool.md` has every rule with
+its test.
 
 The main browser (the saved profile, on CDP port 9222) is for callers who drive the
 browser themselves. The console does not show it.
@@ -331,9 +359,12 @@ class Pool(Protocol):
     def pause(self, task_id: str) -> None: ...
     def resume(self, task_id: str) -> None: ...
     def close(self, task_id: str) -> None: ...
-    def viewer(self, task_id: str) -> tuple[str, int] | None: ...  # where its RFB server listens; a watcher
+    def viewer(self, task_id: str) -> tuple[str, int] | None: ...  # where its RFB server listens, opening its
+                                                                   # browser if need be; a watcher until
     def viewer_closed(self, task_id: str) -> None: ...             # that watcher has gone
-    def status(self) -> dict: ...
+    def screen(self, task_id: str) -> tuple[str, int] | None: ...  # its open browser's RFB server, opening nothing
+    def can_open(self, task_id: str) -> bool: ...                  # whether a view could have a browser now
+    def status(self) -> dict: ...                                  # {"ready", "browsers", "waiting", "memory"}
 ```
 
 ## The box
@@ -355,7 +386,14 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
 What decides how the browser looks to a site is carried over exactly, as data and as
 tested code: the persona assembly, the Chrome flags per persona, the fonts, the window
 model, the input timing, GeoIP timezone and locale, WebRTC and TCP handling, the
-Patchright driver patches. `docs/lessons/<area>.md` lists each with its test.
+Patchright driver patches. `docs/lessons/box.md` lists each with its test.
+
+The compose file names the container `${STEALTHBOX_CONTAINER:-stealthbox2}`, mounts the data
+folder from the host (`STEALTHBOX_DATA_DIR`) and tells the box that folder's host name
+(`STEALTHBOX_HOST_DATA`), so the paths the API gives callers open on the host. The launcher
+writes the host kind's block of the compose file to `box/compose.override.yml`, and for the
+`linux` kind copies `box/intel-pci/0000-00-02.0` to `box/pci-devices/0000:00:02.0` (the
+device's bus address, which Windows cannot check out) for the mount on `/sys/bus/pci/devices`.
 
 ## The console
 
@@ -367,11 +405,19 @@ all on one stylesheet.
   **Take over**, **Hand back**, **Stop**, a message box.
 - When a task waits on the user: what it needs, a link that can be tapped, and
   **Done, carry on**.
-- Settings: password, devices, saved logins, the share link.
+- Settings: password, devices, saved logins, what is set up (browser, model key, share,
+  version) and the address for other devices (the share's while shared).
 
-It reads `GET /v1/changes` and `GET /v1/tasks/{id}` with waits; there is no other channel.
-A link it shows always opens from where the person is: when the console is reached through
-a share, links use the share's address.
+Its addresses: `/console` (the list), `/console#<task>` (a task), `/console#/settings`, and
+`/console?signed-out#<task>` after a 401. The list reads `GET /v1/changes` with waits (and
+`GET /v1/tasks` when the counter moves); the open task reads `GET /v1/tasks/{id}` with
+`after`, `steps_after` and a wait, and `GET /v1/tasks/{id}/steps` only when the task counts
+more steps than it has, so the line of what it is doing now follows each step. The live
+view is the WebSocket `/viewer/{id}`; when it fails to open, one plain `GET /viewer/{id}`
+says why. Settings reads `GET /v1/status`, `GET /v1/devices` and `GET /v1/logins` when it
+opens. There is no other channel and nothing polls faster than its wait. A link it shows
+always opens from where the person is: when the console is reached through a share, links
+use the share's address.
 
 ## The client
 
@@ -382,35 +428,41 @@ object: `{"ok": true, ...}` or `{"ok": false, "error": "...", "next": "..."}`.
 |---|---|
 | `start`, `stop`, `update` | the container (these run on the host) |
 | `status` | is it ready, what is set up, where the console is |
-| `chat "<message>" [--task <id>] [--wait <seconds>]` | start a task, or send a message to one; waits (100 seconds unless told) and prints the task |
-| `wait <task> [--seconds <n>]` | wait for the task to stop or ask |
+| `chat "<message>" [--task <id>] [--wait <seconds>]` | start a task, or send a message to one; waits (75 seconds unless told) and prints the task |
+| `wait <task> [--seconds <n>]` | wait (75 seconds unless told) for the task to stop or ask |
 | `task <task>`, `tasks` | show one, list all |
 | `stop-task <task>`, `close <task>` | |
-| `share`, `unshare` | the console link for other devices |
+| `share`, `unshare` | the console link for other devices; with no console password yet, a one-time link through it to choose one |
 | `key`, `password` | one-time pages for the model key and the console password |
 | `logins`, `login-link <site>`, `forget-login <site>` | |
-| `smoke <site> ...` | prove it reaches the sites named |
+| `smoke <site> ... [--seconds <n>]`, `smoke --run <id>` | prove it reaches the sites named; waits 75 seconds unless told, then says how to keep waiting |
+| `help [<command>]` | usage; `help --json` is the command list |
 
-Exit codes: 0 done or waiting, 1 failed, 2 wrong usage, 3 the computer needs a container
-engine, 4 the user must do something. A failure always says what to do next. No command
-waits without a limit.
+Exit codes: 0 done, waiting or still working, 1 failed, 2 wrong usage, 3 the computer needs
+a container engine (from the launcher), 4 the user must do something. A failure always says
+what to do next, and `next` is the client's own sentence for the state the bot is in. No
+command waits without a limit, and every one returns inside a shell's 90 to 120 seconds.
+Paths it prints (a task's `files_folder`, a smoke test's screenshots) are on the caller's
+computer.
 
 ## Tests
 
 | Folder | What runs | Needs |
 |---|---|---|
-| `tests/unit` | pure logic: the log, progress, answers, prompt, auth, links, logins, input timing, persona assembly | nothing |
+| `tests/unit` | pure logic: the log, progress, answers, prompt, auth, links, logins, input timing, persona assembly, the pool's rules, the box's code with fakes | nothing |
 | `tests/api` | the HTTP API black-box, with a fake pool | nothing |
-| `tests/cli` | every command's output and exit code; `AGENTS.md` checked against the client | nothing |
+| `tests/cli` | every command's output and exit code; `AGENTS.md` and `README.md` checked against the client and the launcher | nothing |
+| `tests/install` (`test_*.py`) | the launcher and the installers run for real against fake docker, curl and engine installers; the Windows scripts read as text | a POSIX shell |
 | `tests/browser` | the loop on a real Chromium against the local test sites, with a scripted model | Chromium |
 | `tests/console` | the console in a real browser against the API with a scripted agent | Chromium |
-| `tests/stack` | the whole product as a bot drives it: the client, the API process, the pool, the agent, a local stand-in for the box's control server, the test sites | Chromium |
-| `tests/box` | inside the built image: input arrives as real events, the persona, the viewer, restart | the image |
-| `tests/install` | the installers on a clean machine | a container host |
-| `e2e/`, `nightly/` | real model, real sites: the twelve nightly tasks | a model key |
+| `tests/stack` | the whole product as a bot drives it: the client, the API process, the pool, the agent, a local stand-in for the box's control server, the test sites; and `examples/` | Chromium |
+| `tests/box` | inside the built image: input arrives as real events, the persona, the screen, Chrome's processes | the image |
+| `tests/install/on-a-clean-machine` | the installer and a whole conversation on a fresh Linux machine with its own Docker | a container host |
+| `e2e/`, `nightly/` (not written yet) | real model, real sites: the twelve nightly tasks | a model key |
 
-`pytest` runs the first three. `pytest -m browser tests/browser tests/console tests/stack` runs
-the ones that need Chromium.
+`pytest` runs the first four (the configured test paths). `pytest -m browser tests/browser
+tests/console tests/stack` runs the ones that need Chromium, one at a time. CI runs both,
+and ShellCheck on the shell scripts.
 The local test sites (`tests/support/sites`) are small pages that reproduce what real
 sites do: a shop with search, filters and a cart; forms with native and custom dropdowns;
 a sign-in; a new tab; a download; dialogs; frames and shadow roots; lookalikes of each

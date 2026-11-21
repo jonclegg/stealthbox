@@ -10,6 +10,7 @@ Each rule says why it exists and which test guards it. Tests are in `tests/api/`
 | No server-sent events: long polls only | A quick tunnel holds an event stream back until it ends, so the share link would never see an event | `test_a_wait_returns_early_when_news_arrives`, `test_changes_waits_for_the_next_change` |
 | Waits run on their own thread pool, off the event loop, sized for many at once | Callers wait together (a console per device, several bots); a blocked loop would stop every other request | `test_many_requests_can_wait_at_once_and_all_hear_the_news`, `test_the_event_loop_is_free_while_requests_wait` |
 | A wait on an unknown task is an immediate 404 | A caller must not hang on a typo | `test_a_wait_on_a_task_that_does_not_exist_is_404_at_once` |
+| A wait with `steps_after` ends at the next step too; steps are counted by the store, not logged | The console's line of what the run is doing lagged a whole wait (25 s) behind each step | `test_a_wait_for_steps_returns_as_soon_as_a_step_is_on_disk`, `test_a_step_wakes_a_wait_for_steps_but_not_one_for_entries_alone` |
 | A task's state and entries are read together, so `seq` is the last entry sent | A caller uses `seq` as its next `after`; a gap or repeat loses or doubles an entry | `test_a_task_carries_its_entries_after_a_number` |
 
 ## Errors
@@ -20,14 +21,17 @@ Each rule says why it exists and which test guards it. Tests are in `tests/api/`
 | An unhandled exception is a generic 500, logged with its route's pattern, never its path | A path can hold a one-time code; a message can hold anything | `test_an_unhandled_error_is_a_json_500_with_no_details_and_is_logged`, `test_a_one_time_code_is_never_in_a_log_line` |
 | An odd `Authorization` header is a 401, not a crash | A header with bytes outside ASCII once broke the compare | `test_an_authorization_header_with_odd_bytes_is_refused_not_a_crash`, `test_the_token_is_compared_exactly` |
 | The token never appears in an error body | Errors are shown to people and pasted into chats | `test_the_token_never_appears_in_an_error` |
+| `next` is a `stealthbox ...` command or null, never HTTP | A bot on the command line and a person in the console both read it; neither speaks HTTP | `test_every_next_the_api_sends_is_a_stealthbox_command_or_nothing` |
 
 ## Who may call
 
 | Rule | Why | Test |
 |---|---|---|
 | Authorisation is declared per route and enforced in one function | Two if-chains of 120 and 215 lines let the rule drift | `test_the_table_is_the_documented_routes`, `test_every_route_in_the_architecture_document_is_in_the_table`, `test_each_route_lets_in_only_its_declared_callers`, `test_the_router_serves_only_what_the_table_declares` |
-| A signed-in console cannot do what needs the token (links, share, smoke, status) | A stolen phone must not hand out links or start the tunnel | `test_the_console_cannot_make_links`, `test_the_share_needs_the_token`, `test_status_needs_the_token` |
-| A task is refused with 412, and nothing is logged, while the model key is not set; sharing is refused with 412 while the console has no password | Only the owner can fix either, and the client must exit 4 so the bot goes back to the owner; a half-made task would be run later with no key | `test_a_new_task_without_a_model_key_is_412_and_writes_nothing`, `test_a_message_without_a_model_key_is_412_and_adds_no_entry`, `test_sharing_without_a_console_password_is_412_and_starts_nothing` |
+| A signed-in console cannot do what needs the token (links, share, smoke) | A stolen phone must not hand out links or start the tunnel | `test_the_console_cannot_make_links`, `test_the_share_needs_the_token` |
+| The status may be read by a console device | It holds no secret, and Settings shows what is set up and the share's address | `test_a_console_device_may_read_the_status_which_holds_no_secret` |
+| A task is refused with 412, and nothing is logged, while the model key is not set | Only the owner can fix it, and the client must exit 4 so the bot goes back to the owner; a half-made task would be run later with no key | `test_a_new_task_without_a_model_key_is_412_and_writes_nothing`, `test_a_message_without_a_model_key_is_412_and_adds_no_entry` |
+| Sharing with no console password starts the share and answers a one-time link through it to choose one | The owner is usually away from the computer, and with no password there is no way in through the share | `test_sharing_without_a_console_password_gives_a_link_through_the_share_to_choose_one` |
 | The console may start a task as the user; the token starts it as the caller | The console's message box and a bot's `chat` are the same call | `test_a_device_may_create_a_task_and_is_the_user`, `test_the_token_creates_tasks_as_the_caller` |
 | A POST, or a WebSocket, with a foreign `Origin` is refused, whatever it carries | Browsers send `Origin` on every POST and socket; a page on another site must not borrow a cookie | `test_a_post_from_another_website_is_refused_whatever_it_carries`, `test_a_socket_from_another_website_is_refused_even_with_the_cookie`, `test_a_sign_in_form_from_another_website_is_refused`, `test_a_link_form_from_another_website_is_refused_and_the_link_survives`, `test_the_origin_rule` |
 | A request with no `Origin` passes | A navigation, or not a browser at all | `test_a_get_with_a_foreign_origin_is_a_navigation_and_still_needs_its_cookie` |
@@ -63,12 +67,14 @@ Each rule says why it exists and which test guards it. Tests are in `tests/api/`
 | A form that fails (bad key, weak password, blank field) does not use the link up | The person fixes the typo on the same page | `test_a_key_openrouter_refuses_is_not_saved_and_the_link_still_works`, `test_a_password_link_refuses_a_weak_or_mismatched_password_and_stays_good` |
 | A new password voids every outstanding link | A stale reset link must not set the password again | `test_a_new_password_signs_every_device_out_and_voids_every_outstanding_link` |
 | The key is checked with OpenRouter before it is saved, and saved 0600 | A mistyped key should not be kept, and a key is a secret | `test_a_good_key_is_checked_saved_privately_and_the_page_says_go_back_to_the_console`, `test_a_key_openrouter_refuses_is_not_saved_and_the_link_still_works` |
-| The key page opens only on this computer or through the link's own address | Another website that points its own name at this computer must not be able to swap in a key of its own | `test_the_key_page_opens_only_on_this_computer_or_through_the_links_own_address`, `test_the_key_page_opens_on_the_owners_address` |
+| The key page opens only on this computer, the share's address, or the owner's address | Another website that points its own name at this computer must not be able to swap in a key of its own | `test_the_key_page_opens_only_on_this_computer_or_through_the_links_own_address`, `test_the_key_page_opens_on_the_owners_address` |
 | The password and login pages work through the share | The person setting them is usually away from the computer | `test_the_other_pages_open_through_a_share` |
 | A login link saves for the site it was made for, whatever the form says | A page must not be able to talk Stealthbox into replacing another site's login | `test_the_site_a_login_link_was_made_for_is_the_site_saved_whatever_the_form_says` |
 | Pages escape every value | A site name or a message is page text, not markup | `test_markup_in_a_site_or_message_is_escaped` |
 | Pages tell the person to go back to the console and press "Done, carry on" | The person is at the console; the agent is not the one being talked to | `test_the_login_page_names_the_site_and_never_echoes_a_password`, `test_a_good_key_is_checked_saved_privately_and_the_page_says_go_back_to_the_console` |
 | Links start from the owner's address, else the share, else this computer | A run must never fail for lack of a share, and a link must open from where the person is | `test_links_start_from_the_owners_address_else_the_share_else_this_computer`, `test_links_are_made_from_the_owners_address_else_the_share_else_this_computer` |
+| A question for the user links to the console from the address that works when the task is read; the log keeps the one it had | A question asked before `stealthbox share` linked to 127.0.0.1 forever, so the bot's "share, then read the task again" gave the same dead link | `test_a_question_for_the_user_links_from_where_the_owner_is_now`, `test_waiting_for_the_user_with_a_link_that_works_anywhere` |
+| Paths given to callers are on the host: the data folder as `STEALTHBOX_HOST_DATA` names it (Windows paths for a Windows host), else the folder itself | Inside the box the data folder is `/data`, which means nothing to a bot | `test_paths_are_given_as_the_host_sees_the_data_folder`, `test_a_windows_hosts_data_folder_gives_windows_paths` |
 
 ## Tasks
 
@@ -97,6 +103,7 @@ Each rule says why it exists and which test guards it. Tests are in `tests/api/`
 | The app stops the tunnel when it closes | A child process must not outlive the API | `test_closing_the_app_stops_the_tunnel` |
 | The viewer answers with the `binary` subprotocol | A browser drops a socket whose server picks none of the subprotocols it offered (noVNC offers `binary`) | `test_bytes_go_both_ways_between_the_browser_and_the_screen` |
 | The screen is connected before the socket is upgraded | A dead screen is then a JSON 502, not a socket that opens and closes | `test_a_screen_that_does_not_answer_is_502`, `test_a_task_with_no_browser_to_show_is_503` |
+| Without the upgrade the viewer answers 200, 503 or 502 and opens nothing: no browser, no watcher, and its connection to the screen reads the RFB greeting and closes | The console asks after a socket failed, to say why; opening a browser to answer would start one for a task nobody is watching, and a connection closed with the greeting unread is reset | `test_the_probe_of_an_open_browser_whose_screen_answers_is_200_and_keeps_no_connection`, `test_the_probe_of_a_task_with_no_browser_yet_and_room_for_one_is_200_and_opens_none`, `test_the_probe_of_a_task_no_browser_can_be_opened_for_is_503`, `test_the_probe_of_a_screen_that_does_not_answer_is_502`, `test_the_probe_of_a_screen_that_takes_the_connection_but_never_greets_is_502` |
 
 ## For whoever starts the server
 
