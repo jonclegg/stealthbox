@@ -32,7 +32,7 @@ from stealthbox.box.browsers import IMAGE_FONTS, RENDER_NODE, Browser, BrowserEr
 from stealthbox.box.egress import Egress, EgressError
 from stealthbox.box.geoip import GeoIP
 from stealthbox.box.guards import origin_is_allowed
-from stealthbox.box.persona import Catalogue, Host
+from stealthbox.box.persona import Catalogue, Host, choose_machine
 from stealthbox.config import BoxConfig
 from stealthbox.data import Data
 
@@ -286,8 +286,12 @@ async def run_browsers(app: web.Application):
 def build(config: BoxConfig) -> web.Application:
     geoip = GeoIP(config.cache_dir, config.geoip_timeout_seconds, config.geoip_refresh_seconds)
     egress = Egress(config.egress_table_path, config.proxy, geoip.exit_ip)
+    catalogue = Catalogue.load()
+    if config.persona != "linux":
+        # A display no catalogue machine has stops the box now, not at every launch.
+        choose_machine(catalogue, config.persona, 0, config.display)
     host = Host.detect(RENDER_NODE, IMAGE_FONTS)
-    launcher = Launcher(config, geoip, egress, host, Catalogue.load())
+    launcher = Launcher(config, geoip, egress, host, catalogue)
     return make_app(Browsers(config, launcher, egress), egress, Data(config.data_dir).api_token)
 
 
