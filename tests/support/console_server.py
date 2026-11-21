@@ -13,6 +13,7 @@ OpenRouter. It can be stopped and started again on the same port and data, as a 
 from __future__ import annotations
 
 import asyncio
+import gc
 import io
 import json
 import socket
@@ -125,6 +126,9 @@ class ConsoleServer:
             await site.stop()
         for connection in list(self.runner.server.connections):
             connection.force_close()
+        # A connection object the browser dropped and nothing holds is freed now, while its
+        # server can still hear it go; freed after the server closed, asyncio raises in __del__.
+        gc.collect()
         await self.runner.cleanup()
         # Requests still waiting end now, as they would when the process ends.
         others = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
