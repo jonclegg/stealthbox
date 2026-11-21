@@ -12,7 +12,7 @@ POST /input {"target": "<tab id>", "actions": [...]}:
     down, up   button (1)       press and hold, drag: down, a path, up
     click  [x, y], button (1)   a move (when given a point), a press held 60-140 ms
     wheel  direction "down"|"up", clicks (1)   notches in flicks
-    type   text, delay_ms (90)  one timeline of key presses, as a typist's
+    type   text, delay_ms (DEFAULT_TYPING_DELAY_MS)   one timeline of key presses, as a typist's
     key    keys                 an X keysym or combination ("Return", "ctrl+0"), held
     sleep  ms
 
@@ -29,6 +29,9 @@ import os
 import random
 
 INPUT_ACTION_TYPES = {"move", "path", "down", "up", "click", "wheel", "type", "key", "sleep"}
+# Key to key, for a `type` that names no pace: an outside caller's. The agent always names
+# its own (agent/input.py TYPING_DELAY_MS).
+DEFAULT_TYPING_DELAY_MS = 90
 # How long a hand holds a mouse button or a key down, in seconds. xdotool's own click,
 # key and type press and release in the same instant (measured on a page: 1 ms from
 # mousedown to mouseup, 0-11 ms from keydown to keyup), which no person does, and a
@@ -176,7 +179,7 @@ def xdotool_steps(action: dict, origin: tuple[int, int], zoom: float = 1.0) -> l
         button = "4" if action.get("direction", "down") == "up" else "5"
         return wheel_notches(button, action.get("clicks", 1))
     if kind == "type":
-        return typing(action["text"], action.get("delay_ms", 90) / 1000.0)
+        return typing(action["text"], action.get("delay_ms", DEFAULT_TYPING_DELAY_MS) / 1000.0)
     if kind == "key":
         return keystroke(action["keys"])
     if kind == "sleep":

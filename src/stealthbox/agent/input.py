@@ -76,7 +76,8 @@ DRAG_SETTLE_POINTS = (0.6, 0.3, 0.1, 0.0)
 DRAG_SETTLE_POINT_MS = (30, 70)
 DRAG_RELEASE_MS = (100, 200)
 # Typing is one action, so the box types it on one timeline with keys overlapping as a
-# fluent typist's do; this is the typist's pace, key to key.
+# fluent typist's do; this is the typist's pace, key to key, sent with every `type` (the
+# box's own default is only for callers that name none).
 TYPING_DELAY_MS = (95, 160)
 
 # Pauses between actions, in seconds: what a person takes to see what an action did.
