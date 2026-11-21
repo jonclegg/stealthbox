@@ -1,5 +1,5 @@
-"""Stand-ins for the parts the API meets but does not own, shared by the API tests and the
-client's tests: saved logins, the smoke test, and the cloudflared program."""
+"""Stand-ins for the parts the API meets that need a browser or the outside world, shared by
+the API tests and the client's tests: the smoke test and the cloudflared program."""
 
 from __future__ import annotations
 
@@ -11,21 +11,6 @@ SHARE_ADDRESS = "https://fake-name-here.trycloudflare.com"
 CLOUDFLARED_OUTPUT = ("INF Requesting new quick Tunnel", f"INF |  {SHARE_ADDRESS}  |")
 SMOKE_RESULT = {"site": "example.com", "reached": True, "screenshot": "smoke/1/example.com.jpg",
                 "error": None}
-
-
-class FakeLogins:
-    def __init__(self):
-        self.saved: dict[str, dict] = {}
-
-    def save(self, site: str, username: str, password: str) -> None:
-        self.saved[site] = {"site": site, "username": username, "password": password, "when": 1_700_000_000.0}
-
-    def list(self) -> list[dict]:
-        return [{"site": entry["site"], "username": entry["username"], "when": entry["when"]}
-                for entry in self.saved.values()]
-
-    def forget(self, site: str) -> bool:
-        return self.saved.pop(site, None) is not None
 
 
 class FakeSmoke:

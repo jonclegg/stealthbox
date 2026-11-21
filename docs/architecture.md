@@ -450,7 +450,7 @@ computer.
 | Folder | What runs | Needs |
 |---|---|---|
 | `tests/unit` | pure logic: the log, progress, answers, prompt, auth, links, logins, input timing, persona assembly, the pool's rules, the box's code with fakes | nothing |
-| `tests/api` | the HTTP API black-box, with a fake pool | nothing |
+| `tests/api` | the HTTP API black-box, with the real saved logins and share and a fake pool and smoke test | nothing |
 | `tests/cli` | every command's output and exit code; `AGENTS.md` and `README.md` checked against the client and the launcher | nothing |
 | `tests/install` (`test_*.py`) | the launcher and the installers run for real against fake docker, curl and engine installers; the Windows scripts read as text | a POSIX shell |
 | `tests/browser` | the loop on a real Chromium against the local test sites, with a scripted model | Chromium |

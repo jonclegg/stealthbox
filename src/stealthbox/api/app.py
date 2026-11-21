@@ -23,9 +23,10 @@ from stealthbox.api.http import ANYONE, CALLER_KEY, DEVICE, LINK, TOKEN, ApiErro
 from stealthbox.api.links import KEY, Links
 from stealthbox.api.openrouter import check_key
 from stealthbox.api.pages import page
-from stealthbox.api.protocols import Logins, Smoke
+from stealthbox.api.protocols import Smoke
 from stealthbox.config import Config
 from stealthbox.data import Data
+from stealthbox.logins import Logins
 from stealthbox.pool.types import Pool
 from stealthbox.share import Share, ShareFailed
 from stealthbox.tasks.store import NoSuchTask, Refused, TaskStore

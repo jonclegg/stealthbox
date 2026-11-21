@@ -28,6 +28,7 @@ from stealthbox.api.app import create_app
 from stealthbox.api.context import CONTEXT
 from stealthbox.config import Config
 from stealthbox.data import Data, append_private_line, write_private
+from stealthbox.logins import Logins
 from stealthbox.share import Share
 from stealthbox.tasks.log import CALLER, DONE
 from stealthbox.tasks.store import TaskStore
@@ -36,21 +37,6 @@ from tests.support.fakes import fake_cloudflared
 
 PASSWORD = "correct horse battery staple"
 LONGEST_WAIT_SECONDS = 1.5
-
-
-class FakeLogins:
-    def __init__(self):
-        self.saved: dict[str, dict] = {}
-
-    def save(self, site: str, username: str, password: str) -> None:
-        self.saved[site] = {"site": site, "username": username, "password": password, "when": time.time()}
-
-    def list(self) -> list[dict]:
-        return [{"site": entry["site"], "username": entry["username"], "when": entry["when"]}
-                for entry in self.saved.values()]
-
-    def forget(self, site: str) -> bool:
-        return self.saved.pop(site, None) is not None
 
 
 class FakeSmoke:
@@ -81,7 +67,7 @@ class ConsoleServer:
         self.data = Data(self.config.data_dir)
         write_private(self.data.model_key, b"sk-or-v1-test\n")
         self.screen_address = screen_address
-        self.logins = FakeLogins()
+        self.logins = Logins(self.data)
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]

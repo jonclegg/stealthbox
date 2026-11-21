@@ -179,7 +179,7 @@ def test_logins(run, api):
     assert body["logins"] == [{"site": "example.com", "username": "amy@example.com", "when": 1_700_000_000.0}]
     assert "password" not in str(body)
     assert "example.com  amy@example.com  saved 2023-11-14 22:13 UTC" in run("logins").out
-    api.logins.saved.clear()
+    api.logins.forget("example.com")
     assert run("logins").out.startswith("No saved logins.")
 
 

@@ -20,10 +20,11 @@ from stealthbox.api.app import create_app
 from stealthbox.api.auth import ConsolePassword
 from stealthbox.config import Config
 from stealthbox.data import Data, write_private
+from stealthbox.logins import Logins
 from stealthbox.share import Share
 from stealthbox.tasks.store import TaskStore
 from tests.support.fake_pool import FakePool
-from tests.support.fakes import FakeLogins, FakeSmoke, fake_cloudflared
+from tests.support.fakes import FakeSmoke, fake_cloudflared
 from tests.support.scripted_runs import ScriptedRuns
 
 BASE_TIME = 1_700_000_000.0
@@ -57,7 +58,7 @@ class RealApi:
         self.store = TaskStore(self.data, clock=StepClock())
         self.pool = FakePool(self.store)
         self.share = Share(self.config, command=[str(fake_cloudflared(folder, (f"INF {SHARE_ADDRESS}",)))])
-        self.logins = FakeLogins()
+        self.logins = Logins(self.data, clock=lambda: 1_700_000_000.0)
         self.logins.save("example.com", "amy@example.com", "never shown")
         self.smoke = FakeSmoke()
         self.runs = ScriptedRuns(self.pool, self.store, self.share.console_link)

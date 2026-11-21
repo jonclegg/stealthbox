@@ -1,5 +1,6 @@
-"""Fixtures for the API tests: a real app on a real store, with fakes where the API meets
-other parts (the pool, saved logins, the smoke test, OpenRouter, cloudflared)."""
+"""Fixtures for the API tests: a real app on a real store with the real saved logins and the
+real share, and fakes only where the API meets what needs a browser or the outside world (the
+pool, the smoke test, OpenRouter, cloudflared)."""
 
 from __future__ import annotations
 
@@ -13,10 +14,11 @@ from stealthbox.api.context import CONTEXT
 from stealthbox.api.openrouter import KeyRejected
 from stealthbox.config import Config
 from stealthbox.data import Data, write_private
+from stealthbox.logins import Logins
 from stealthbox.share import Share
 from stealthbox.tasks.store import TaskStore
 from tests.support.fake_pool import FakePool
-from tests.support.fakes import FakeLogins, FakeSmoke, fake_cloudflared
+from tests.support.fakes import FakeSmoke, fake_cloudflared
 
 PASSWORD = "correct horse battery staple"
 
@@ -70,8 +72,8 @@ def pool(store):
 
 
 @pytest.fixture
-def logins():
-    return FakeLogins()
+def logins(data, clock):
+    return Logins(data, clock=clock)
 
 
 @pytest.fixture

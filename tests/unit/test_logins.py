@@ -64,7 +64,7 @@ def test_a_second_account_on_a_site_keeps_the_first_ones_password(logins):
     second, _made = logins.new_password("tiktok.com", "tiktok2@signup.example")
     assert second != first and logins.get("tiktok.com") == ("tiktok2@signup.example", second)
     assert logins._read()["tiktok.com"]["previous"][0]["password"] == first
-    assert [login["site"] for login in logins.sites()] == ["tiktok.com"]
+    assert [login["site"] for login in logins.list()] == ["tiktok.com"]
 
 
 def test_saving_another_username_keeps_the_replaced_one(logins):
@@ -74,10 +74,11 @@ def test_saving_another_username_keeps_the_replaced_one(logins):
     assert [login["username"] for login in logins._read()["example.com"]["previous"]] == [USERNAME]
 
 
-def test_sites_list_never_a_password_and_forget_removes(logins):
+def test_the_list_never_holds_a_password_and_forget_removes(tmp_path):
+    logins = Logins(Data(tmp_path), clock=lambda: 1_700_000_000.0)
     logins.save("example.com", USERNAME, PASSWORD)
-    [listed] = logins.sites()
-    assert set(listed) == {"site", "username", "saved"} and PASSWORD not in str(listed)
+    [listed] = logins.list()
+    assert listed == {"site": "example.com", "username": USERNAME, "when": 1_700_000_000.0}
     assert logins.forget("example.com") and not logins.forget("example.com")
     assert logins.get("example.com") is None
 

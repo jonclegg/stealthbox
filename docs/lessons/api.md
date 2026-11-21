@@ -105,6 +105,12 @@ Each rule says why it exists and which test guards it. Tests are in `tests/api/`
 | The screen is connected before the socket is upgraded | A dead screen is then a JSON 502, not a socket that opens and closes | `test_a_screen_that_does_not_answer_is_502`, `test_a_task_with_no_browser_to_show_is_503` |
 | Without the upgrade the viewer answers 200, 503 or 502 and opens nothing: no browser, no watcher, and its connection to the screen reads the RFB greeting and closes | The console asks after a socket failed, to say why; opening a browser to answer would start one for a task nobody is watching, and a connection closed with the greeting unread is reset | `test_the_probe_of_an_open_browser_whose_screen_answers_is_200_and_keeps_no_connection`, `test_the_probe_of_a_task_with_no_browser_yet_and_room_for_one_is_200_and_opens_none`, `test_the_probe_of_a_task_no_browser_can_be_opened_for_is_503`, `test_the_probe_of_a_screen_that_does_not_answer_is_502`, `test_the_probe_of_a_screen_that_takes_the_connection_but_never_greets_is_502` |
 
+## What the tests run
+
+| Rule | Why | Test |
+|---|---|---|
+| The API tests run the real saved logins and the real share (with a fake cloudflared program); only the pool and the smoke test, which need a browser, are fakes | A fake logins store with a `list()` the real one lacked hid that `GET /v1/logins` was a 500 in the product | `test_saved_logins_are_listed_without_passwords_and_can_be_forgotten` |
+
 ## For whoever starts the server
 
 - Pass `access_log=None` to `web.run_app`: the access log would write `/link/<code>` paths.

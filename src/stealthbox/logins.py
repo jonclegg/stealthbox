@@ -17,6 +17,7 @@ import secrets
 import string
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -70,16 +71,13 @@ def strong_password() -> str:
             return password
 
 
-def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
-
-
 class Logins:
     """Saved site logins, by site (example.com), encrypted at rest. Safe across threads."""
 
-    def __init__(self, data: Data):
+    def __init__(self, data: Data, clock: Callable[[], float] = time.time):
         self.path = data.logins
         self.key_path = data.logins_key
+        self.clock = clock
         self.lock = threading.Lock()
 
     def _read(self) -> dict:
@@ -118,12 +116,11 @@ class Logins:
             self._write(logins)
             return password, True
 
-    @staticmethod
-    def _replacing(old: dict | None, username: str, password: str) -> dict:
+    def _replacing(self, old: dict | None, username: str, password: str) -> dict:
         previous = list(old.get("previous", [])) if old else []
         if old and old["username"] != username:
-            previous.append({key: old[key] for key in ("username", "password", "saved")})
-        return {"username": username, "password": password, "saved": _now(), "previous": previous}
+            previous.append({key: old[key] for key in ("username", "password", "when")})
+        return {"username": username, "password": password, "when": self.clock(), "previous": previous}
 
     def forget(self, site: str) -> bool:
         """Delete `site`'s login; False if there was none."""
@@ -143,9 +140,9 @@ class Logins:
         matches = [site for site in saved if host == site or host.endswith("." + site)]
         return max(matches, key=len) if matches else None
 
-    def sites(self) -> list[dict]:
-        """Each saved login without its password: site, username, when it was saved."""
+    def list(self) -> list[dict]:
+        """Each saved login without its password: site, username, `when` it was saved (seconds, UTC)."""
         with self.lock:
             logins = self._read()
-        return [{"site": site, "username": login["username"], "saved": login["saved"]}
+        return [{"site": site, "username": login["username"], "when": login["when"]}
                 for site, login in sorted(logins.items())]

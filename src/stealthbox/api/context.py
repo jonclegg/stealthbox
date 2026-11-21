@@ -13,9 +13,10 @@ from aiohttp import web
 
 from stealthbox.api.auth import COOKIE_NAME, ApiToken, ConsolePassword, Devices, hostname_of, is_loopback
 from stealthbox.api.links import Links
-from stealthbox.api.protocols import Logins, Smoke
+from stealthbox.api.protocols import Smoke
 from stealthbox.config import Config
 from stealthbox.data import Data
+from stealthbox.logins import Logins
 from stealthbox.pool.types import Pool
 from stealthbox.share import Share
 from stealthbox.tasks.store import TaskStore

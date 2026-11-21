@@ -161,20 +161,19 @@ async def test_the_login_page_names_the_site_and_never_echoes_a_password(api, be
     text = await blank.text()
     assert blank.status == 400 and "Both the username and the password are needed." in text
     assert 'value="me@example.com"' in text
-    assert logins.saved == {}
+    assert logins.list() == []
     saved = await api.post(path, data={"username": "me@example.com", "password": "hunter2 and more"})
     assert saved.status == 200
     page = await saved.text()
     assert "Stealthbox will sign in to example.com with this login." in page and "Done, carry on" in page
     assert "hunter2" not in page
-    assert logins.saved["example.com"]["username"] == "me@example.com"
-    assert logins.saved["example.com"]["password"] == "hunter2 and more"
+    assert logins.get("example.com") == ("me@example.com", "hunter2 and more")
 
 
 async def test_the_site_a_login_link_was_made_for_is_the_site_saved_whatever_the_form_says(api, bearer, logins):
     path = path_of(await make(api, bearer, LOGIN, "example.com"))
     await api.post(path, data={"username": "me", "password": "pw", "site": "evil.example.com"})
-    assert list(logins.saved) == ["example.com"]
+    assert [login["site"] for login in logins.list()] == ["example.com"]
 
 
 async def test_markup_in_a_site_or_message_is_escaped(api, bearer, logins):
@@ -224,7 +223,7 @@ async def test_a_new_password_signs_every_device_out_and_voids_every_outstanding
         response = await api.get(path)
         assert response.status == 410, path
         assert (await api.post(path, data={"username": "a", "password": "b", "key": "k"})).status == 410
-    assert logins.saved == {}
+    assert logins.list() == []
 
 
 # Expiry and single use
@@ -246,7 +245,7 @@ async def test_a_link_works_once(api, bearer, logins):
     assert (await api.post(path, data={"username": "a", "password": "b"})).status == 200
     assert (await api.post(path, data={"username": "c", "password": "d"})).status == 410
     assert (await api.get(path)).status == 410
-    assert logins.saved["example.com"]["username"] == "a"
+    assert logins.get("example.com")[0] == "a"
 
 
 async def test_a_link_that_never_existed_is_expired_too(api):
@@ -259,7 +258,7 @@ async def test_requests_racing_over_http_for_one_link_get_one_winner(api, bearer
     responses = await asyncio.gather(*[api.post(path, data={"username": f"user-{n}", "password": "pw"})
                                        for n in range(20)])
     assert sorted(response.status for response in responses) == [200] + [410] * 19
-    assert logins.saved["example.com"]["username"] in {f"user-{n}" for n in range(20)}
+    assert logins.get("example.com")[0] in {f"user-{n}" for n in range(20)}
 
 
 def test_threads_racing_for_one_link_get_one_winner(clock):
@@ -302,7 +301,7 @@ def test_a_link_kind_and_its_site_must_agree(clock):
 async def test_a_link_form_from_another_website_is_refused_and_the_link_survives(api, bearer, logins):
     path = path_of(await make(api, bearer, LOGIN, "example.com"))
     response = await api.post(path, data={"username": "a", "password": "b"}, headers={"Origin": "https://evil.example"})
-    assert response.status == 403 and logins.saved == {}
+    assert response.status == 403 and logins.list() == []
     assert (await api.post(path, data={"username": "a", "password": "b"})).status == 200
 
 
