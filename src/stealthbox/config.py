@@ -29,6 +29,10 @@ class Config:
     # port on the host's loopback only.
     api_host: str = "0.0.0.0"
     api_port: int = 8423
+    # The port compose publishes api_port on, on the computer running the box: the links the
+    # API hands out open there. With 8423 taken the owner moves it, and links on 8423 opened
+    # nothing, or another Stealthbox. None: the same port.
+    host_api_port: int | None = None
     box_url: str = "http://127.0.0.1:9222"
     public_url: str | None = None            # STEALTHBOX_URL: the address the owner opens the console at
     # The document for bots, served at /agents.md: where the image puts it (box/Dockerfile).
@@ -200,6 +204,7 @@ _VARIABLES = {
     "host_data_dir": ("STEALTHBOX_HOST_DATA", str),
     "api_host": ("STEALTHBOX_API_HOST", str),
     "api_port": ("STEALTHBOX_API_PORT", int),
+    "host_api_port": ("STEALTHBOX_HOST_API_PORT", int),
     "box_url": ("STEALTHBOX_BOX_URL", _url),
     "public_url": ("STEALTHBOX_URL", _url),
     "agents_document": ("STEALTHBOX_AGENTS_DOCUMENT", Path),

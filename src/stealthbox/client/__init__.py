@@ -9,12 +9,13 @@ import argparse
 import json
 import os
 import sys
+import traceback
 from collections.abc import Mapping
 from pathlib import Path
 
 from stealthbox.client.api import Api
 from stealthbox.client.commands import COMMANDS, Command, Context
-from stealthbox.client.result import EXIT_OK, EXIT_USAGE, ClientError, Result, UsageError
+from stealthbox.client.result import EXIT_FAILED, EXIT_OK, EXIT_USAGE, ClientError, Result, UsageError
 from stealthbox.config import Config, ConfigError
 
 LAUNCHER_COMMANDS = ["start", "stop", "update"]
@@ -124,5 +125,10 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
     except ClientError as error:
         emit_error(error.message, error.next_step, error.fields, json_mode)
         return error.exit_code
+    except Exception as error:  # a bug here: the caller still gets one answer, the trace goes to stderr
+        traceback.print_exc()
+        emit_error(f"the stealthbox client hit a bug: {type(error).__name__}: {error}",
+                   "Tell the owner and send them this error; do not retry in a loop.", {}, json_mode)
+        return EXIT_FAILED
     emit(result, json_mode)
     return result.exit_code

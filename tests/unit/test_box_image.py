@@ -69,12 +69,16 @@ def test_the_image_has_what_the_box_runs():
 def test_only_loopback_ports_are_published():
     assert SERVICE["ports"] == ["127.0.0.1:${STEALTHBOX_CDP_PORT:-9222}:9222", "127.0.0.1:${STEALTHBOX_API_PORT:-8423}:8423"]
     assert SERVICE["environment"]["STEALTHBOX_API_PORT"] == "8423"
+    # The API's links name the port as published, which the owner may have moved.
+    assert SERVICE["environment"]["STEALTHBOX_HOST_API_PORT"] == "${STEALTHBOX_API_PORT:-8423}"
 
 
 def test_it_runs_beside_an_older_stealthbox():
     # Its name is a setting, stealthbox2 unless set, which the launcher reads the same way.
-    assert COMPOSE["name"] == "stealthbox2"
     assert SERVICE["container_name"] == SERVICE["hostname"] == "${STEALTHBOX_CONTAINER:-stealthbox2}"
+    # The project too, so a second box's volumes and networks are its own (stealthbox2_profile
+    # beside <name>_profile), and bringing one up never recreates the other's container.
+    assert COMPOSE["name"] == "${STEALTHBOX_CONTAINER:-stealthbox2}"
     assert "${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox2/data}:/data" in SERVICE["volumes"]
     # The box is told where the data folder is on this computer: the same folder as the volume.
     assert SERVICE["environment"]["STEALTHBOX_HOST_DATA"] == "${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox2/data}"

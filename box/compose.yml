@@ -7,7 +7,10 @@
 # below: the installer writes the block for this computer to box/compose.override.yml,
 # which Compose reads with this file. A Windows host, or no override at all, is the
 # Windows persona in software.
-name: stealthbox2
+# The project is named after the container, so a second box (another STEALTHBOX_CONTAINER)
+# gets its own profile and cache volumes and networks; with one name for both, `up` for one
+# box replaced the other's container and the two shared a browser profile.
+name: ${STEALTHBOX_CONTAINER:-stealthbox2}
 
 services:
   box:
@@ -39,6 +42,8 @@ services:
       STEALTHBOX_HOST_DATA: ${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox2/data}
       # Inside the box; the ports on this computer are set below.
       STEALTHBOX_API_PORT: "8423"
+      # The API's port on this computer, so the links it hands out open here.
+      STEALTHBOX_HOST_API_PORT: ${STEALTHBOX_API_PORT:-8423}
       # The container's clock. The browser's timezone and locale are its exit IP's (GeoIP).
       TZ: ${TZ:-America/Chicago}
     ports:

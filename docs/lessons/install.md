@@ -9,6 +9,7 @@ The launcher (`bin/stealthbox`, `bin/stealthbox.ps1`), the installers (`install.
 | Every stop that needs a person prints `STEALTHBOX_NEEDS: docker` or `user` and exits 3 or 4, in text and in JSON (`needs`, `next`) | A bot cannot tell "retry" from "ask the owner" from prose; Stealthbox 1 printed `Problem:` and exit 1 for OrbStack not ready, a missing compose plugin, Windows containers, podman and a port in use | `test_a_stop_that_needs_a_person_says_so_in_both_forms`, the `needs` tests in `test_installer.py` |
 | No engine and no `STEALTHBOX_INSTALL_DOCKER=yes`: exit 3, nothing changed, the engine named | A coding agent must not install system software on its own | `test_without_an_engine_and_without_consent_it_changes_nothing_and_exits_3`, `test_a_mac_without_an_engine_names_orbstack_and_changes_nothing`, `test_no_engine_names_the_engine_it_would_install_and_installs_nothing` |
 | Exit 3 is for installing an engine (or its compose plugin); exit 4 for what only the owner can do (start it, join the group, free a port or disk) | Stealthbox 1 answered "install Docker" when Docker was only stopped | `test_docker_installed_but_not_usable_without_consent_gives_the_owner_the_commands`, `NEEDS_STOPS` |
+| A daemon that is not running is recognised in Docker 29's words too ("failed to connect to the docker API ... no such file or directory"), not only the older "Cannot connect to the Docker daemon" | On a clean Debian 13 machine the installer took Docker 29's message for an unknown failure and exited 1 ("docker info failed") instead of starting Docker with consent or asking the owner (2026-11-21) | `test_docker_not_running_with_consent_starts_it`, `test_docker_installed_but_not_usable_without_consent_gives_the_owner_the_commands` |
 | Windows exit codes: run the installer as a file (`-File`); under `irm \| iex` it throws instead of `exit`, which would close the owner's terminal | `irm \| iex` has no exit code | `test_the_installer_is_safe_under_iex_and_under_a_file` |
 | `--json` prints exactly one object; progress text is off, and nothing a subprocess prints reaches stdout | A bot parses stdout whole | `test_the_json_is_one_object_whatever_else_runs`, `test_wrong_usage_with_json_is_one_object` |
 | No colour codes, ever | A bot reads the bytes | `assert_no_colour` in every start, stop, install test |
@@ -28,6 +29,7 @@ The launcher (`bin/stealthbox`, `bin/stealthbox.ps1`), the installers (`install.
 |---|---|---|
 | Compose runs in `box/`, where `compose.yml`, `.env` and `compose.override.yml` are | Run elsewhere, Stealthbox 1's `share` failed with "no configuration file" | `test_start_brings_the_box_up_and_says_it_is_ready` (cwd), `test_stop_takes_the_box_down_and_keeps_the_data` |
 | Both launchers read the settings compose reads (the container's name, the data folder, the image, the ports) from the environment, then `box/.env`, with compose's defaults; every one is in `box/.env.example` | A name set in `box/.env` that compose used and the launcher did not would leave the launcher asking for a container that is not there | `test_the_launchers_and_the_compose_file_agree_on_every_setting`, `test_the_container_name_in_the_settings_file_is_the_one_compose_gives_the_box` |
+| The compose project is named after the container (`${STEALTHBOX_CONTAINER:-stealthbox2}`) | First run in a container (2026-11-21): a box named `sb2test-box` still made `stealthbox2_profile` and `stealthbox2_default`, so a second box would share the first one's browser profile and its `up` would replace the first one's container | `test_it_runs_beside_an_older_stealthbox` |
 | No file or folder in the repository has a colon in its name; the PCI device is copied to its bus address (`0000:00:02.0`) by `stealthbox start` | Windows can neither check out nor unpack a name with a colon | `test_the_intel_pci_bus_is_one_hd_520`, `test_the_pci_bus_the_software_block_mounts_is_the_hd_520_under_its_bus_address_byte_for_byte` |
 | The host kind's block of `compose.yml` is written to `compose.override.yml`: Mac, Linux (GPU by the render node's kernel driver, Mesa's only), Windows opt-in by setting and no override | The persona must match the machine; NVIDIA's own driver is not one Mesa drives | `test_the_override_files_hold_each_kinds_block_unchanged`, `test_a_mac_gets_the_mac_block`, `test_linux_with_a_mesa_gpu_gets_the_gpu_block`, `test_linux_with_a_gpu_mesa_cannot_drive_is_software`, `test_the_windows_persona_is_opt_in_and_is_no_override` |
 | `.env` is made from `.env.example` once, mode 600, and kept; nothing prints it | It may hold a proxy's password | `test_the_settings_file_is_created_once_and_kept` |
@@ -47,6 +49,21 @@ The launcher (`bin/stealthbox`, `bin/stealthbox.ps1`), the installers (`install.
 | The command's full path is printed and is in the JSON (`command`) | The new `PATH` reaches only new terminals; Stealthbox 1 left the bot with "command not found" | `test_the_text_output_says_where_the_command_is_and_what_is_ready`, `test_a_first_install_on_linux_downloads_the_latest_release_and_starts_it` |
 | Piped from curl it reads no more of its own script | A child that reads standard input would eat the rest of a piped script | `test_piped_from_curl_it_runs_to_the_end_without_a_file` |
 | Homebrew is looked for outside the PATH | A shell that did not read the owner's profile has no `brew` | `test_a_mac_with_consent_and_no_homebrew_opens_the_download_page_and_asks_the_owner` |
+
+## On a clean machine
+
+`tests/install/on-a-clean-machine/run.sh` installs the last commit, as a release tarball, on a
+fresh Debian 13 machine (a privileged container with its own Docker engine). First run
+2026-11-21 on the a cloud host test host, `--without-key`, the box image from a `docker save`: the whole
+conversation passed (installer 85 s to a running box, then status, awkward arguments, the
+password link, smoke with the screenshot opened as the tester, share and unshare through a real
+tunnel, update keeping `box/.env`, stop and start; 7 min 50 s with building the machine).
+
+| Rule | Why | Test |
+|---|---|---|
+| The machine and its image are `sb2-clean-machine` and `stealthbox2:clean-machine`; it publishes no ports, never mounts the host's Docker socket, and mounts one fresh folder under `TMPDIR`, which holds the source, the secrets, the scripts and the engine's image store; that store is removed from inside a container at the end | Test hosts run other containers; the machine is privileged | `run.sh` itself (by hand on a container host) |
+| The engine's image store is a folder on the host's disk (`dockerd --data-root /test/engine`) | In the container's own layer it would be an overlay on an overlay, which the engine cannot use | `run.sh` (by hand) |
+| A saved box image is tagged `stealthbox2:local` after loading | An install without a release runs that tag, and would otherwise try to build it, which needs the private release files | `conversation.sh` (by hand) |
 
 ## Windows (read as text, never run here)
 

@@ -146,6 +146,15 @@ def test_links_start_from_the_owners_address_else_the_share_else_this_computer(c
     assert Share(replace(config, api_port=9000)).base_url() == "http://127.0.0.1:9000"
 
 
+def test_links_on_this_computer_use_the_port_compose_publishes():
+    # In the box the API listens on 8423; the owner moved the published port to 19423.
+    published = Config.from_environment({"STEALTHBOX_DATA": "/data", "STEALTHBOX_API_PORT": "8423",
+                                         "STEALTHBOX_HOST_API_PORT": "19423"})
+    share = Share(published)
+    assert share.base_url() == "http://127.0.0.1:19423"
+    assert share.console_link("task-one") == "http://127.0.0.1:19423/console#task-one"
+
+
 async def test_closing_the_app_stops_the_tunnel(api, bearer, share):
     await api.post("/v1/share", headers=bearer)
     process = share.process

@@ -4,7 +4,7 @@ Every rule and number the pool (`src/stealthbox/pool/`), the smoke test and the 
 assembly carry over from Stealthbox 1, with why each is there and the test that guards it.
 Unit tests are in `tests/unit/` (run by `pytest`), whole-stack tests in `tests/stack/` and
 browser-command tests in `tests/stack/test_box_client.py` (run with `pytest -m browser`),
-and tests marked `box` in `tests/box/` (inside the built image; unrun until then).
+and tests marked `box` in `tests/box/` (inside the built image).
 
 ## Workers
 
@@ -71,11 +71,13 @@ and tests marked `box` in `tests/box/` (inside the built image; unrun until then
 
 | Rule | Why | Guarded by |
 |---|---|---|
-| The screenshot is the X display, not CDP | Input is real X11 events; browser UI over the page (permission prompts, the restore bubble, open dropdowns) took clicks the model could not explain | `tests/box/test_surface.py` (unrun) |
+| The screenshot is the X display, not CDP | Input is real X11 events; browser UI over the page (permission prompts, the restore bubble, open dropdowns) took clicks the model could not explain | `tests/box/test_surface.py` (passes in the image) |
 | Cropped to the viewport from the window's real bounds: border = (width x scale - innerWidth x zoom) / 2 within [-scale, 8 scale], flush with the window's bottom | A popup with no side frame put a 4 px guess 8 px off screen and every screenshot of it failed (17.11.2026) | `test_the_crop_is_the_viewport_where_the_window_puts_it` (pinned to Stealthbox 1's numbers), `test_a_window_wider_than_its_page_and_a_frame_is_refused`, `test_a_pinch_zoomed_page_is_refused` |
 | A whole-number scale is a block average (`reduce`), anything else LANCZOS; JPEG 85 | 6 ms against 95 ms at 2x (06.11.2026) | `test_a_whole_number_scale_averages_each_block_of_pixels`, `test_any_other_scale_is_resampled_and_the_same_size_is_left_alone` |
-| A hidden page is brought to the front; a minimized window is restored; a window under 800x500 (`Config.window_min_width`, `window_min_height`) is maximized again | A minimized Chrome took every click and key nowhere while CDP still drew the page; another CDP client shrank a run's viewport to 300x250 for seven minutes | `test_a_minimized_window_is_brought_back_first`, `test_a_window_shrunk_below_the_minimum_is_maximized_again` (unrun) |
-| Input goes to the box's `/input` for the tab in use; `cursor` is the box's real pointer | Every move starts from the real cursor | `test_input_goes_to_the_tab_and_answers_the_real_cursor`, `test_input_lands_where_it_is_aimed_and_the_cursor_is_the_real_one` (unrun) |
+| A hidden page is brought to the front; a minimized window is restored; a window under 800x500 (`Config.window_min_width`, `window_min_height`) is maximized again | A minimized Chrome took every click and key nowhere while CDP still drew the page; another CDP client shrank a run's viewport to 300x250 for seven minutes | `test_a_minimized_window_is_brought_back_first`, `test_a_window_shrunk_below_the_minimum_is_maximized_again` (both pass in the image) |
+| A hidden page brought to the front is grabbed only after a restore's wait (0.4-0.8 s) | Bringing the tab to the front restores its minimized window at once, and the display showed the page 0.05-0.3 s later: the screenshot was black, 2 runs in 5 (first run in the image, 2026-11-21) | `test_a_hidden_tab_brought_to_the_front_is_painted_before_it_is_grabbed`, `test_a_minimized_window_is_brought_back_first` |
+| The page's innerWidth is read after the window is maximized again, not before | Read before, a 1920 px window measured around a 500 px page as a 710 px frame, and every such screenshot was refused (first run in the image) | `test_a_window_maximized_again_is_measured_after_it_is`, `test_a_window_shrunk_below_the_minimum_is_maximized_again` |
+| Input goes to the box's `/input` for the tab in use; `cursor` is the box's real pointer | Every move starts from the real cursor | `test_input_goes_to_the_tab_and_answers_the_real_cursor`, `test_input_lands_where_it_is_aimed_and_the_cursor_is_the_real_one` (passes in the image) |
 
 ## The smoke test
 

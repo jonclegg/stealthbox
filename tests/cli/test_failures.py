@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from stealthbox.client import render
 from stealthbox.client.api import Api
 from stealthbox.client.result import ClientError
 
@@ -189,3 +190,18 @@ def test_wrong_usage_exits_2_and_says_so_as_json(run, api, arguments):
 
 def test_abbreviated_flags_are_not_guessed(run, api):
     assert run("chat", "hi", "--wai", "5", "--json").code == 2
+
+
+def test_a_bug_in_the_client_is_still_one_answer(run, api, monkeypatch):
+    # First run in the image: a login's time the client could not format ended `stealthbox
+    # logins --json` in a traceback, with nothing on stdout for the bot to read.
+    def broken(seconds):
+        raise TypeError("'str' object cannot be interpreted as an integer")
+    monkeypatch.setattr(render, "clock", broken)
+    api.logins.save("example.com", "amy@example.com", "never shown")
+    result = run("logins", "--json")
+    assert result.code == 1
+    assert result.json["ok"] is False and result.json["error"].startswith("the stealthbox client hit a bug: TypeError")
+    assert "Traceback" in result.err
+    text = run("logins")
+    assert text.code == 1 and text.out == "" and "Error: the stealthbox client hit a bug" in text.err

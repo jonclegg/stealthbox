@@ -5,6 +5,7 @@ task whose browser cannot be opened says so, and a clean stop stops the pool."""
 from __future__ import annotations
 
 import asyncio
+import time
 
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -67,3 +68,28 @@ async def test_the_assembled_api_runs_with_the_products_parts(tmp_path):
     finally:
         await client.close()
     assert context.pool.stopping.is_set() and not context.pool.housekeeping.is_alive()
+
+
+async def test_the_products_saved_logins_answer_what_the_api_asks_of_them(tmp_path):
+    # The API's own tests run on fakes shaped like stealthbox.api.protocols. The first run in
+    # the image found the product's Logins named its listing differently, and every
+    # `stealthbox logins` and the console's settings failed.
+    config = Config(data_dir=tmp_path / "data", box_call_seconds=2, browser_open_seconds=2, box_ready_seconds=1)
+    data = Data(config.data_dir)
+    app = assemble(config, data, model=ScriptedModel(play()), surfaces=surfaces, box_url=NO_BOX)
+    app[CONTEXT].logins.save("shop.example", "amy@example.com", "never shown")
+    client = TestClient(TestServer(app))
+    await client.start_server()
+    try:
+        token = {"Authorization": f"Bearer {data.api_token.read_text().strip()}"}
+        listed = await client.get("/v1/logins", headers=token)
+        assert listed.status == 200
+        [login] = (await listed.json())["logins"]
+        assert set(login) == {"site", "username", "when"} and "never shown" not in str(login)
+        assert (login["site"], login["username"]) == ("shop.example", "amy@example.com")
+        assert abs(login["when"] - time.time()) < 60, "seconds, as the client and the console read it"
+        forgotten = await client.delete("/v1/logins/shop.example", headers=token)
+        assert (forgotten.status, (await client.get("/v1/logins", headers=token)).status) == (200, 200)
+        assert (await (await client.get("/v1/logins", headers=token)).json())["logins"] == []
+    finally:
+        await client.close()

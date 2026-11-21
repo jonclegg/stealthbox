@@ -12,6 +12,7 @@ from aiohttp.test_utils import TestServer
 from yarl import URL
 
 from stealthbox import VERSION
+from stealthbox import data as data_module
 from stealthbox.api.app import create_app
 from stealthbox.api.context import CONTEXT
 from stealthbox.data import write_private
@@ -80,7 +81,8 @@ async def test_smoke_starts_and_reports(api, bearer, smoke, data):
 
 
 async def test_paths_are_given_as_the_host_sees_the_data_folder(config, data, store, pool, share, logins, smoke,
-                                                               key_checks, agents_document, clock, aiohttp_client):
+                                                               key_checks, agents_document, clock, aiohttp_client,
+                                                               monkeypatch):
     """The data folder is a folder on the host mounted into the box: a path inside the box
     means nothing to a caller, so files and screenshots are named where the host has them."""
     host = replace(config, host_data_dir="/home/owner/.stealthbox2/data")
@@ -94,8 +96,13 @@ async def test_paths_are_given_as_the_host_sees_the_data_folder(config, data, st
     listed = (await (await api.get("/v1/tasks", headers=bearer)).json())["tasks"][0]
     assert listed["files_folder"] == task["files_folder"]
     await api.post("/v1/smoke", json={"sites": ["example.com"]}, headers=bearer)
+    write_private(data.folder("smoke", "1") / "example.com.jpg", b"jpeg")
+    given = []
+    monkeypatch.setattr(data_module.os, "chown", lambda path, uid, gid: given.append(str(path)))
     report = await (await api.get("/v1/smoke/smoke-1", headers=bearer)).json()
     assert report["results"][0]["screenshot"] == "/home/owner/.stealthbox2/data/smoke/1/example.com.jpg"
+    # Named to the caller, so handed to the data folder's owner (the box writes as root).
+    assert given == [str(data.root / path) for path in ("smoke", "smoke/1", "smoke/1/example.com.jpg")]
 
 
 async def test_smoke_with_no_body_uses_the_default_sites(api, bearer, smoke):
