@@ -1,3 +1,4 @@
+#!/usr/bin/python3
 """The owner's stand-in for a test where a bot plays the installer: the `owner` command.
 
     owner give "<message with a link>"   the owner opens each link and does what a person would
