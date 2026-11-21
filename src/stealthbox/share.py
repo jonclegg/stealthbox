@@ -43,7 +43,8 @@ class Share:
 
     def base_url(self) -> str:
         """Where a person opens links from: the owner's address, the share's, or this computer."""
-        return self.config.public_url or self.url or f"http://127.0.0.1:{self.config.api_port}"
+        port = self.config.api_port if self.config.host_api_port is None else self.config.host_api_port
+        return self.config.public_url or self.url or f"http://127.0.0.1:{port}"
 
     def console_link(self, task_id: str) -> str:
         return f"{self.base_url()}/console#{task_id}"

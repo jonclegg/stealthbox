@@ -390,7 +390,9 @@ Patchright driver patches. `docs/lessons/box.md` lists each with its test.
 
 The compose file names the container `${STEALTHBOX_CONTAINER:-stealthbox2}`, mounts the data
 folder from the host (`STEALTHBOX_DATA_DIR`) and tells the box that folder's host name
-(`STEALTHBOX_HOST_DATA`), so the paths the API gives callers open on the host. The launcher
+(`STEALTHBOX_HOST_DATA`), so the paths the API gives callers open on the host, and the
+API's port there (`STEALTHBOX_HOST_API_PORT`), so its links do. It names the project after the
+container, so a second box's volumes and networks are its own. The launcher
 writes the host kind's block of the compose file to `box/compose.override.yml`, and for the
 `linux` kind copies `box/intel-pci/0000-00-02.0` to `box/pci-devices/0000:00:02.0` (the
 device's bus address, which Windows cannot check out) for the mount on `/sys/bus/pci/devices`.
