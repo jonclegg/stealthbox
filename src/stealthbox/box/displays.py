@@ -56,9 +56,11 @@ def x_server_command(number: int, size: str) -> list[str]:
 
 
 def rfb_server_command(number: int, socket_path: Path) -> list[str]:
-    """x11vnc on a unix socket only: `-rfbport 0` turns its TCP listener off."""
+    """x11vnc on a unix socket only. `-rfbport 0` turns its IPv4 listener off, and `-noipv6`
+    its IPv6 one: Debian's x11vnc listens on IPv6 by default, and on the linux host kind's
+    IPv6 network it served the display with no password on [::]:5900."""
     return ["x11vnc", "-display", f":{number}", "-forever", "-shared", "-nopw", "-unixsock", str(socket_path),
-            "-rfbport", "0", "-quiet"]
+            "-rfbport", "0", "-noipv6", "-quiet"]
 
 
 def remove_stale_locks(number: int) -> None:
