@@ -28,6 +28,6 @@ async def status(request: web.Request) -> web.Response:
 async def agents_document(request: web.Request) -> web.Response:
     path = context_of(request).agents_document
     if not path.is_file():
-        raise ApiError(404, "this install has no AGENTS.md", "Read the project's README instead")
+        raise ApiError(404, "this install has no AGENTS.md", None)
     text = await asyncio.to_thread(path.read_text)
     return web.Response(text=text, content_type="text/markdown")

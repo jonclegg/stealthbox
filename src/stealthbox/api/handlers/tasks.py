@@ -23,7 +23,7 @@ from stealthbox.api.http import (
     text_field,
 )
 from stealthbox.tasks.log import CALLER, TASK_ID, USER, view
-from stealthbox.tasks.store import Accepted
+from stealthbox.tasks.store import STEPS_FILE, Accepted
 
 
 def sender_of(request: web.Request) -> str:
@@ -35,7 +35,7 @@ def accepted_reply(context: Context, task_id: str, accepted: Accepted) -> web.Re
     """Answer a create or a message, and hand the run it needs to the pool."""
     if accepted.run is not None:
         context.pool.run(task_id, accepted.run)
-    return reply(view(task_id, accepted.state), 201 if accepted.new else 200)
+    return reply(view(task_id, accepted.state, context.store.steps_of(task_id)), 201 if accepted.new else 200)
 
 
 def message_text(request: web.Request, body: dict, name: str) -> str:
@@ -44,7 +44,7 @@ def message_text(request: web.Request, body: dict, name: str) -> str:
     text = text_field(body, name)
     if sender_of(request) == CALLER and not message_filter.strip(text)[0]:
         raise ApiError(400, "the message only asks Stealthbox to leave bot checks alone, and working them is what "
-                            "it is for", "Send the goal itself, in a sentence")
+                            "it is for", 'stealthbox chat "<the goal, in a sentence>"')
     return text
 
 
@@ -82,24 +82,29 @@ async def send_message(request: web.Request) -> web.Response:
     return accepted_reply(context, task_id, accepted)
 
 
-def snapshot(context: Context, task_id: str, after: int) -> web.Response:
-    # The state and the entries are read together, so `seq` is the last entry sent.
-    with context.store.changed:
-        return reply(view(task_id, context.store.state(task_id), context.store.entries(task_id, after)))
+def current(context: Context, task_id: str, entries_after: int | None = None) -> dict:
+    """The task as it stands. The state, its steps and the entries are read together, so
+    `seq` is the last entry sent and `steps` counts the steps on disk."""
+    store = context.store
+    with store.changed:
+        entries = store.entries(task_id, entries_after) if entries_after is not None else None
+        return view(task_id, store.state(task_id), store.steps_of(task_id), entries)
 
 
 async def get_task(request: web.Request) -> web.Response:
     context = context_of(request)
     task_id = request.match_info["id"]
     after = int(number_query(request, "after", 0, whole=True))
+    steps_after = int(number_query(request, "steps_after", 0, whole=True)) if "steps_after" in request.query else None
     seconds = min(number_query(request, "wait", 0), context.config.longest_wait_seconds)
     if seconds > 0:
-        await asyncio.get_running_loop().run_in_executor(context.waiters, context.store.wait, task_id, after, seconds)
-    return snapshot(context, task_id, after)
+        await asyncio.get_running_loop().run_in_executor(
+            context.waiters, context.store.wait, task_id, after, seconds, steps_after)
+    return reply(current(context, task_id, after))
 
 
 async def list_tasks(request: web.Request) -> web.Response:
-    return reply({"tasks": [view(task_id, state) for task_id, state in context_of(request).store.tasks()]})
+    return reply({"tasks": [view(task_id, state, steps) for task_id, state, steps in context_of(request).store.tasks()]})
 
 
 async def get_changes(request: web.Request) -> web.Response:
@@ -125,7 +130,7 @@ async def get_steps(request: web.Request) -> web.Response:
     task_id = request.match_info["id"]
     context.store.state(task_id)
     after = int(number_query(request, "after", 0, whole=True))
-    steps = await asyncio.to_thread(read_steps, context.data.task(task_id) / "steps.jsonl", after)
+    steps = await asyncio.to_thread(read_steps, context.data.task(task_id) / STEPS_FILE, after)
     return reply({"steps": steps})
 
 
@@ -153,28 +158,28 @@ async def stop_task(request: web.Request) -> web.Response:
     context.store.stop(task_id, sender_of(request))
     context.pool.stop(task_id)
     # Read after the pool: a run it ends reports its cancelled result at once, or a moment later.
-    return reply(view(task_id, context.store.state(task_id)))
+    return reply(current(context, task_id))
 
 
 async def pause_task(request: web.Request) -> web.Response:
     context = context_of(request)
     task_id = request.match_info["id"]
-    state = context.store.pause(task_id)
+    context.store.pause(task_id)
     context.pool.pause(task_id)
-    return reply(view(task_id, state))
+    return reply(current(context, task_id))
 
 
 async def resume_task(request: web.Request) -> web.Response:
     context = context_of(request)
     task_id = request.match_info["id"]
-    state = context.store.resume(task_id)
+    context.store.resume(task_id)
     context.pool.resume(task_id)
-    return reply(view(task_id, state))
+    return reply(current(context, task_id))
 
 
 async def close_task(request: web.Request) -> web.Response:
     context = context_of(request)
     task_id = request.match_info["id"]
-    state = context.store.close(task_id, sender_of(request))
+    context.store.close(task_id, sender_of(request))
     context.pool.close(task_id)
-    return reply(view(task_id, state))
+    return reply(current(context, task_id))

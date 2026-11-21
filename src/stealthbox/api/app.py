@@ -50,7 +50,7 @@ class Route:
 
 ROUTES = (
     Route("GET", "/v1/health", NONE, status.health),
-    Route("GET", "/v1/status", BY_TOKEN, status.status),
+    Route("GET", "/v1/status", BY_DEVICE, status.status),
     Route("PUT", "/v1/tasks/{id}", BY_DEVICE, tasks.create_task),
     Route("POST", "/v1/tasks/{id}/messages", BY_DEVICE, tasks.send_message),
     Route("GET", "/v1/tasks/{id}", BY_DEVICE, tasks.get_task),
@@ -97,21 +97,18 @@ def authorise(request: web.Request, context: Context, who: str) -> Caller:
         if link is None:
             raise LinkGone
         if link.kind == KEY and not context.may_open_key_page(request.headers.get("Host")):
-            raise ApiError(403, "the key page opens only on this computer, or through the link's own address",
-                           "Open the link on the computer running Stealthbox")
+            raise ApiError(403, "the key page opens only on this computer, or through the link's own address", None)
         return Caller(LINK, link=link)
     if context.token.accepts(request.headers.get("Authorization")):
         return Caller(TOKEN)
     device = context.device_of(request)
     if who == BY_DEVICE:
         if device is None:
-            raise ApiError(401, "not signed in", "Open the console and sign in, or send the API token")
+            raise ApiError(401, "not signed in", None)
         return Caller(DEVICE, device=device)
     if device is not None:
-        raise ApiError(403, "this needs the API token; the console cannot do it",
-                       "Use the stealthbox command on the computer running Stealthbox")
-    raise ApiError(401, "missing or wrong API token",
-                   "Send `Authorization: Bearer <token>`; the token is the file api-token in Stealthbox's data folder")
+        raise ApiError(403, "this needs the API token; the console cannot do it", None)
+    raise ApiError(401, "missing or wrong API token", None)
 
 
 def guard(route: Route, context: Context) -> Handler:
@@ -129,7 +126,7 @@ async def errors(request: web.Request, handler: Handler) -> web.StreamResponse:
     except ApiError as error:
         return failure(error.status, error.error, error.next_step)
     except NoSuchTask as error:
-        return failure(404, f"no task {error}", "GET /v1/tasks lists the tasks")
+        return failure(404, f"no task {error}", "stealthbox tasks")
     except Refused as error:
         return failure(409, str(error), None)
     except ShareFailed as error:
@@ -148,7 +145,7 @@ async def errors(request: web.Request, handler: Handler) -> web.StreamResponse:
         # Only the route's pattern is logged: a path can hold a one-time code.
         resource = request.match_info.route.resource
         logger.exception("unhandled error in %s %s", request.method, resource.canonical if resource else "(no route)")
-        return failure(500, "something went wrong inside Stealthbox", "Try again; the log has the details")
+        return failure(500, "something went wrong inside Stealthbox", None)
 
 
 @web.middleware

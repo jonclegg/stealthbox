@@ -17,7 +17,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from patchright.sync_api import sync_playwright
 
 from stealthbox.agent.loop import Job, work
 from stealthbox.agent.notebook import Notebook
@@ -47,34 +46,34 @@ def sites():
 
 
 @pytest.fixture(scope="session")
-def browser(tmp_path_factory):
+def browser(playwright, tmp_path_factory):
     """A headless Chromium of its own, connected over CDP; its CDP address as `browser.cdp_url`."""
-    with sync_playwright() as playwright:
-        executable = playwright.chromium.executable_path
-        if not Path(executable).exists():
-            pytest.fail("Patchright's Chromium is not installed: .venv/bin/python -m patchright install chromium")
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        chrome = subprocess.Popen([
-            executable, "--headless=new", f"--remote-debugging-port={port}",
-            f"--user-data-dir={tmp_path_factory.mktemp('profile')}", "--no-first-run", "--use-mock-keychain",
-            "--password-store=basic", "--no-sandbox", "--window-size=1280,800", "about:blank",
-        ], stderr=subprocess.DEVNULL)
-        cdp_url = f"http://127.0.0.1:{port}"
-        try:
-            for _ in range(100):
-                try:
-                    urllib.request.urlopen(f"{cdp_url}/json/version", timeout=1)
+    executable = playwright.chromium.executable_path
+    if not Path(executable).exists():
+        pytest.fail("Patchright's Chromium is not installed: .venv/bin/python -m patchright install chromium")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    chrome = subprocess.Popen([
+        executable, "--headless=new", f"--remote-debugging-port={port}",
+        f"--user-data-dir={tmp_path_factory.mktemp('profile')}", "--no-first-run", "--use-mock-keychain",
+        "--password-store=basic", "--no-sandbox", "--window-size=1280,800", "about:blank",
+    ], stderr=subprocess.DEVNULL)
+    cdp_url = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(100):
+            try:
+                with urllib.request.urlopen(f"{cdp_url}/json/version", timeout=1):
                     break
-                except OSError:
-                    time.sleep(0.1)
-            connected = playwright.chromium.connect_over_cdp(cdp_url)
-            connected.cdp_url = cdp_url
-            yield connected
-        finally:
-            chrome.kill()
-            chrome.wait()
+            except OSError:
+                time.sleep(0.1)
+        connected = playwright.chromium.connect_over_cdp(cdp_url)
+        connected.cdp_url = cdp_url
+        yield connected
+        connected.close()
+    finally:
+        chrome.kill()
+        chrome.wait()
 
 
 @pytest.fixture
@@ -92,7 +91,8 @@ def page(context):
 def close_tab(cdp_url: str) -> Callable[[str], None]:
     """Closes a tab from outside Patchright, as the pool does."""
     def close(target: str) -> None:
-        urllib.request.urlopen(f"{cdp_url}/json/close/{target}", timeout=5).read()
+        with urllib.request.urlopen(f"{cdp_url}/json/close/{target}", timeout=5) as answer:
+            answer.read()
     return close
 
 

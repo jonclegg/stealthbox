@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import logging
+from pathlib import Path
 
 import pytest
 from yarl import URL
@@ -35,9 +37,15 @@ async def test_status_says_what_is_ready_and_what_is_set_up(api, bearer, data, p
     assert "sk-or-v1-x" not in str(status)
 
 
-async def test_status_needs_the_token(api, device):
+async def test_a_console_device_may_read_the_status_which_holds_no_secret(api, bearer, device, data):
+    """Settings shows the share address and what is set up; nobody signed in gets nothing."""
     assert (await api.get("/v1/status")).status == 401
-    assert (await api.get("/v1/status", headers=device)).status == 403
+    response = await api.get("/v1/status", headers=device)
+    assert response.status == 200
+    status = await response.json()
+    assert status == await (await api.get("/v1/status", headers=bearer)).json()
+    for secret in (api.token, data.model_key.read_text().strip()):
+        assert secret not in str(status)
 
 
 # The document for bots
@@ -169,7 +177,7 @@ async def test_a_one_time_code_is_never_in_a_log_line(api, bearer, logins, caplo
 
 async def test_every_failure_is_json_with_error_and_next(api, bearer, device):
     for response in (
-            await api.get("/v1/nope"), await api.get("/v1/tasks"), await api.get("/v1/status", headers=device),
+            await api.get("/v1/nope"), await api.get("/v1/tasks"), await api.post("/v1/links", headers=device),
             await api.put("/v1/tasks/task-one", json={}, headers=bearer),
             await api.get("/v1/tasks/nothing-here", headers=bearer),
             await api.post("/v1/tasks/task-one/stop", headers={"Origin": "https://evil.example"}),
@@ -187,3 +195,25 @@ async def test_a_run_ended_by_the_pool_shows_through_the_api(api, bearer, device
     pool.finish("task-one", "The price is $5", outcome=DONE)
     task = await (await api.get("/v1/tasks/task-one", headers=device)).json()
     assert task["state"] == "stopped" and task["result"]["text"] == "The price is $5"
+
+
+def test_every_next_the_api_sends_is_a_stealthbox_command_or_nothing():
+    """A bot on the command line and a person at the console both read `next`: a command they
+    can run where Stealthbox runs, or null. Never HTTP: neither of them speaks it."""
+    source = Path(__file__).resolve().parents[2] / "src" / "stealthbox"
+    checked = 0
+    for path in [*(source / "api").rglob("*.py"), source / "share.py"]:
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+                continue
+            position = {"ApiError": 2, "failure": 2, "ShareFailed": 1}.get(node.func.id)
+            if position is None or len(node.args) <= position:
+                continue
+            given = node.args[position]
+            checked += 1
+            if isinstance(given, ast.Constant):
+                assert given.value is None or given.value.startswith("stealthbox "), f"{path.name}: {given.value}"
+            else:
+                # Passed on from an error that was itself made by one of these calls.
+                assert ast.unparse(given) in ("error.next_step", "next_step"), f"{path.name}: {ast.unparse(given)}"
+    assert checked > 20

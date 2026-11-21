@@ -32,6 +32,7 @@ from stealthbox.share import Share
 from stealthbox.tasks.log import CALLER, DONE
 from stealthbox.tasks.store import TaskStore
 from tests.support.fake_pool import FakePool
+from tests.support.fakes import fake_cloudflared
 
 PASSWORD = "correct horse battery staple"
 LONGEST_WAIT_SECONDS = 1.5
@@ -74,6 +75,7 @@ def jpeg(colour: tuple[int, int, int] = (230, 230, 228), size: tuple[int, int] =
 
 class ConsoleServer:
     def __init__(self, folder: Path, screen_address: tuple[str, int] | None):
+        self.folder = folder
         self.config = Config(data_dir=folder / "data", longest_wait_seconds=LONGEST_WAIT_SECONDS,
                              password_scrypt_n=2 ** 10)
         self.data = Data(self.config.data_dir)
@@ -96,7 +98,8 @@ class ConsoleServer:
         self.store.recover()
         self.pool = FakePool(self.store)
         self.pool.viewer_address = self.screen_address
-        self.app = create_app(self.config, self.data, self.store, self.pool, Share(self.config), self.logins,
+        self.app = create_app(self.config, self.data, self.store, self.pool,
+                              Share(self.config, command=[str(fake_cloudflared(self.folder))]), self.logins,
                               FakeSmoke(), validate_key=accept_key)
         ready = threading.Event()
         self.thread = threading.Thread(target=self._serve, args=(ready,), daemon=True)
@@ -138,6 +141,10 @@ class ConsoleServer:
         # The cancelled requests' connections finish closing before the loop goes.
         await asyncio.sleep(0.1)
 
+    def share(self) -> str:
+        """Start the share, as `stealthbox share` does; its address."""
+        return asyncio.run_coroutine_threadsafe(self.context.share.start(), self.loop).result(10)
+
     def restart(self) -> None:
         self.stop()
         self.start()
@@ -173,6 +180,8 @@ class ConsoleServer:
                 "seconds": {"screenshot": 0.3, "model": 1.9}, "shot": shot_name,
                 "message": self.store.state(task_id).running, "x": 10, "y": 20, "text": "", "thinking": ""}
         append_private_line(steps, json.dumps(step))
+        # As the pool does once a step is on disk.
+        self.store.step_recorded(task_id)
         return step
 
     def ask(self, task_id: str, who: str, text: str, url: str | None = None, site: str = "example.com") -> None:

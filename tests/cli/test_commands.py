@@ -199,7 +199,7 @@ def test_forgetting_a_login_that_is_not_saved_passes_the_apis_refusal_through(ru
     result = run("forget-login", "nowhere.example.com", "--json")
     assert result.code == 1
     assert result.json == {"ok": False, "error": "no login is saved for nowhere.example.com",
-                           "next": "GET /v1/logins lists them"}
+                           "next": "stealthbox logins"}
 
 
 def test_forget_login(run, api):

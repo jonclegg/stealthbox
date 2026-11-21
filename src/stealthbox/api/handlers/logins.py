@@ -14,5 +14,5 @@ async def list_logins(request: web.Request) -> web.Response:
 async def forget_login(request: web.Request) -> web.Response:
     site = request.match_info["site"]
     if not context_of(request).logins.forget(site):
-        raise ApiError(404, f"no login is saved for {site}", "GET /v1/logins lists them")
+        raise ApiError(404, f"no login is saved for {site}", "stealthbox logins")
     return reply({"site": site, "forgotten": True})

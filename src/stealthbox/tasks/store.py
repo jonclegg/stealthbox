@@ -10,12 +10,23 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from stealthbox.data import Data
 from stealthbox.tasks.log import (
     CALLER, CANCELLED, FAILED, INTERRUPTED, STEALTHBOX, STOPPED, SYSTEM, TASK_ID, USER, WAITING, WORKING,
     State, TaskLog,
 )
+
+
+STEPS_FILE = "steps.jsonl"
+
+
+def steps_on_disk(path: Path) -> int:
+    """The whole steps in a task's steps file; a last line with no newline is still being written."""
+    if not path.exists():
+        return 0
+    return path.read_bytes().count(b"\n")
 
 
 class NoSuchTask(Exception):
@@ -38,6 +49,9 @@ class TaskStore:
         self.data = data
         self.clock = clock
         self.logs: dict[str, TaskLog] = {}
+        # Each task's steps on disk. Steps are not log entries, so a run's progress does not
+        # move the log; a caller waiting on the task is woken by a step all the same.
+        self.steps: dict[str, int] = {}
         self.changes = 0
         self.changed = threading.Condition(threading.RLock())
 
@@ -52,6 +66,7 @@ class TaskStore:
                 if not log.entries:
                     continue
                 self.logs[folder.name] = log
+                self.steps[folder.name] = steps_on_disk(folder / STEPS_FILE)
                 state = log.state()
                 for message in ([state.running] if state.running is not None else []) + list(state.queued):
                     self._append(folder.name, "result", SYSTEM, message=message, outcome=FAILED, why=INTERRUPTED,
@@ -76,6 +91,7 @@ class TaskStore:
                     raise Refused(f"task {task_id} already exists with a different message")
                 return Accepted(state=state, run=None, new=False)
             self.logs[task_id] = TaskLog(self.data.task(task_id) / "log.jsonl")
+            self.steps[task_id] = 0
             self._append(task_id, "created", sender)
             message = self._append(task_id, "message", sender, id=task_id, text=text, answers=None)
             return Accepted(state=self.logs[task_id].state(), run=message["seq"], new=True)
@@ -153,14 +169,22 @@ class TaskStore:
 
     # What the pool reports
 
-    def started(self, task_id: str, message: int) -> bool:
-        """The run of a message begins; False when the message was stopped before it could,
-        and no run may start. Checked and written together, so a stop cannot fall between."""
+    def started(self, task_id: str, message: int, site: str | None) -> bool:
+        """The run of a message begins, on `site` when the message names one; False when the
+        message was stopped before it could, and no run may start. Checked and written
+        together, so a stop cannot fall between."""
         with self.changed:
             if message not in self._log(task_id).state().queued:
                 return False
-            self._append(task_id, "started", STEALTHBOX, message=message)
+            self._append(task_id, "started", STEALTHBOX, message=message, site=site)
             return True
+
+    def step_recorded(self, task_id: str) -> None:
+        """A run's step is whole on disk, in the task's steps file."""
+        with self.changed:
+            self._log(task_id)
+            self.steps[task_id] += 1
+            self.changed.notify_all()
 
     # `remembered` is what the model kept with `remember` during the run; the task's next
     # messages are worked with all of it.
@@ -201,18 +225,24 @@ class TaskStore:
         with self.changed:
             return list(self._log(task_id).after(after))
 
-    def tasks(self) -> list[tuple[str, State]]:
-        """Every task not closed, the one that changed last first."""
+    def steps_of(self, task_id: str) -> int:
         with self.changed:
-            states = [(task_id, log.state()) for task_id, log in self.logs.items()]
-        return sorted((pair for pair in states if not pair[1].closed), key=lambda pair: -pair[1].updated)
+            self._log(task_id)
+            return self.steps[task_id]
 
-    def wait(self, task_id: str, after: int, seconds: float) -> State:
-        """The task's state once it has an entry after `after`, or when the time is up."""
+    def tasks(self) -> list[tuple[str, State, int]]:
+        """Every task not closed, with its steps, the one that changed last first."""
+        with self.changed:
+            states = [(task_id, log.state(), self.steps[task_id]) for task_id, log in self.logs.items()]
+        return sorted((row for row in states if not row[1].closed), key=lambda row: -row[1].updated)
+
+    def wait(self, task_id: str, after: int, seconds: float, steps_after: int | None = None) -> State:
+        """The task's state once it has an entry after `after` (or, when `steps_after` is
+        given, a step after that many), or when the time is up."""
         deadline = time.monotonic() + seconds
         with self.changed:
             log = self._log(task_id)
-            while len(log.entries) <= after:
+            while len(log.entries) <= after and (steps_after is None or self.steps[task_id] <= steps_after):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break

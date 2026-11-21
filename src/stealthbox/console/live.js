@@ -4,7 +4,7 @@
 
 import RFB from './novnc/core/rfb.js';
 import { initLogging } from './novnc/core/util/logging.js';
-import { ApiFailure, explanation, request } from './api.js';
+import { explanation, request } from './api.js';
 import { byId } from './dom.js';
 import { wireKeyboard } from './keys.js';
 
@@ -91,7 +91,8 @@ export class LiveView {
       return;
     }
     // A WebSocket cannot read the answer that refused it, so the same address is asked once
-    // more without the upgrade: 503 is no browser, 502 is a screen that did not answer.
+    // more without the upgrade, which opens nothing: 503 is no browser, 502 is a screen that
+    // did not answer, 200 is a view that would work, so the connection failed on the way.
     const taskId = this.taskId;
     let text;
     try {
@@ -99,9 +100,7 @@ export class LiveView {
       text = 'The live view could not connect.';
     } catch (error) {
       if (error.name === 'AbortError') return;
-      // 400: it would have been upgraded, so the browser is there and the connection failed on the way.
-      text = error instanceof ApiFailure && error.status === 400 ? 'The live view could not connect.'
-        : explanation(error).text;
+      text = explanation(error).text;
     }
     if (taskId === this.taskId && this.rfb === null) this.say(text);
   }

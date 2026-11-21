@@ -291,9 +291,20 @@ async def test_close_gives_up_the_browser_and_leaves_the_list(api, bearer, devic
     await put(api, bearer)
     pool.started("task-one")
     pool.finish("task-one", "Done.")
-    assert (await api.post("/v1/tasks/task-one/close", headers=device)).status == 200
+    assert (await (await api.get("/v1/tasks/task-one", headers=device)).json())["closed"] is False
+    response = await api.post("/v1/tasks/task-one/close", headers=device)
+    assert response.status == 200 and (await response.json())["closed"] is True
     assert ("close", "task-one") in pool.calls
     assert (await (await api.get("/v1/tasks", headers=device)).json())["tasks"] == []
+    assert (await (await api.get("/v1/tasks/task-one", headers=device)).json())["closed"] is True
+
+
+async def test_the_site_a_message_names_is_the_tasks_as_soon_as_its_run_starts(api, bearer, device, pool):
+    await put(api, bearer, message="Find the price of boots on shop.example")
+    assert (await (await api.get("/v1/tasks/task-one", headers=device)).json())["site"] is None
+    pool.started("task-one", site="shop.example")
+    task = await (await api.get("/v1/tasks/task-one?after=2", headers=device)).json()
+    assert task["site"] == "shop.example" and task["entries"][0]["site"] == "shop.example"
 
 
 async def test_closing_a_working_task_is_409_and_leaves_its_browser(api, bearer, device, pool):

@@ -94,6 +94,7 @@ def fold(entries: list[dict]) -> State:
                 first_message = entry["text"]
         elif kind == "started":
             started.add(entry["message"])
+            site = entry.get("site") or site
         elif kind in ("question", "result"):
             ended.add(entry["message"])
             last_end = entry
@@ -126,12 +127,13 @@ def fold(entries: list[dict]) -> State:
                  seq=entries[-1]["seq"], running=running, queued=queued)
 
 
-def view(task_id: str, state: State, entries: list[dict] | None = None) -> dict:
-    """The task as the API gives it; `entries` when the caller asked for some."""
+def view(task_id: str, state: State, steps: int, entries: list[dict] | None = None) -> dict:
+    """The task as the API gives it: `steps` is how many steps its runs have recorded, and
+    `entries` are there when the caller asked for some."""
     task = {
-        "id": task_id, "state": state.state, "paused": state.paused, "site": state.site,
+        "id": task_id, "state": state.state, "paused": state.paused, "closed": state.closed, "site": state.site,
         "message": state.message, "created": state.created, "updated": state.updated, "seq": state.seq,
-        "waiting": None, "result": None,
+        "steps": steps, "waiting": None, "result": None,
     }
     if state.waiting is not None:
         task["waiting"] = {"for": state.waiting.who, "text": state.waiting.text, "url": state.waiting.url,

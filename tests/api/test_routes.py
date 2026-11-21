@@ -14,7 +14,7 @@ from tests.api.conftest import sign_in
 # (method, path, who), exactly as docs/architecture.md gives them.
 DOCUMENTED = {
     ("GET", "/v1/health", "none"),
-    ("GET", "/v1/status", "token"),
+    ("GET", "/v1/status", "device"),
     ("PUT", "/v1/tasks/{id}", "device"),
     ("POST", "/v1/tasks/{id}/messages", "device"),
     ("GET", "/v1/tasks/{id}", "device"),

@@ -76,7 +76,7 @@ async def list_devices(request: web.Request) -> web.Response:
 
 async def sign_out_device(request: web.Request) -> web.Response:
     if not context_of(request).devices.sign_out(request.match_info["id"]):
-        raise ApiError(404, "no such device", "GET /v1/devices lists them")
+        raise ApiError(404, "no such device", None)
     return reply({"signed_out": 1})
 
 
@@ -88,7 +88,7 @@ async def change_password(request: web.Request) -> web.Response:
     context = context_of(request)
     body = await read_object(request)
     if not context.password.is_set():
-        raise ApiError(409, "there is no console password to change", "Run `stealthbox password` to choose one")
+        raise ApiError(409, "there is no console password to change", "stealthbox password")
     # The current password is checked like a sign-in, so it counts toward the lockout.
     await asyncio.to_thread(context.password.check, text_field(body, "current"), visitor_of(request))
     refusal = password_refusal(text_field(body, "password"), text_field(body, "again"), context.config)

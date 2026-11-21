@@ -27,15 +27,14 @@ def test_only_the_long_polls_and_never_faster_than_they_return(console, server):
     elapsed = time.monotonic() - started
     kinds = {
         "changes": [url for url in seen if url.startswith("/v1/changes?")],
-        "task": [url for url in seen if re.match(r"/v1/tasks/task-idle\?after=\d+&wait=25$", url)],
-        "steps": [url for url in seen if url.startswith("/v1/tasks/task-idle/steps?")],
+        "task": [url for url in seen if re.match(r"/v1/tasks/task-idle\?after=\d+&steps_after=\d+&wait=25$", url)],
     }
     assert sum(len(urls) for urls in kinds.values()) == len(seen), seen
-    # Each long poll returns after the server's longest wait when nothing changes.
+    # Each long poll returns after the server's longest wait when nothing changes, and the
+    # steps are asked for only when the task counts more than the console has.
     most = int(elapsed / LONGEST_WAIT_SECONDS) + 1
     for kind, urls in kinds.items():
         assert 1 <= len(urls) <= most, (kind, urls)
-    assert all(url.endswith("wait=25") for url in kinds["changes"] + kinds["task"])
 
 
 def test_the_address_follows_the_open_task_and_back_and_reload_work(console, server):
@@ -184,6 +183,21 @@ def test_settings_lists_devices_and_signs_one_out_after_asking(devices, server):
     expect(items).to_have_count(1)
     expect(page.locator("#devices-note")).to_contain_text("Signed out")
     expect(other.page.locator("#signed-out")).to_be_visible(timeout=8000)
+
+
+def test_settings_says_what_is_set_up_and_gives_the_share_address(console, server):
+    page = console.sign_in()
+    page.goto("/console#/settings")
+    setup = page.locator("#setup")
+    expect(setup.locator(".item")).to_have_count(4)
+    expect(setup.locator(".item").filter(has_text="Model key")).to_contain_text("Set")
+    expect(setup.locator(".item").filter(has_text="Share link")).to_contain_text("Off")
+    expect(page.locator("#share-local")).to_be_visible()
+    address = server.share()
+    page.reload()
+    expect(setup.locator(".item").filter(has_text="Share link")).to_contain_text("On")
+    expect(page.locator("#share-local")).to_be_hidden()
+    expect(page.locator("#share-address")).to_have_text(f"{address}/console")
 
 
 def test_sign_out_everywhere_asks_then_signs_this_device_out_too(console, server):

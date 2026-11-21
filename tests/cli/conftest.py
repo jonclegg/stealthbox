@@ -122,7 +122,7 @@ class RealApi:
                 else:
                     self.store.message(task_id, f"seeded-{index}", fields["text"], sender, fields.get("answers"))
             elif kind == "started":
-                self.store.started(task_id, fields["message"])
+                self.store.started(task_id, fields["message"], fields.get("site"))
             elif kind == "question":
                 self.store.question(task_id, fields["message"], fields["for"], fields["text"], fields["url"],
                                     fields["cost_usd"], fields.get("site"))

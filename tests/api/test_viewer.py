@@ -121,3 +121,61 @@ async def test_an_unknown_task_has_no_viewer(api, device):
     with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
         await api.ws_connect("/viewer/nothing-here", headers=device)
     assert refused.value.status == 404
+
+
+# Asked without the upgrade: the console's probe after a socket failed
+
+async def test_the_probe_of_an_open_browser_whose_screen_answers_is_200_and_keeps_no_connection(
+        api, bearer, device, pool, echo_server):
+    pool.viewer_address = ("127.0.0.1", echo_server.sockets[0].getsockname()[1])
+    await put(api, bearer)
+    response = await api.get("/viewer/task-one", headers=device)
+    assert response.status == 200 and await response.json() == {"browser_open": True}
+    await asyncio.wait_for(echo_server.closed.wait(), 2)
+    assert not [call for call in pool.calls if call[0] in ("viewer", "viewer_closed")], "nothing opened, nobody watching"
+
+
+async def test_the_probe_of_a_task_with_no_browser_yet_and_room_for_one_is_200_and_opens_none(
+        api, bearer, device, pool, echo_server):
+    pool.viewer_address = ("127.0.0.1", echo_server.sockets[0].getsockname()[1])
+    pool.browser_open = False
+    await put(api, bearer)
+    response = await api.get("/viewer/task-one", headers=device)
+    assert response.status == 200 and await response.json() == {"browser_open": False}
+    assert ("viewer", "task-one") not in pool.calls and echo_server.received == []
+
+
+async def test_the_probe_of_a_task_no_browser_can_be_opened_for_is_503(api, bearer, device, pool):
+    await put(api, bearer)
+    response = await api.get("/viewer/task-one", headers=device)
+    assert response.status == 503
+    assert await response.json() == {"error": "no browser can be opened for this task right now", "next": None}
+    assert ("viewer", "task-one") not in pool.calls
+
+
+async def test_the_probe_of_a_screen_that_does_not_answer_is_502(api, bearer, device, pool):
+    server = await asyncio.start_server(lambda reader, writer: None, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    server.close()
+    await server.wait_closed()
+    pool.viewer_address = ("127.0.0.1", port)
+    await put(api, bearer)
+    response = await api.get("/viewer/task-one", headers=device)
+    assert response.status == 502 and (await response.json())["error"] == "the browser's screen did not answer"
+
+
+async def test_the_probe_of_a_screen_that_takes_the_connection_but_never_greets_is_502(api, bearer, device, pool):
+    held = []
+
+    async def silent(reader, writer):
+        held.append(writer)
+        await reader.read()
+        writer.close()
+
+    server = await asyncio.start_server(silent, "127.0.0.1", 0)
+    pool.viewer_address = ("127.0.0.1", server.sockets[0].getsockname()[1])
+    await put(api, bearer)
+    response = await api.get("/viewer/task-one", headers=device)
+    assert response.status == 502 and len(held) == 1
+    server.close()
+    await server.wait_closed()

@@ -82,6 +82,7 @@ class Config:
     browser_open_seconds: float = 180.0
     box_call_seconds: float = 30.0           # any other call to the box's control server
     box_ready_seconds: float = 5.0           # asking whether the box is ready, for status
+    screen_answer_seconds: float = 5.0       # a task's RFB server sending its greeting, when the console asks
     # How often an idle worker reads what its browser sent: sync Patchright reads the driver
     # only during a call, and an idle browser's events piled up to 2.6 GB over a night.
     browser_check_seconds: float = 3.0

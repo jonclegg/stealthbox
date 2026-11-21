@@ -22,5 +22,5 @@ async def get_smoke(request: web.Request) -> web.Response:
     smoke_id = request.match_info["id"]
     smoke = context_of(request).smoke.get(smoke_id)
     if smoke is None:
-        raise ApiError(404, f"no smoke test {smoke_id}", "POST /v1/smoke starts one")
+        raise ApiError(404, f"no smoke test {smoke_id}", "stealthbox smoke <site>")
     return reply({"id": smoke_id, **smoke})

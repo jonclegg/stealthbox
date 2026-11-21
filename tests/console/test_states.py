@@ -3,10 +3,13 @@ links in a banner; a failure's reason in plain words."""
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from patchright.sync_api import expect
 
 from stealthbox.tasks.log import CALLER, FAILED, USER
+from tests.support.console_server import LONGEST_WAIT_SECONDS
 
 pytestmark = pytest.mark.browser
 
@@ -127,8 +130,13 @@ def test_the_now_line_follows_the_run(console, server):
     expect(page.locator("#task-now")).to_have_text("Waiting to start.")
     server.started("task-now")
     expect(page.locator("#task-now")).to_have_text("Starting.")
+    # A step ends the long poll that is waiting: the line does not lag by the poll's wait.
+    page.wait_for_event("request", lambda request: "/v1/tasks/task-now?" in request.url and "wait=25" in request.url)
+    page.wait_for_timeout(100)
+    written = time.monotonic()
     server.step("task-now", 'type "LIS"', "The flight search form", "The destination goes here.")
-    expect(page.locator("#task-now")).to_have_text('Step 1: type "LIS"', timeout=8000)
+    expect(page.locator("#task-now")).to_have_text('Step 1: type "LIS"')
+    assert time.monotonic() - written < LONGEST_WAIT_SECONDS / 2
     server.finish("task-now", "The cheapest is $412 on May 6.", files={"flights.csv": b"date,price\n2027-05-06,412\n"})
     expect(page.locator("#task-now")).to_have_text("Finished.")
     expect(page.locator("#task-cost")).to_have_text("Cost $0.0100")

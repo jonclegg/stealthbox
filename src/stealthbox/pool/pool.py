@@ -190,6 +190,30 @@ class TaskPool:
         with self.lock:
             self._unwatch(key)
 
+    def screen(self, task_id: str) -> tuple[str, int] | None:
+        """Where the task's open browser's screen is served; None while it has no browser
+        open. Opens nothing and counts no watcher."""
+        with self.lock:
+            browser = self.browsers.get(session_key(task_id))
+        if browser is None or browser.closing or not browser.opened.is_set():
+            return None
+        return browser.address
+
+    def can_open(self, task_id: str) -> bool:
+        """Whether a live view could have a browser for the task now: it has one, or there is
+        a place (free, being freed, or an idle task's to take) and the memory to spare."""
+        key = session_key(task_id)
+        use = self._memory_use()
+        with self.lock:
+            browser = self.browsers.get(key)
+            if browser is not None and not browser.closing:
+                return True
+            if use is not None and use > self.config.memory_no_new_browser:
+                return False
+            return (len(self.browsers) < self.config.task_browsers
+                    or any(item.closing for item in self.browsers.values())
+                    or self._least_recently_used_idle() is not None)
+
     def status(self) -> dict:
         ready = self.box.ready()
         use = self._memory_use()

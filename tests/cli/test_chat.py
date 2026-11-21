@@ -203,7 +203,7 @@ def test_task_shows_a_task(run, api):
 def test_an_unknown_task_passes_the_api_error_through(run, api):
     result = run("task", "nosuchtask", "--json")
     assert result.code == 1
-    assert result.json == {"ok": False, "error": "no task nosuchtask", "next": "GET /v1/tasks lists the tasks"}
+    assert result.json == {"ok": False, "error": "no task nosuchtask", "next": "stealthbox tasks"}
 
 
 def waiting_task_the_owner_answers_first(api, task_id):

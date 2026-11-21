@@ -33,7 +33,7 @@ async def test_the_assembled_api_runs_with_the_products_parts(tmp_path):
     write_private(data.model_key, b"sk-or-v1-test\n")
     before = TaskStore(data)
     before.create("task-cut", "Buy a kettle", CALLER)
-    before.started("task-cut", 2)
+    before.started("task-cut", 2, None)
 
     app = assemble(config, data, model=ScriptedModel(play()), surfaces=surfaces, box_url=NO_BOX)
     context = app[CONTEXT]

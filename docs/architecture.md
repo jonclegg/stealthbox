@@ -183,7 +183,7 @@ never a bare 500 page. Who may call a route is declared in the route table:
 | Method and path | Who | What |
 |---|---|---|
 | `GET /v1/health` | none | `{"ok": true}` once the API can take tasks |
-| `GET /v1/status` | token | ready, browser, model key set, console password set, share url, console url, version |
+| `GET /v1/status` | device | ready, browser, model key set, console password set, share url, console url, version; no secret, so Settings shows it |
 | `PUT /v1/tasks/{id}` | device | `{"message": "..."}`: create the task and send its first message; the sender is `caller` for the token and `user` for a device. `201`, or `200` if it already exists with that message. `412` while the model key is not set |
 | `POST /v1/tasks/{id}/messages` | device | `{"id": "...", "text": "...", "answers": 7}`. `412` while the model key is not set |
 | `GET /v1/tasks/{id}?after=12&wait=25` | device | the task; waits up to `wait` seconds (at most 25) for an entry after `after` |

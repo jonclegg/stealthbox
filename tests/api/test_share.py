@@ -87,7 +87,7 @@ async def test_without_cloudflared_the_answer_says_where_to_get_it(api, bearer, 
     response = await api.post("/v1/share", headers=bearer)
     body = await response.json()
     assert response.status == 502 and "not installed" in body["error"]
-    assert "developers.cloudflare.com" in body["next"]
+    assert "developers.cloudflare.com" in body["error"] and body["next"] is None
 
 
 async def test_a_cloudflared_that_exits_without_an_address_is_a_502(api, bearer, share, tmp_path):

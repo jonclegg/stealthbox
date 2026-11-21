@@ -39,6 +39,27 @@ async def test_a_wait_returns_early_when_news_arrives(api, bearer, device, pool)
     assert body["seq"] == 3 and 0.05 < seconds < 0.3
 
 
+async def test_a_wait_for_steps_returns_as_soon_as_a_step_is_on_disk(api, bearer, device, pool, store):
+    """The console's line of what the run is doing now follows each step, not each entry."""
+    await start_task(api, bearer, pool)
+    pool.started("task-one")
+    waiting = asyncio.create_task(timed(api.get("/v1/tasks/task-one?after=3&steps_after=0&wait=25", headers=device)))
+    await asyncio.sleep(0.1)
+    store.step_recorded("task-one")
+    response, seconds = await waiting
+    body = await response.json()
+    assert body["entries"] == [] and body["seq"] == 3 and body["steps"] == 1 and 0.05 < seconds < 0.3
+    # Without steps_after a step is no news.
+    _, seconds = await timed(api.get("/v1/tasks/task-one?after=3&wait=25", headers=device))
+    assert seconds >= 0.3
+
+
+async def test_steps_after_must_be_a_whole_number(api, bearer, device, pool):
+    await start_task(api, bearer, pool)
+    response = await api.get("/v1/tasks/task-one?steps_after=two", headers=device)
+    assert response.status == 400 and (await response.json())["error"] == "steps_after must be a number"
+
+
 async def test_a_wait_with_no_news_ends_at_the_cap_not_at_what_was_asked(api, bearer, device, pool, config):
     await start_task(api, bearer, pool)
     response, seconds = await timed(api.get("/v1/tasks/task-one?after=2&wait=1000", headers=device))
@@ -118,9 +139,9 @@ async def test_a_restart_ends_the_run_it_cut_off_and_keeps_open_questions(
         config, data, store, pool, share, logins, smoke, key_checks, agents_document, clock, aiohttp_client):
     first = TaskStore(data, clock=clock)
     first.create("task-run", "Working when it stopped", "caller")
-    first.started("task-run", 2)
+    first.started("task-run", 2, None)
     first.create("task-ask", "Needs the user", "caller")
-    first.started("task-ask", 2)
+    first.started("task-ask", 2, None)
     first.question("task-ask", 2, USER, "Sign in, please.", "http://127.0.0.1:8423/console#task-ask", 0.0, None)
     first.create("task-queued", "Never started", "caller")
 

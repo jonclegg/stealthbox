@@ -1,5 +1,5 @@
-// Settings: the console password, the signed-in devices, saved logins and the address to
-// open the console from elsewhere. Read when the screen opens; nothing here polls.
+// Settings: the console password, the signed-in devices, saved logins, what is set up and
+// the address to open the console from elsewhere. Read when the screen opens; nothing here polls.
 
 import { act, confirmFirst } from './action.js';
 import { request, showError, signedOut } from './api.js';
@@ -25,6 +25,21 @@ export class Settings {
     this.load('devices', '/v1/devices', (body) => body.devices, (device) => this.device(device));
     this.load('logins', '/v1/logins', (body) => body.logins, (login) => this.login(login),
               'None saved. A task that needs a login gives you a link to save one.');
+    this.load('setup', '/v1/status', (status) => this.setUp(status), (row) => row);
+  }
+
+  // What is set up, as rows; the share's address goes to the share card.
+  setUp(status) {
+    this.showShare(status.share_url);
+    const fact = (name, value) => element('li', { className: 'item' }, element('p', { className: 'item-name', text: name }),
+                                          element('p', { className: 'item-detail', text: value }));
+    return [
+      fact('Browser', status.ready ? 'Ready' : 'Starting. Look again in a minute.'),
+      fact('Model key', status.model_key_set ? 'Set'
+        : 'Not set. Run stealthbox key on the computer running Stealthbox for a link to set it.'),
+      fact('Share link', status.share_url ? 'On' : 'Off'),
+      fact('Version', status.version),
+    ];
   }
 
   async load(listId, path, pick, render, emptyText) {
@@ -113,16 +128,22 @@ export class Settings {
     });
   }
 
+  // The address for other devices: the share's while there is one, else this one when it
+  // is not this computer's own.
+  showShare(shareUrl) {
+    const address = shareUrl ? `${shareUrl}/console` : isLoopback(location.hostname) ? null : `${location.origin}/console`;
+    this.shareAddress = address;
+    byId('share-remote').hidden = address === null;
+    byId('share-local').hidden = address !== null;
+    byId('share-address').textContent = address ?? '';
+  }
+
   wireShare() {
-    const remote = !isLoopback(location.hostname);
-    byId('share-remote').hidden = !remote;
-    byId('share-local').hidden = remote;
-    const address = `${location.origin}/console`;
-    byId('share-address').textContent = address;
+    this.showShare(null);
     byId('copy-address').addEventListener('click', async () => {
       byId('copy-error').textContent = '';
       try {
-        await navigator.clipboard.writeText(address);
+        await navigator.clipboard.writeText(this.shareAddress);
       } catch {
         byId('copy-error').textContent = 'This browser did not let the console copy. Select the address and copy it.';
         return;

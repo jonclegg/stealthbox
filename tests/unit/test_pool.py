@@ -130,7 +130,7 @@ class World:
         self.store.create(task_id, f"Find {task_id}", CALLER)
         self.pool.run(task_id, 2)
         if state in ("working", "stopped", "waiting"):
-            self.store.started(task_id, 2)
+            self.store.started(task_id, 2, None)
         if state == "stopped":
             self.store.result(task_id, 2, DONE, None, "Found.", [], 0.0, None)
         if state == "waiting":
@@ -224,7 +224,7 @@ def test_a_task_waiting_on_the_user_or_the_caller_keeps_its_browser(world):
     world.task("task-one", state="waiting")
     world.store.create("task-two", "Find two", CALLER)
     world.pool.run("task-two", 2)
-    world.store.started("task-two", 2)
+    world.store.started("task-two", 2, None)
     world.store.question("task-two", 2, CALLER, "Which size?", None, 0.0, None)
     world.later(10_000)
     world.pool.tick()
@@ -379,3 +379,29 @@ def test_the_memory_guard_reads_the_cgroup_and_is_off_without_a_limit(tmp_path):
     (tmp_path / "memory.swap.current").write_text("50\n")
     (tmp_path / "memory.stat").write_text("anon 500\ninactive_file 250\nactive_file 100\n")
     assert cgroup_memory(tmp_path)() == pytest.approx(0.7), "page cache nobody touched does not count; swap does"
+
+
+def test_the_screen_of_an_open_browser_is_found_without_opening_or_watching(world):
+    world.task("task-one")
+    world.store.create("task-two", "Find two", CALLER)
+    assert world.pool.screen("task-one") == ("127.0.0.1", 5901) and world.pool.screen("task-two") is None
+    assert len(world.pool.browsers) == 1 and not world.pool.watched("s_task-one")
+
+
+def test_a_view_can_open_a_browser_while_there_is_a_place_to_take(world):
+    world.task("task-one")
+    world.store.create("task-three", "Find three", CALLER)
+    assert world.pool.can_open("task-one") and world.pool.can_open("task-three")
+    world.task("task-two")
+    # At the cap with every browser busy: no place.
+    assert not world.pool.can_open("task-three") and world.pool.can_open("task-one")
+    world.store.result("task-two", 2, DONE, None, "Found.", [], 0.0, None)
+    # An idle task's browser can be taken.
+    assert world.pool.can_open("task-three")
+    assert len(world.pool.browsers) == 2 and not any(browser.closing for browser in world.made)
+
+
+def test_no_view_can_open_a_browser_above_the_no_new_browser_mark(tmp_path):
+    world = World(tmp_path, memory=Memory(0.71))
+    world.store.create("task-one", "Find one", CALLER)
+    assert not world.pool.can_open("task-one")

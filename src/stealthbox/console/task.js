@@ -72,10 +72,11 @@ export class TaskView {
 
   async turn(signal, fresh) {
     const path = `/v1/tasks/${encodeURIComponent(this.id)}`;
-    const task = await request('GET', `${path}?after=${this.seq}&wait=${fresh ? 0 : WAIT_SECONDS}`, { signal });
-    // Steps are written as the run goes, without a log entry, so they are asked for each turn while it works.
-    const wanted = fresh || task.entries.length > 0 || task.state === 'working';
-    const { steps } = wanted ? await request('GET', `${path}/steps?after=${this.stepCount}`, { signal }) : { steps: [] };
+    // Steps are not log entries: the task counts them, and the wait also ends at the next step.
+    const task = await request('GET', `${path}?after=${this.seq}&steps_after=${this.stepCount}&wait=${fresh ? 0 : WAIT_SECONDS}`,
+                               { signal });
+    const { steps } = task.steps > this.stepCount
+      ? await request('GET', `${path}/steps?after=${this.stepCount}`, { signal }) : { steps: [] };
     if (signal.aborted) return;
     const entries = task.entries.filter((entry) => entry.seq > this.seq);
     for (const entry of entries) this.track(entry);
@@ -96,13 +97,14 @@ export class TaskView {
     else if (entry.kind === 'question' || entry.kind === 'result') {
       progress.ended.add(entry.message);
       this.cost += entry.cost_usd || 0;
-    } else if (entry.kind === 'closed') this.closed = true;
+    }
   }
 
   // The task as an answer gave it. An older answer arriving late never undoes a newer one.
   show(task) {
     if (this.task !== null && task.seq < this.task.seq) return;
     this.task = task;
+    this.closed = task.closed;
     const state = stateOf(task);
     const { messages, started, ended } = this.progress;
     const open = messages.filter((seq) => !ended.has(seq));

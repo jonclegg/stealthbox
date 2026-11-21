@@ -57,14 +57,15 @@ class Share:
                 *self.command, "tunnel", "--url", f"http://127.0.0.1:{self.config.api_port}",
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         except FileNotFoundError as error:
-            raise ShareFailed(f"{self.command[0]} is not installed",
-                              f"Install cloudflared: {INSTALL_DOCUMENT}") from error
+            raise ShareFailed(f"{self.command[0]} is not installed: Stealthbox's image has it, and anywhere else it "
+                              f"comes from {INSTALL_DOCUMENT}", None) from error
         try:
             address = await asyncio.wait_for(self._read_address(process), self.config.share_start_seconds)
         except asyncio.TimeoutError as error:
             await self._end(process)
-            raise ShareFailed(f"cloudflared gave no address in {self.config.share_start_seconds:.0f} seconds",
-                              "Check that this computer can reach the internet, then try again") from error
+            raise ShareFailed(f"cloudflared gave no address in {self.config.share_start_seconds:.0f} seconds; check "
+                              f"that this computer can reach the internet",
+                              "stealthbox share") from error
         except ShareFailed:
             await self._end(process)
             raise
@@ -88,7 +89,7 @@ class Share:
             if found:
                 return found.group(0)
         raise ShareFailed(f"cloudflared stopped (exit code {await process.wait()}) before it gave an address",
-                          f"Run `cloudflared tunnel --url http://127.0.0.1:{self.config.api_port}` by hand to see why")
+                          "stealthbox share")
 
     async def _drain(self, process: asyncio.subprocess.Process) -> None:
         assert process.stdout is not None

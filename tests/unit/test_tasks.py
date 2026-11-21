@@ -22,12 +22,12 @@ def store(tmp_path):
 
 
 def finish(store, task_id, message, text="Done."):
-    store.started(task_id, message)
+    store.started(task_id, message, None)
     store.result(task_id, message, DONE, None, text, [], 0.01, "example.com")
 
 
 def ask(store, task_id, message, who=USER, text="Sign in, please."):
-    store.started(task_id, message)
+    store.started(task_id, message, None)
     store.question(task_id, message, who, text, "http://127.0.0.1:8423/console#" + task_id, 0.01, "example.com")
 
 
@@ -78,7 +78,7 @@ def test_a_task_nobody_made_is_not_found(store):
 
 def test_a_run_that_finishes_stops_the_task_with_its_result(store):
     store.create("task-one", "Find the price", CALLER)
-    store.started("task-one", 2)
+    store.started("task-one", 2, None)
     assert store.state("task-one").running == 2
     store.result("task-one", 2, DONE, None, "It is $39.", ["prices.csv"], 0.012, "example.com")
     state = store.state("task-one")
@@ -98,7 +98,7 @@ def test_a_message_to_a_stopped_task_starts_a_new_run(store):
 
 def test_a_message_to_a_working_task_waits_its_turn(store):
     store.create("task-one", "Find the price", CALLER)
-    store.started("task-one", 2)
+    store.started("task-one", 2, None)
     accepted = store.message("task-one", "message-2", "In blue", CALLER)
     assert accepted.run == 4
     assert accepted.state.running == 2 and accepted.state.queued == (4,)
@@ -179,7 +179,7 @@ def test_a_question_for_the_caller(store):
     store.create("task-one", "Sign me in", CALLER)
     ask(store, "task-one", 2, who=CALLER, text="What is the code they texted you?")
     assert store.state("task-one").waiting.who == CALLER
-    assert view("task-one", store.state("task-one"))["waiting"]["for"] == CALLER
+    assert view("task-one", store.state("task-one"), 0)["waiting"]["for"] == CALLER
 
 
 # Stopping, taking over, closing
@@ -193,7 +193,7 @@ def test_stop_ends_messages_no_run_started(store):
 
 def test_stop_leaves_a_run_in_progress_for_the_pool_to_end(store):
     store.create("task-one", "Find the price", CALLER)
-    store.started("task-one", 2)
+    store.started("task-one", 2, None)
     store.message("task-one", "message-2", "In blue", CALLER)
     state = store.stop("task-one", USER)
     assert state.state == WORKING and state.running == 2 and state.queued == ()
@@ -219,7 +219,7 @@ def test_stop_on_a_stopped_task_does_nothing(store):
 
 def test_taking_over_pauses_a_working_task_until_handed_back(store):
     store.create("task-one", "Find the price", CALLER)
-    store.started("task-one", 2)
+    store.started("task-one", 2, None)
     assert store.pause("task-one").paused
     assert store.pause("task-one").paused
     assert [entry["kind"] for entry in store.entries("task-one")].count("paused") == 1
@@ -235,7 +235,7 @@ def test_nothing_to_take_over_when_no_run_is_working(store):
 
 def test_a_run_that_ends_while_paused_is_not_paused_any_more(store):
     store.create("task-one", "Find the price", CALLER)
-    store.started("task-one", 2)
+    store.started("task-one", 2, None)
     store.pause("task-one")
     store.result("task-one", 2, DONE, None, "Done.", [], 0.0, None)
     store.message("task-one", "message-2", "Again", CALLER)
@@ -247,7 +247,7 @@ def test_a_closed_task_leaves_the_list_and_takes_no_messages(store):
     store.create("task-two", "Find the hours", CALLER)
     finish(store, "task-one", 2)
     store.close("task-one", USER)
-    assert [task_id for task_id, _ in store.tasks()] == ["task-two"]
+    assert [task_id for task_id, _, _ in store.tasks()] == ["task-two"]
     with pytest.raises(Refused, match="closed"):
         store.message("task-one", "message-2", "Again", CALLER)
 
@@ -264,10 +264,10 @@ def test_tasks_list_the_one_that_changed_last_first(tmp_path):
     store.create("task-one", "Find the price", CALLER)
     now[0] = 2000.0
     store.create("task-two", "Find the hours", CALLER)
-    assert [task_id for task_id, _ in store.tasks()] == ["task-two", "task-one"]
+    assert [task_id for task_id, _, _ in store.tasks()] == ["task-two", "task-one"]
     now[0] = 3000.0
-    store.started("task-one", 2)
-    assert [task_id for task_id, _ in store.tasks()] == ["task-one", "task-two"]
+    store.started("task-one", 2, None)
+    assert [task_id for task_id, _, _ in store.tasks()] == ["task-one", "task-two"]
 
 
 # Restarts
@@ -275,7 +275,7 @@ def test_tasks_list_the_one_that_changed_last_first(tmp_path):
 def test_a_restart_ends_work_in_progress_as_failed_and_keeps_questions(tmp_path):
     before = TaskStore(Data(tmp_path))
     before.create("task-running", "Check out", CALLER)
-    before.started("task-running", 2)
+    before.started("task-running", 2, None)
     before.message("task-running", "message-2", "And a receipt", CALLER)
     before.create("task-queued", "Find the price", CALLER)
     before.create("task-waiting", "Download my bill", CALLER)
@@ -323,7 +323,7 @@ def test_an_entry_is_on_disk_before_the_call_returns(tmp_path):
 
 def test_wait_answers_as_soon_as_an_entry_arrives(store):
     store.create("task-one", "Find the price", CALLER)
-    threading.Timer(0.1, lambda: store.started("task-one", 2)).start()
+    threading.Timer(0.1, lambda: store.started("task-one", 2, None)).start()
     began = time.monotonic()
     state = store.wait("task-one", after=2, seconds=5)
     assert state.running == 2 and time.monotonic() - began < 2
@@ -343,11 +343,48 @@ def test_wait_does_not_wait_when_there_is_already_news(store):
     assert time.monotonic() - began < 1
 
 
+def test_a_step_wakes_a_wait_for_steps_but_not_one_for_entries_alone(store):
+    store.create("task-one", "Find the price", CALLER)
+    store.started("task-one", 2, None)
+    threading.Timer(0.1, lambda: store.step_recorded("task-one")).start()
+    began = time.monotonic()
+    store.wait("task-one", after=3, seconds=5, steps_after=0)
+    assert store.steps_of("task-one") == 1 and time.monotonic() - began < 2
+    began = time.monotonic()
+    store.wait("task-one", after=3, seconds=0.3)
+    assert time.monotonic() - began >= 0.25
+    # Steps are no task change: the list does not move for them.
+    assert store.changes == 3
+
+
+def test_the_steps_on_disk_are_counted_at_a_restart(tmp_path):
+    before = TaskStore(Data(tmp_path))
+    before.create("task-one", "Find the price", CALLER)
+    steps = tmp_path / "tasks" / "task-one" / "steps.jsonl"
+    # Two whole steps, and a third the agent was still writing.
+    steps.write_text('{"number": 1}\n{"number": 2}\n{"numb')
+    after = TaskStore(Data(tmp_path))
+    after.recover()
+    assert after.steps_of("task-one") == 2 and after.tasks()[0][2] == 2
+
+
+def test_a_tasks_site_is_known_when_its_run_starts_on_one(store):
+    store.create("task-one", "Open shop.example and find boots", CALLER)
+    store.started("task-one", 2, "shop.example")
+    assert store.entries("task-one")[-1]["site"] == "shop.example" and store.state("task-one").site == "shop.example"
+    # Where the run ended wins.
+    store.result("task-one", 2, DONE, None, "Done.", [], 0.0, "www.shop.example")
+    assert store.state("task-one").site == "www.shop.example"
+    store.message("task-one", "message-2", "And the socks", CALLER)
+    store.started("task-one", 5, None)
+    assert store.state("task-one").site == "www.shop.example"
+
+
 def test_the_change_counter_moves_with_every_entry(store):
     assert store.wait_for_change(after=0, seconds=0.05) == 0
     store.create("task-one", "Find the price", CALLER)
     assert store.changes == 2
-    threading.Timer(0.1, lambda: store.started("task-one", 2)).start()
+    threading.Timer(0.1, lambda: store.started("task-one", 2, None)).start()
     assert store.wait_for_change(after=2, seconds=5) == 3
 
 
@@ -377,13 +414,15 @@ def test_a_task_with_no_message_yet_is_stopped_without_a_result():
 def test_the_view_is_the_documented_shape(store):
     store.create("task-one", "Find the price", CALLER)
     finish(store, "task-one", 2, "It is $39.")
-    task = view("task-one", store.state("task-one"), store.entries("task-one", after=3))
-    assert set(task) == {"id", "state", "paused", "site", "message", "created", "updated", "seq",
+    task = view("task-one", store.state("task-one"), 4, store.entries("task-one", after=3))
+    assert set(task) == {"id", "state", "paused", "closed", "site", "message", "created", "updated", "seq", "steps",
                          "waiting", "result", "entries"}
-    assert task["state"] == "stopped" and task["waiting"] is None
+    assert task["state"] == "stopped" and task["waiting"] is None and task["closed"] is False and task["steps"] == 4
     assert task["result"] == {"outcome": "done", "why": None, "text": "It is $39.", "files": [], "cost_usd": 0.01}
     assert [entry["kind"] for entry in task["entries"]] == ["result"]
-    assert "entries" not in view("task-one", store.state("task-one"))
+    assert "entries" not in view("task-one", store.state("task-one"), 4)
+    store.close("task-one", CALLER)
+    assert view("task-one", store.state("task-one"), 4)["closed"] is True
 
 
 def test_a_run_cannot_start_for_a_message_that_was_stopped_first(tmp_path):
@@ -392,19 +431,19 @@ def test_a_run_cannot_start_for_a_message_that_was_stopped_first(tmp_path):
     store = TaskStore(Data(tmp_path))
     store.create("task-one", "Find the price", CALLER)
     store.stop("task-one", CALLER)
-    assert store.started("task-one", 2) is False
+    assert store.started("task-one", 2, None) is False
     assert [entry["kind"] for entry in store.entries("task-one")] == ["created", "message", "stop", "result"]
     store.message("task-one", "message-2", "Again", CALLER)
-    assert store.started("task-one", 5) is True and store.started("task-one", 5) is False
+    assert store.started("task-one", 5, None) is True and store.started("task-one", 5, None) is False
 
 
 def test_what_the_model_remembered_is_kept_with_each_question_and_result_and_read_back_once_each(tmp_path):
     store = TaskStore(Data(tmp_path))
     store.create("task-one", "Find the price", CALLER)
-    store.started("task-one", 2)
+    store.started("task-one", 2, None)
     store.question("task-one", 2, USER, "Sign in, please.", None, 0.0, None, remembered=["The kettle is $25"])
     store.message("task-one", "message-2", "Done", USER)
-    store.started("task-one", 5)
+    store.started("task-one", 5, None)
     store.result("task-one", 5, DONE, None, "Bought.", [], 0.0, None,
                  remembered=["Cart has 2 items", "The kettle is $25"])
     assert store.entries("task-one")[3]["remembered"] == ["The kettle is $25"]

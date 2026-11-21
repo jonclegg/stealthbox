@@ -394,13 +394,15 @@ class TaskBrowser:
         # Registered before the run is marked started: a stop that lands between the two is not lost.
         self.controls = controls
         try:
-            if not store.started(task_id, message):
+            text, sender = next((entry["text"], entry["from"]) for entry in store.entries(task_id)
+                                if entry["seq"] == message)
+            site = site_in_message(text)
+            if not store.started(task_id, message, site):
                 return  # stopped before it started
             controls.paused = store.state(task_id).paused
             entries = store.entries(task_id)
-            text, sender = next((entry["text"], entry["from"]) for entry in entries if entry["seq"] == message)
             try:
-                page = self.connect(site_in_message(text))
+                page = self.connect(site)
             except (BoxError, PlaywrightError) as error:
                 logger.warning("Task %s: the browser could not be opened: %s", task_id, first_line(error))
                 report(store, task_id, message, Outcome(kind=FAILED, why=BROWSER, text=(
@@ -418,8 +420,8 @@ class TaskBrowser:
                       page=page, surface=self.surface, model=services.model, config=services.config,
                       controls=controls, folder=services.data.task(task_id), logins=services.logins,
                       login_link=services.login_link, notebook=services.notebook, close_tab=self.close_tab,
-                      # Each step is in steps.jsonl already, where the API reads it.
-                      on_step=lambda step: None, enter_site=self.enter_site)
+                      # Each step is in the steps file already; the store wakes whoever waits on the task.
+                      on_step=lambda step: store.step_recorded(task_id), enter_site=self.enter_site)
             outcome = self.work_message(job)
             if self.shutting_down and outcome.kind == CANCELLED:
                 return  # the API is stopping: at its next start the run reads as interrupted

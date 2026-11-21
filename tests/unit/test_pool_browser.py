@@ -112,6 +112,18 @@ def test_a_run_is_given_the_message_who_sent_it_and_the_conversation_before_it(b
     assert [entry["kind"] for entry in store.entries("task-one")][-2:] == ["started", "result"]
 
 
+def test_a_run_starts_on_the_site_its_message_names_and_each_step_wakes_the_tasks_waiters(browser, store, monkeypatch):
+    def two_steps(job):
+        assert store.state("task-one").site == "shop.example"
+        for _ in range(2):
+            job.on_step(None)
+        return Outcome(kind=DONE, text="Found them.")
+    plays(monkeypatch, browser, two_steps)
+    store.create("task-one", "Find boots on https://www.shop.example/women", CALLER)
+    browser._run(2)
+    assert entries(store, "started")[0]["site"] == "shop.example" and store.steps_of("task-one") == 2
+
+
 def test_what_the_model_remembered_is_given_to_every_later_message(browser, store, monkeypatch):
     plays(monkeypatch, browser, Outcome(kind=DONE, text="Found it.", remembered=("The kettle is $25",)),
           Outcome(kind=ASK_USER, text="Sign in.", remembered=("Cart has 2 items", "The kettle is $25")),
@@ -148,7 +160,7 @@ def test_a_run_in_a_browser_new_since_the_last_one_is_told_it_starts_in_a_new_ta
 @pytest.mark.parametrize("kind, who, url", [(ASK_USER, USER, console_link("task-one")), (ASK_CALLER, CALLER, None)])
 def test_an_ask_becomes_a_question_for_its_person(store, kind, who, url):
     store.create("task-one", "Buy a kettle", CALLER)
-    store.started("task-one", 2)
+    store.started("task-one", 2, None)
     report(store, "task-one", 2, Outcome(kind=kind, text="Over to you.", cost_usd=0.02, site="shop.example",
                                          remembered=("a fact",)), console_link)
     question = entries(store, "question")[0]
@@ -162,7 +174,7 @@ def test_an_ask_becomes_a_question_for_its_person(store, kind, who, url):
                          + [(FAILED, why, why) for why in WHYS] + [(FAILED, None, ERROR)])
 def test_every_other_outcome_becomes_a_result(store, kind, why, logged):
     store.create("task-one", "Buy a kettle", CALLER)
-    store.started("task-one", 2)
+    store.started("task-one", 2, None)
     report(store, "task-one", 2, Outcome(kind=kind, text="Over.", why=why, files=("downloads/a.csv",),
                                          cost_usd=0.03, site="shop.example"), console_link)
     result = store.state("task-one").result
@@ -254,7 +266,7 @@ WORKER_THAT_DIES = textwrap.dedent("""
     from stealthbox.tasks.store import TaskStore
 
     class FullDisk(TaskStore):
-        def started(self, task_id, message):
+        def started(self, task_id, message, site):
             raise OSError(28, "No space left on device")
 
     class Owner:

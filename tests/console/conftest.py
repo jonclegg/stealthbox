@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from patchright.sync_api import Page, expect, sync_playwright
+from patchright.sync_api import Page, expect
 
 from tests.support.console_server import PASSWORD, ConsoleServer
 from tests.support.fake_rfb import FakeScreen
@@ -155,12 +155,6 @@ class Console:
 
     def close(self) -> None:
         self.context.close()
-
-
-@pytest.fixture(scope="session")
-def playwright():
-    with sync_playwright() as running:
-        yield running
 
 
 # Patchright serves a reloaded page through its own route to add the scripts above, and

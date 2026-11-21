@@ -58,7 +58,7 @@ async def read_object(request: web.Request) -> dict:
     try:
         body = await request.json()
     except json.JSONDecodeError as error:
-        raise ApiError(400, "the body is not JSON", "Send a JSON object") from error
+        raise ApiError(400, "the body is not JSON", None) from error
     if not isinstance(body, dict):
         raise ApiError(400, "the body must be a JSON object", None)
     return body

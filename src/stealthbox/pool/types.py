@@ -36,6 +36,15 @@ class Pool(Protocol):
         """A live view `viewer` answered has ended."""
         ...
 
+    def screen(self, task_id: str) -> tuple[str, int] | None:
+        """Host and port of the RFB server of the task's open browser; None while it has
+        none open. Opens nothing and counts no watcher."""
+        ...
+
+    def can_open(self, task_id: str) -> bool:
+        """Whether `viewer` could show the task now, without opening anything to find out."""
+        ...
+
     def status(self) -> dict:
         """{"ready": bool, "browsers": int, "waiting": int, "memory": float}"""
         ...
