@@ -24,22 +24,6 @@ HEADER_LIMIT = 64 * 1024
 DROPPED_HEADERS = (b"proxy-authorization:", b"proxy-connection:", b"connection:")
 
 
-def proxy_needs_relay(proxy_url: str) -> bool:
-    """Whether Chrome needs the relay for this proxy: an HTTP(S) proxy with a login.
-
-    Chrome has no SOCKS login either, and the relay speaks only HTTP to its
-    upstream, so a SOCKS proxy with a login is refused rather than sent on
-    without one.
-    """
-    parsed = urlparse(proxy_url)
-    if parsed.username is None and parsed.password is None:
-        return False
-    if parsed.scheme in ("http", "https"):
-        return True
-    raise ValueError(f"A {parsed.scheme} proxy with a username and password is not supported; "
-                     "use an http:// proxy for a login, or one that allows this IP without a login")
-
-
 def redact_proxy_url(proxy_url: str | None) -> str | None:
     """The proxy URL with its password replaced, for logs and status output."""
     if proxy_url is None:

@@ -60,3 +60,10 @@ def test_the_data_folder_must_be_named():
 
 def test_a_socks_proxy_without_a_login_is_kept_as_it_is():
     assert read(STEALTHBOX_PROXY="socks5://203.0.113.5:1080").proxy == "socks5://203.0.113.5:1080"
+
+
+def test_the_settings_depend_on_no_part_of_stealthbox():
+    """Every part reads its settings from config.py; config.py reading a part back would
+    tie the client and the API to the box's code."""
+    source = (Path(__file__).resolve().parents[2] / "src" / "stealthbox" / "config.py").read_text()
+    assert "from stealthbox" not in source and "import stealthbox" not in source

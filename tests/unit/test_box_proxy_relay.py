@@ -5,7 +5,8 @@ import base64
 
 import pytest
 
-from stealthbox.box.proxy_relay import ProxyRelay, proxy_needs_relay, redact_proxy_url
+from stealthbox.box.proxy_relay import ProxyRelay, redact_proxy_url
+from stealthbox.config import proxy_needs_relay
 
 
 class TestProxyNeedsRelay:

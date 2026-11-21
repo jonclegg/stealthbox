@@ -3,7 +3,6 @@
 import json
 import socket
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -16,13 +15,19 @@ class OddServer:
     """A server that answers every request the same wrong way, which the real API never does: what the
     client does when something other than Stealthbox, or a broken one, is on the port."""
 
-    def __init__(self, status: int, payload: bytes, delay_seconds: float = 0.0):
+    def __init__(self, status: int, payload: bytes, silent: bool = False):
+        # A silent server holds each request until it stops and never answers: answering a
+        # client that gave up would write to a closed socket.
+        released = self.released = threading.Event()
+
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *arguments):
                 pass
 
             def do_GET(self):
-                time.sleep(delay_seconds)
+                if silent:
+                    released.wait()
+                    return
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
@@ -33,6 +38,7 @@ class OddServer:
         threading.Thread(target=lambda: self.server.serve_forever(poll_interval=0.01), daemon=True).start()
 
     def stop(self) -> None:
+        self.released.set()
         self.server.shutdown()
         self.server.server_close()
 
@@ -41,8 +47,8 @@ class OddServer:
 def odd_server():
     servers = []
 
-    def start(status: int, payload: bytes, delay_seconds: float = 0.0) -> OddServer:
-        servers.append(OddServer(status, payload, delay_seconds))
+    def start(status: int, payload: bytes, silent: bool = False) -> OddServer:
+        servers.append(OddServer(status, payload, silent))
         return servers[-1]
     yield start
     for server in servers:
@@ -130,7 +136,7 @@ def test_an_answer_in_a_shape_the_client_does_not_know(run, odd_server, tmp_path
 
 
 def test_every_call_has_a_timeout(odd_server, tmp_path):
-    server = odd_server(200, b"{}", delay_seconds=1.0)
+    server = odd_server(200, b"{}", silent=True)
     environment_for(tmp_path / "odd", server.port)
     client_api = Api(f"http://127.0.0.1:{server.port}", tmp_path / "odd" / "api-token", request_seconds=0.2)
     with pytest.raises(ClientError) as raised:

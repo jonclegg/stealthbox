@@ -11,8 +11,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-
-from stealthbox.box.proxy_relay import proxy_needs_relay
+from urllib.parse import urlparse
 
 
 class ConfigError(Exception):
@@ -253,6 +252,22 @@ def _seed(raw: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", raw):
         raise ValueError("must be 1 to 128 letters, digits, - or _")
     return raw
+
+
+def proxy_needs_relay(proxy_url: str) -> bool:
+    """Whether Chrome needs the relay for this proxy: an HTTP(S) proxy with a login.
+
+    Chrome has no SOCKS login either, and the relay speaks only HTTP to its
+    upstream, so a SOCKS proxy with a login is refused rather than sent on
+    without one.
+    """
+    parsed = urlparse(proxy_url)
+    if parsed.username is None and parsed.password is None:
+        return False
+    if parsed.scheme in ("http", "https"):
+        return True
+    raise ValueError(f"A {parsed.scheme} proxy with a username and password is not supported; "
+                     "use an http:// proxy for a login, or one that allows this IP without a login")
 
 
 def _proxy(raw: str) -> str:

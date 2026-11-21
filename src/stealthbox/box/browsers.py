@@ -37,9 +37,9 @@ from stealthbox.box.egress import Egress
 from stealthbox.box.geoip import GeoError, GeoIP
 from stealthbox.box.persona import GPU, Catalogue, Host, PersonaError, Request, assemble, rendering_for
 from stealthbox.box.processes import AdoptedProcess, Process
-from stealthbox.box.proxy_relay import ProxyRelay, proxy_needs_relay
+from stealthbox.box.proxy_relay import ProxyRelay
 from stealthbox.box.udp_answer import UdpAnswer
-from stealthbox.config import BoxConfig
+from stealthbox.config import BoxConfig, proxy_needs_relay
 
 logger = logging.getLogger("stealthbox.box")
 
