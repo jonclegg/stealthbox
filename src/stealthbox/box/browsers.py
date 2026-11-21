@@ -209,7 +209,7 @@ class Launcher:
 
     def proxy_server(self, proxy: str) -> str:
         """--proxy-server for a proxy: the local relay when it needs a login, which Chrome
-        cannot send itself; else the proxy, its login percent-encoded."""
+        cannot send itself; else the proxy itself."""
         return self.relay.url if self.relay is not None else proxy
 
     def on_gpu(self) -> bool:
@@ -257,11 +257,17 @@ class Launcher:
         logger.info("Launching %s: persona %s (%s), seed %s, port %d, %s via %s, %s, %s", key, persona.name,
                     persona.rendering, seed, launch.port, egress, place.exit_ip, place.timezone, place.locale)
         process = processes.start([sys.executable, "-m", "stealthbox.box.launcher"], stdin=subprocess.PIPE)
-        await asyncio.to_thread(hand_plan, process, plan)
-        if not await self.wait_for_cdp(process, launch.port):
-            processes.stop(process)
-            raise BrowserError("Chrome failed to start", 502)
-        await cdp.focus_first_tab(launch.port)
+        try:
+            await asyncio.to_thread(hand_plan, process, plan)
+            if not await self.wait_for_cdp(process, launch.port):
+                raise BrowserError("Chrome failed to start", 502)
+            await cdp.focus_first_tab(launch.port)
+        except (cdp.CdpError, aiohttp.ClientError, OSError, asyncio.TimeoutError) as error:
+            await asyncio.to_thread(processes.stop, process)
+            raise BrowserError(f"Chrome started but its first tab did not take the focus: {error}", 502) from error
+        except BaseException:
+            await asyncio.to_thread(processes.stop, process)
+            raise
         self.egress.note_exit_ip(egress, place.exit_ip)
         return Browser(key, process, launch.port, profile, display, seed, egress, place.exit_ip, place.timezone,
                        place.locale)

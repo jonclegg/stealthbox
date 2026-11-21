@@ -110,7 +110,9 @@ async def focus_first_tab(port: int) -> None:
     the detector's `page focus`), where a page someone opened by typing its address and
     pressing Enter has the focus."""
     targets = await fetch_json(port, "list")
-    page = next(target for target in targets if target["type"] == "page")
+    page = next((target for target in targets if target["type"] == "page"), None)
+    if page is None:
+        raise CdpError("Chrome has no tab to focus")
     async with session(page["webSocketDebuggerUrl"]) as cdp:
         await cdp.send("Page.bringToFront")
 

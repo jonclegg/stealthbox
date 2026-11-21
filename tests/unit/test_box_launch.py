@@ -158,11 +158,22 @@ async def test_a_core_that_exits_at_once_is_a_failed_start(launch_setup, monkeyp
         process.returncode = 1
         return process
 
+    stopped = []
     monkeypatch.setattr(browsers_module.processes, "start", start)
-    monkeypatch.setattr(browsers_module.processes, "stop", lambda process: None)
+    monkeypatch.setattr(browsers_module.processes, "stop", stopped.append)
     await launch_setup.chrome.stop()
     with pytest.raises(BrowserError, match="Chrome failed to start"):
         await launch_setup.launcher.launch("main", "1", launch_setup.profile, Display(99), "direct")
+    assert len(stopped) == 1
+
+
+async def test_a_core_whose_first_tab_cannot_be_focused_is_stopped(launch_setup, monkeypatch):
+    stopped = []
+    monkeypatch.setattr(browsers_module.processes, "stop", stopped.append)
+    launch_setup.chrome.pages = []
+    with pytest.raises(BrowserError, match="no tab to focus"):
+        await launch_setup.launcher.launch("main", "1", launch_setup.profile, Display(99), "direct")
+    assert len(stopped) == 1, "no Chrome is left running that nothing knows of"
 
 
 async def test_a_proxy_with_a_login_goes_through_the_local_relay(tmp_path):
