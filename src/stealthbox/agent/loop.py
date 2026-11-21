@@ -271,9 +271,7 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     action_started = time.time()
     try:
         decision = secrets.settle(run, decision)
-    except PlaywrightError as error:
-        if run.tabs.closed(run.page):
-            raise
+    except PlaywrightError as error:  # the page navigated or closed under the check; the next step looks again
         record(decision, f"action failed: {_first_line(error)}", cost, thinking)
         return None
     taken.action, taken.text = decision.action, decision.text
@@ -339,11 +337,14 @@ def _after_action(run: Run, decision: Decision) -> list[str]:
     page, config = run.page, run.job.config
     can_download = decision.action != REPLY and (BY_NAME[decision.action].downloads
                                                  and (decision.action != "type" or decision.submit))
-    if not run.tabs.closed(page):
-        # Patchright hands over a download only during a later call of its own, and clicks go
-        # through the box: waiting on the page delivers the events, and gives a download the
-        # action asked for time to start.
+    # Patchright hands over a download only during a later call of its own, and clicks go
+    # through the box: waiting on the page delivers the events, and gives a download the
+    # action asked for time to start.
+    try:
         page.wait_for_timeout(config.download_start_seconds * 1000 if can_download else 0)
+    except PlaywrightError:
+        if not run.tabs.closed(page):
+            raise
     lines, names = save_downloads(run.watcher, run.job.folder / "files" / "downloads")
     run.files.extend(f"downloads/{name}" for name in names)
     return lines + run.watcher.take_dialogs()

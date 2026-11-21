@@ -181,7 +181,7 @@ def test_a_point_outside_the_page_is_refused(harness):
 
 
 def test_the_whole_shop_errand(harness):
-    page = harness.open("/shop/")
+    harness.open("/shop/")
     outcome = harness.run(
         lambda request: at(hint(request, label="Search the shop"), "type", text="kettle", submit=True),
         lambda request: click(hint(request, label="electric", tag="input")),
