@@ -3,7 +3,8 @@
 The product's Surface grabs the X display and sends real X11 input through the box; this
 one lets the whole loop run on a laptop with stock Chromium. It plays the box's /input
 actions as they are, with their timing scaled by `time_scale` so tests run fast (a hold
-of 8000 ms is held 800 ms at 0.1).
+of 8000 ms is held 800 ms at 0.1). `jump` plays only each path's last point, for tests
+that time what the agent waits for rather than how the hand moves.
 """
 
 from __future__ import annotations
@@ -24,9 +25,10 @@ KEYS = {"Return": "Enter", "BackSpace": "Backspace", "Down": "ArrowDown", "Up": 
 
 
 class PageSurface:
-    def __init__(self, page: Page, time_scale: float = 0.1):
+    def __init__(self, page: Page, time_scale: float = 0.1, jump: bool = False):
         self.page = page
         self.time_scale = time_scale
+        self.jump = jump
         self.position = Cursor(0.0, 0.0)
         self.sent: list[list[dict]] = []
 
@@ -60,7 +62,7 @@ class PageSurface:
     def _play(self, action: dict) -> None:
         kind, mouse = action["type"], self.page.mouse
         if kind == "path":
-            for x, y, ms in action["points"]:
+            for x, y, ms in action["points"][-1:] if self.jump else action["points"]:
                 self._wait(ms)
                 mouse.move(x, y)
                 self.position = Cursor(x, y)
