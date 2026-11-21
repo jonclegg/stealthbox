@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from stealthbox import data as data_module
 from stealthbox.agent.notebook import Notebook
 from stealthbox.agent.types import ASK_CALLER, ASK_USER, CANCELLED, DONE, FAILED, Outcome
 from stealthbox.config import Config
@@ -319,3 +320,34 @@ def test_the_pools_housekeeping_dying_takes_the_whole_process_down(tmp_path):
     script = HOUSEKEEPING_THAT_DIES.format(closed=str(ROOT / "closed"), root=str(ROOT), data=str(tmp_path / "data"))
     process = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
     assert process.returncode == 1 and "housekeeping died" in process.stderr
+
+
+def test_a_runs_files_are_handed_to_the_data_folders_owner_when_it_ends(browser, store, monkeypatch):
+    """As root with a data folder the owner owns: what the run saved is theirs to open."""
+    given = []
+    monkeypatch.setattr(data_module.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(data_module.os, "chown", lambda path, uid, gid, **options: given.append(str(path)))
+
+    def saves(job):
+        (job.folder / "files" / "downloads").mkdir(parents=True)
+        (job.folder / "files" / "downloads" / "report.csv").write_text("x\n")
+        return Outcome(kind=DONE, text="Saved.", files=("downloads/report.csv",))
+    plays(monkeypatch, browser, saves)
+    store.create("task-one", "Get the report", CALLER)
+    browser._run(2)
+    assert str(store.data.task("task-one") / "files" / "downloads" / "report.csv") in given
+    assert entries(store, "result")[0]["outcome"] == DONE and entries(store, "note") == []
+
+
+def test_files_the_system_will_not_hand_over_are_a_note_and_the_run_ends_as_it_did(browser, store, monkeypatch):
+    monkeypatch.setattr(data_module.os, "geteuid", lambda: 0)
+
+    def refuse(path, uid, gid, **options):
+        raise PermissionError(1, "Operation not permitted", str(path))
+    monkeypatch.setattr(data_module.os, "chown", refuse)
+    plays(monkeypatch, browser, Outcome(kind=DONE, text="Saved."))
+    store.create("task-one", "Get the report", CALLER)
+    browser._run(2)
+    [note] = entries(store, "note")
+    assert "could not be handed to the owner" in note["text"] and "Operation not permitted" in note["text"]
+    assert entries(store, "result")[0]["outcome"] == DONE

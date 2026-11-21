@@ -26,8 +26,9 @@ async def get_smoke(request: web.Request) -> web.Response:
     smoke = context.smoke.get(smoke_id)
     if smoke is None:
         raise ApiError(404, f"no smoke test {smoke_id}", "stealthbox smoke <site>")
-    # A screenshot's path on the caller's computer, where it can be opened.
+    # A screenshot's path on the caller's computer, where it can be opened (the smoke test
+    # handed it to the data folder's owner when it wrote it).
     results = [{**result,
-                "screenshot": result["screenshot"] and context.handed_out(PurePosixPath(result["screenshot"]))}
+                "screenshot": result["screenshot"] and context.on_host(PurePosixPath(result["screenshot"]))}
                for result in smoke["results"]]
     return reply({"id": smoke_id, "state": smoke["state"], "results": results})

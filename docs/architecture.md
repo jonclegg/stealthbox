@@ -165,7 +165,9 @@ A task as the API gives it:
 is null unless stopped after a run. `steps` is how many steps its runs have recorded.
 `files_folder` is where `result.files` are on the caller's computer (the data folder as the
 host names it, `STEALTHBOX_HOST_DATA`, which the box's compose file passes in; without it,
-the data folder itself). A question for the user's `url` is the console at the task from
+the data folder itself). A run hands what it saved to the data folder's owner as it ends,
+when the box runs as root with a folder someone else owns (never through a symlink); a
+change the system refuses is a `note`. Reading a task changes nothing on disk. A question for the user's `url` is the console at the task from
 the address that works now (the share's while shared), whatever it was when asked; the
 log keeps the one it had then. `entries` are there only when `after` was given.
 

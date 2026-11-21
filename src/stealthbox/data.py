@@ -68,26 +68,37 @@ class Data:
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         return path
 
-    def hand_to_owner(self, relative: PurePosixPath) -> None:
+    def hand_to_owner(self, relative: PurePosixPath) -> str | None:
         """Give a path a caller is told to open, the folders above it in the data folder and
         everything in it to the data folder's owner, so it opens on the computer running the
-        box. On a Linux host the box writes as root into a folder mounted from the owner's
-        home, and the owner could open neither the folders (0700, root's) nor the files (first
-        run in a container); Docker Desktop and OrbStack make them the owner's already. The
-        rest of the data folder stays the box's."""
+        box; called when it is written. On a Linux host the box writes as root into a folder
+        mounted from the owner's home, and the owner could open neither the folders (0700,
+        root's) nor the files (first run in a container); Docker Desktop and OrbStack make them
+        the owner's already. The rest of the data folder stays the box's. A symlink is handed
+        over itself, never what it points at, and never descended into. Returns why the system
+        refused, or None."""
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError(f"{relative} is not a path inside the data folder")
         owner = self.root.stat()
+        if os.geteuid() != 0 or owner.st_uid == 0:
+            return None
+        paths = []
         path = self.root
         for part in relative.parts:
             path = path / part
-            if not path.exists():
-                return
-            os.chown(path, owner.st_uid, owner.st_gid)
-        if path.is_dir():
-            for folder, folders, files in os.walk(path):
-                for name in folders + files:
-                    os.chown(os.path.join(folder, name), owner.st_uid, owner.st_gid)
+            if not os.path.lexists(path):
+                break
+            paths.append(path)
+        else:
+            if path.is_dir() and not path.is_symlink():
+                for folder, folders, files in os.walk(path):
+                    paths.extend(Path(folder, name) for name in folders + files)
+        try:  # the mount may refuse it
+            for path in paths:
+                os.chown(path, owner.st_uid, owner.st_gid, follow_symlinks=False)
+        except OSError as error:
+            return error.strerror or str(error)
+        return None
 
 
 def write_private(path: Path, content: bytes) -> None:

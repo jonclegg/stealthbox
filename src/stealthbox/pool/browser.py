@@ -17,6 +17,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Protocol
 
 from patchright.sync_api import Browser, BrowserContext, Page, Playwright, sync_playwright
@@ -40,6 +41,8 @@ BLANK = ("", "about:blank")
 NEW_TAB = ("This task's browser was closed since its last message (it sat idle, or Stealthbox restarted), so "
            "this message starts in a new tab: the pages open before are gone. Sign-ins made then are kept.")
 INTERNAL_ERROR = "Stealthbox hit an internal error, so this stopped here. Its log has the details."
+FILES_NOT_HANDED_OVER = ("This task's files could not be handed to the owner of the data folder, so on the computer "
+                         "running Stealthbox only an administrator may be able to open them")
 OBSERVED_TEXT_CHARACTERS = 5000
 # A domain written in a message: labels, a dot, letters for the top level; with a scheme
 # and path or without ("Open shop.example and ...", "https://www.shop.example/us/en/").
@@ -437,6 +440,9 @@ class TaskBrowser:
             outcome = self.work_message(job)
             if self.shutting_down and outcome.kind == CANCELLED:
                 return  # the API is stopping: at its next start the run reads as interrupted
+            refused = services.data.hand_to_owner(PurePosixPath("tasks", task_id, "files"))
+            if refused is not None:
+                store.note(task_id, f"{FILES_NOT_HANDED_OVER}: {refused}.")
             report(store, task_id, message, outcome, services.console_link)
             self.page = self.surface.page
             self._report_egress(outcome)

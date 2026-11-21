@@ -97,12 +97,18 @@ async def test_paths_are_given_as_the_host_sees_the_data_folder(config, data, st
     assert listed["files_folder"] == task["files_folder"]
     await api.post("/v1/smoke", json={"sites": ["example.com"]}, headers=bearer)
     write_private(data.folder("smoke", "1") / "example.com.jpg", b"jpeg")
+    write_private(data.folder("tasks", "task-one", "files") / "report.csv", b"x\n")
+    # As root with someone else's data folder, which is when files are handed over: when they
+    # are written, never when a task or a smoke run is read.
     given = []
-    monkeypatch.setattr(data_module.os, "chown", lambda path, uid, gid: given.append(str(path)))
+    monkeypatch.setattr(data_module.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(data_module.os, "chown", lambda path, uid, gid, **options: given.append(str(path)))
     report = await (await api.get("/v1/smoke/smoke-1", headers=bearer)).json()
     assert report["results"][0]["screenshot"] == "/home/owner/.stealthbox2/data/smoke/1/example.com.jpg"
-    # Named to the caller, so handed to the data folder's owner (the box writes as root).
-    assert given == [str(data.root / path) for path in ("smoke", "smoke/1", "smoke/1/example.com.jpg")]
+    read = await (await api.get("/v1/tasks/task-one", headers=bearer)).json()
+    assert read["files_folder"] == task["files_folder"]
+    await api.get("/v1/tasks", headers=bearer)
+    assert given == [], "reading changed owners on disk"
 
 
 async def test_smoke_with_no_body_uses_the_default_sites(api, bearer, smoke):
