@@ -10,3 +10,5 @@ build/
 .DS_Store
 closed/stealthbox_botcheck/_guidance.py
 closed/dist/
+box/.env
+box/compose.override.yml

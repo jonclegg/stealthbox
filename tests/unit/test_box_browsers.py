@@ -1,0 +1,413 @@
+"""The browser pool: seeds, profile copies, displays, hangs, resting, and taking browsers
+up again after the control server restarts."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from stealthbox.box import browsers as browsers_module, cdp, displays, processes, resting
+from stealthbox.box.browsers import (
+    MAIN, PROFILE_COPY_SKIPS, Browser, Browsers, copy_profile, established_ports, persistent_seed,
+)
+from stealthbox.box.displays import Display
+from stealthbox.box.egress import Egress
+from stealthbox.config import BoxConfig
+from tests.support.box.fakes import FakeChrome, FakeLauncher, FakeProcess
+
+
+@pytest.fixture
+def config(tmp_path):
+    return BoxConfig(data_dir=tmp_path, run_dir=tmp_path / "run", browsers_dir=tmp_path / "browsers",
+                     profile_dir=tmp_path / "profile", rest_seconds=300, hung_seconds=120)
+
+
+def pool(config, launcher=None):
+    egress = Egress(config.data_dir / "egress-table.json", None, lambda proxy: "203.0.113.10")
+    return Browsers(config, launcher or FakeLauncher(), egress)
+
+
+def browser(key="main", port=5100, display=99, idle=0.0, process=None):
+    found = Browser(key, process or FakeProcess(), port, Path("/tmp/x"), Display(display), "12345", "direct",
+                    "203.0.113.10", "America/New_York", "en-US")
+    found.last_active = time.monotonic() - idle
+    return found
+
+
+class TestSeeds:
+    def test_the_main_browsers_seed_is_made_once_and_kept_in_its_profile(self, tmp_path):
+        first = persistent_seed(tmp_path)
+        assert persistent_seed(tmp_path) == first and 10000 <= int(first) <= 99999
+        assert (tmp_path / ".stealthbox-seed").read_text().strip() == first
+
+    def test_a_seed_file_already_there_wins(self, tmp_path):
+        (tmp_path / ".stealthbox-seed").write_text("56492\n")
+        assert persistent_seed(tmp_path) == "56492"
+
+    def test_a_bad_seed_file_fails(self, tmp_path):
+        (tmp_path / ".stealthbox-seed").write_text("../evil\n")
+        with pytest.raises(RuntimeError):
+            persistent_seed(tmp_path)
+
+    async def test_the_configured_seed_wins_and_task_browsers_take_the_main_one(self, config, monkeypatch):
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds: Display(number))
+        found = pool(BoxConfig(**{**config.__dict__, "fingerprint_seed": "my-seed_01"}))
+        await found.main()
+        await found.open_task("s_one", "direct")
+        assert [launch["seed"] for launch in found.launcher.launches] == ["my-seed_01", "my-seed_01"]
+        assert not (config.profile_dir / ".stealthbox-seed").exists()
+        await found.shutdown()
+
+
+def test_the_profile_copy_leaves_out_caches_open_tabs_and_locks(tmp_path):
+    source = tmp_path / "main"
+    for name in ["Default/Cookies", "Default/Local Storage/leveldb/000003.log", "Default/Cache/Cache_Data/index",
+                 "Default/Code Cache/js/index", "Default/Sessions/Session_1", "SingletonLock",
+                 "Default/Service Worker/CacheStorage/x", "Default/Service Worker/Database/y", ".stealthbox-seed",
+                 "GPUPersistentCache/data", "GrShaderCache/a", "ShaderCache/b", "DawnWebGPUCache/c",
+                 "DawnGraphiteCache/d", "BrowserMetrics-spare.pma", "component_crx_cache/e", "Default/GPUCache/f",
+                 "WidevineCdm/4.10.2830.0/manifest.json", "WidevineCdm/latest-component-updated-widevine-cdm"]:
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        (source / name).write_text("x")
+    copy = tmp_path / "browsers" / "s_copy"
+    copy.mkdir(parents=True)
+    (copy / "stale").write_text("from an earlier task")
+    copy_profile(source, copy)
+    kept = {str(path.relative_to(copy)) for path in copy.rglob("*") if path.is_file()}
+    assert kept == {"Default/Cookies", "Default/Local Storage/leveldb/000003.log", "Default/Service Worker/Database/y",
+                    ".stealthbox-seed", "WidevineCdm/4.10.2830.0/manifest.json",
+                    "WidevineCdm/latest-component-updated-widevine-cdm"}
+    assert PROFILE_COPY_SKIPS is browsers_module.PROFILE_COPY_SKIPS
+
+
+def test_displays_are_the_lowest_free_numbers_above_the_main_one():
+    taken = set()
+    for expected in (100, 101, 102):
+        number = displays.lowest_free(taken)
+        assert number == expected
+        taken.add(number)
+    taken.discard(101)
+    assert displays.lowest_free(taken) == 101
+
+
+def test_each_display_has_its_own_rfb_port():
+    assert Display(99).rfb_port == 5900 and Display(101).rfb_port == 5902
+    assert displays.rfb_server_command(101) == ["x11vnc", "-display", ":101", "-forever", "-shared", "-nopw",
+                                                "-localhost", "-rfbport", "5902", "-quiet"]
+    assert displays.x_server_command(100, "2880x1800") == ["Xvfb", ":100", "-screen", "0", "2880x1800x24",
+                                                           "-nolisten", "tcp"]
+
+
+def test_stale_x_locks_are_removed(tmp_path, monkeypatch):
+    lock, sockets = tmp_path / ".X100-lock", tmp_path / ".X11-unix"
+    sockets.mkdir()
+    lock.write_text("")
+    (sockets / "X100").write_text("")
+    monkeypatch.setattr(displays, "X_SOCKETS", sockets)
+    monkeypatch.setattr(displays, "Path", lambda path: tmp_path / Path(path).name if path.startswith("/tmp/") else Path(path))
+    displays.remove_stale_locks(100)
+    assert not lock.exists() and not (sockets / "X100").exists()
+
+
+class TestHangWatch:
+    async def test_a_silent_browser_is_killed_once_hung_long_enough(self, config):
+        silent = await FakeChrome().start()
+        alive = await FakeChrome().start()
+        silent.silent = True
+        found = pool(BoxConfig(**{**config.__dict__, "hang_check_timeout_seconds": 0.2, "hung_seconds": 60}))
+        hung, fine = browser(port=silent.port), browser("s_one", alive.port, 100)
+        found.browsers.update({MAIN: hung, "s_one": fine})
+        unanswered = {99: 0.0}
+        await found.check_for_hangs(unanswered)
+        assert hung.process.signals == [] and set(unanswered) == {hung.process.pid}
+        found.config = BoxConfig(**{**found.config.__dict__, "hung_seconds": 0})
+        await found.check_for_hangs(unanswered)
+        assert hung.process.signals == ["kill"] and fine.process.signals == [] and unanswered == {}
+        await silent.stop()
+        await alive.stop()
+
+
+class TestKeepUp:
+    async def test_a_main_browser_that_died_is_started_again(self, config):
+        found = pool(BoxConfig(**{**config.__dict__, "rest_check_seconds": 0.01}))
+        keeper = asyncio.create_task(found.keep_up())
+        await asyncio.sleep(0.1)
+        first = found.running(MAIN)
+        first.process.kill()
+        await asyncio.sleep(0.2)
+        assert found.running(MAIN) is not None and found.running(MAIN) is not first
+        keeper.cancel()
+        await found.shutdown()
+
+    async def test_a_dead_task_browser_gives_back_its_display(self, config, monkeypatch):
+        stopped = []
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds: Display(number))
+        monkeypatch.setattr(displays, "stop", lambda display: stopped.append(display.number))
+        found = pool(BoxConfig(**{**config.__dict__, "rest_check_seconds": 0.01}))
+        task = await found.open_task("s_one", "direct")
+        task.process.kill()
+        keeper = asyncio.create_task(found.keep_up())
+        await asyncio.sleep(0.1)
+        keeper.cancel()
+        assert "s_one" not in found.browsers and stopped == [100]
+        assert not (config.browsers_dir / "s_one").exists()
+        await found.shutdown()
+
+
+class TestResting:
+    @pytest.mark.parametrize("method", ["Input.dispatchMouseEvent", "Page.navigate", "Page.captureScreenshot",
+                                        "Runtime.callFunctionOn", "Runtime.evaluate", "Target.activateTarget",
+                                        "Emulation.setDeviceMetricsOverride", "Target.createTarget",
+                                        "Browser.setWindowBounds", "Page.bringToFront", "Page.reload"])
+    def test_commands_that_use_the_browser_wake_it(self, method):
+        message = json.dumps({"id": 7, "method": method, "params": {"x": 1}, "sessionId": "AB"})
+        assert cdp.WAKING_METHOD.search(message, 0, cdp.WAKING_METHOD_SPAN)
+
+    @pytest.mark.parametrize("method", ["Target.getTargets", "Target.attachToBrowserTarget", "Target.detachFromTarget",
+                                        "Target.closeTarget", "Storage.getCookies", "Page.setWebLifecycleState",
+                                        "Runtime.runIfWaitingForDebugger", "Page.enable", "DOM.getDocument",
+                                        "DOM.querySelectorAll"])
+    def test_reading_tabs_and_draining_a_connection_do_not(self, method):
+        assert not cdp.WAKING_METHOD.search(json.dumps({"id": 7, "method": method, "params": {}}), 0,
+                                            cdp.WAKING_METHOD_SPAN)
+
+    def test_a_method_far_into_a_message_is_not_looked_for(self):
+        message = json.dumps({"id": 7, "params": {"padding": "x" * 400}, "method": "Input.dispatchKeyEvent"})
+        assert not cdp.WAKING_METHOD.search(message, 0, cdp.WAKING_METHOD_SPAN)
+
+    async def test_a_browser_unused_for_rest_seconds_rests_unless_kept_awake(self, config, monkeypatch):
+        found = pool(config)
+        idle, recent, held = browser(idle=301), browser("s_recent", 5101, 100, idle=1), browser("s_held", 5102, 101, 301)
+        held.kept_awake = True
+        found.browsers.update({MAIN: idle, "s_recent": recent, "s_held": held})
+        frozen = []
+
+        async def freeze(port):
+            frozen.append(port)
+            return [f"tab-{port}"]
+
+        monkeypatch.setattr(cdp, "freeze_front_tabs", freeze)
+        monkeypatch.setattr(resting, "established_ports", lambda: set())
+        await resting.rest_idle_browsers(found)
+        assert frozen == [5100] and idle.frozen == ["tab-5100"] and not recent.frozen and not held.frozen
+        await resting.rest_idle_browsers(found)
+        assert frozen == [5100], "resting already: not frozen twice"
+
+    async def test_a_client_command_wakes_a_resting_browser(self, monkeypatch):
+        resting_browser = browser(idle=301)
+        resting_browser.frozen = ["tab-a", "tab-b"]
+        states = []
+
+        async def set_state(port, targets, state):
+            states.append((port, targets, state))
+            return targets
+
+        async def show(found):
+            states.append("shown")
+
+        monkeypatch.setattr(cdp, "set_lifecycle_state", set_state)
+        monkeypatch.setattr(resting, "show_windows", show)
+        await resting.wake(resting_browser)
+        await resting.wake(resting_browser)
+        # Made active, then its windows shown again: active alone leaves the page hidden.
+        assert states == [(5100, ["tab-a", "tab-b"], "active"), "shown"]
+        assert resting_browser.frozen == [] and time.monotonic() - resting_browser.last_active < 1
+
+    async def test_a_command_during_a_rest_waits_for_it_and_undoes_it(self, config, monkeypatch):
+        found = pool(config)
+        idle = browser(idle=301)
+        found.browsers[MAIN] = idle
+        events = []
+
+        async def freeze(port):
+            events.append("freezing")
+            await asyncio.sleep(0.05)
+            events.append("frozen")
+            return ["tab-a"]
+
+        async def set_state(port, targets, state):
+            events.append(state)
+            return targets
+
+        async def show(found):
+            pass
+
+        monkeypatch.setattr(cdp, "freeze_front_tabs", freeze)
+        monkeypatch.setattr(cdp, "set_lifecycle_state", set_state)
+        monkeypatch.setattr(resting, "show_windows", show)
+        monkeypatch.setattr(resting, "established_ports", lambda: set())
+        rest = asyncio.create_task(resting.rest_idle_browsers(found))
+        while "freezing" not in events:
+            await asyncio.sleep(0)
+        await resting.wake(idle)
+        await rest
+        assert events == ["freezing", "frozen", "active"] and idle.frozen == []
+
+    async def test_waking_survives_a_tab_that_does_not_answer(self):
+        assert await cdp.set_lifecycle_state(1, ["tab-a"], "active") == []
+
+    async def test_someone_watching_a_display_wakes_its_browser(self, config, monkeypatch):
+        found = pool(config)
+        main, task = browser(idle=301), browser("s_one", 5101, 100, idle=301)
+        main.frozen = ["tab-a"]
+        found.browsers.update({MAIN: main, "s_one": task})
+        woken, frozen = [], []
+
+        async def set_state(port, targets, state):
+            woken.append(port)
+            return targets
+
+        async def freeze(port):
+            frozen.append(port)
+            return ["tab-s"]
+
+        async def show(found):
+            pass
+
+        monkeypatch.setattr(cdp, "set_lifecycle_state", set_state)
+        monkeypatch.setattr(cdp, "freeze_front_tabs", freeze)
+        monkeypatch.setattr(resting, "show_windows", show)
+        # The main display's RFB server (5900) has a viewer; the task's (5901) has none.
+        monkeypatch.setattr(resting, "established_ports", lambda: {5900, 41000})
+        await resting.rest_idle_browsers(found)
+        assert woken == [5100] and main.frozen == [] and frozen == [5101]
+
+    async def test_waking_restores_the_windows_the_active_one_last(self, monkeypatch):
+        found = browser(display=100)
+        scripts = []
+
+        async def xdotool(argv, display):
+            assert display == ":100"
+            return {"search": "11\n22\n33\n", "getactivewindow": "22\n"}[argv[0]]
+
+        async def script(steps, display):
+            scripts.append(steps)
+
+        monkeypatch.setattr(resting.native_input, "run_xdotool", xdotool)
+        monkeypatch.setattr(resting.native_input, "run_script", script)
+        await resting.show_windows(found)
+        assert [argv for _, argv in scripts[0] if argv] == [
+            ["windowminimize", "11"], ["windowminimize", "22"], ["windowminimize", "33"],
+            ["windowactivate", "11"], ["windowactivate", "33"], ["windowactivate", "22"]]
+
+
+def test_established_connections_are_read_from_proc(tmp_path, monkeypatch):
+    header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+    listening = "   0: 0100007F:170C 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1\n"
+    connected = "   1: 0100007F:170D 0100007F:D2F4 01 00000000:00000000 00:00000000 00000000     0        0 2\n"
+    tcp = tmp_path / "tcp"
+    real_open = open
+
+    def fake_open(path, *args, **kwargs):
+        if path == "/proc/net/tcp":
+            return real_open(tcp, *args, **kwargs)
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    tcp.write_text(header + listening)
+    assert established_ports() == set()
+    tcp.write_text(header + listening + connected)
+    assert established_ports() == {5901}
+
+
+class TestTakingBrowsersUp:
+    """The control server can restart while its browsers keep running: the record in the
+    run folder lets the new one take them up."""
+
+    async def test_running_browsers_are_taken_up_and_dead_ones_cleared(self, config, monkeypatch):
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds:
+                            Display(number, [FakeProcess(["Xvfb", f":{number}"]), FakeProcess(["openbox"])]))
+        before = pool(config)
+        main = await before.main()
+        task = await before.open_task("s_one", "direct")
+        gone = await before.open_task("s_two", "direct")
+        record = json.loads(before.record_path.read_text())
+        assert [entry["key"] for entry in record] == [MAIN, "s_one", "s_two"]
+        assert record[1]["display_processes"] == [{"pid": process.pid, "args": process.args}
+                                                  for process in task.display.processes]
+        gone.process.kill()
+        # The dead browser's X server and window manager still run.
+        living = {main.process.pid: main.process.args, task.process.pid: task.process.args,
+                  **{process.pid: process.args for process in task.display.processes + gone.display.processes}}
+        monkeypatch.setattr(processes, "command_line", lambda pid: living.get(pid))
+        stopped = []
+        monkeypatch.setattr(processes, "stop", lambda process, seconds=5.0: stopped.append(process.pid))
+        monkeypatch.setattr(displays, "remove_stale_locks", lambda number: stopped.append(f":{number}"))
+
+        after = pool(config, before.launcher)
+        await after.adopt()
+        assert set(after.browsers) == {MAIN, "s_one"}
+        assert after.browsers[MAIN].port == main.port and after.browsers["s_one"].display.number == 100
+        assert after.browsers[MAIN].process.pid == main.process.pid
+        # The dead one's display processes are stopped and its profile copy deleted.
+        assert set(stopped) == {process.pid for process in gone.display.processes} | {":101"}
+        assert not (config.browsers_dir / "s_two").exists()
+        assert displays.lowest_free(after._displays) == 101
+        # A task browser taken up closes unless a client comes back to it.
+        assert after.browsers["s_one"].unattended is not None
+        after.browsers["s_one"].unattended.cancel()
+
+    async def test_a_pid_now_held_by_another_process_is_not_taken_up(self, config, monkeypatch):
+        before = pool(config)
+        main = await before.main()
+        monkeypatch.setattr(processes, "command_line", lambda pid: ["/usr/bin/sleep", "100"])
+        monkeypatch.setattr(processes, "stop", lambda process, seconds=5.0: None)
+        after = pool(config)
+        await after.adopt()
+        assert after.browsers == {}
+        assert json.loads(after.record_path.read_text()) == []
+        assert main.process.poll() is None
+
+    def test_an_adopted_process_is_watched_through_proc(self, monkeypatch):
+        alive = {"value": ["Xvfb", ":100", "-nolisten", "tcp"]}
+        monkeypatch.setattr(processes, "command_line", lambda pid: alive["value"])
+        process = processes.AdoptedProcess.find(77, ["Xvfb", ":100"])
+        assert process is not None and process.poll() is None
+        assert processes.AdoptedProcess.find(77, ["Xvfb", ":101"]) is None
+        alive["value"] = None
+        assert process.poll() == -1
+
+
+async def test_shutdown_closes_task_browsers_then_the_main_one(config, monkeypatch):
+    monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds: Display(number))
+    monkeypatch.setattr(displays, "stop", lambda display: None)
+    found = pool(config)
+    order = []
+    original = found._close_browser
+
+    async def close(item):
+        order.append(item.key)
+        await original(item)
+
+    found._close_browser = close
+    await found.main()
+    await found.open_task("s_one", "direct")
+    await found.open_task("s_two", "direct")
+    await found.shutdown()
+    assert order[-1] == MAIN and set(order[:2]) == {"s_one", "s_two"}
+    assert found.launcher.closed and json.loads(found.record_path.read_text()) == []
+    assert all(chrome.closed_by_browser_close.is_set() for chrome in found.launcher.chromes.values())
+
+
+async def test_a_browser_that_will_not_close_is_terminated(config):
+    found = pool(config)
+    stubborn = browser(port=1)
+    found.browsers["s_one"] = stubborn
+    found.browsers["s_one"].key = "s_one"
+    await found._close_browser(stubborn)
+    assert stubborn.process.signals == ["terminate"]
+
+
+def test_the_connection_count_never_goes_below_zero(config):
+    found = pool(BoxConfig(**{**config.__dict__, "unattended_seconds": 0}))
+    item = browser("s_one", display=100)
+    found.disconnect(item)
+    assert item.connections == 0 and item.unattended is None
+    found.connect(item)
+    found.connect(item)
+    found.disconnect(item)
+    assert item.connections == 1

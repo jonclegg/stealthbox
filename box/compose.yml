@@ -1,0 +1,179 @@
+# Stealthbox's box: one container, built on this computer. Run from the repository root:
+#
+#     docker compose -f box/compose.yml up -d --build
+#
+# Settings are in box/.env (copied from box/.env.example). What differs between kinds of
+# host (the persona, its fonts, the GPU, the TCP handshake, IPv6) is under x-host-kinds
+# below: the installer writes the block for this computer to box/compose.override.yml,
+# which Compose reads with this file. A Windows host, or no override at all, is the
+# Windows persona in software.
+name: stealthbox2
+
+services:
+  box:
+    build:
+      context: ..
+      dockerfile: box/Dockerfile
+      # Set, these build against a browser core, bot-check module or llvmpipe that is not
+      # released yet (a folder of the release's files).
+      args:
+        - FURY_CORE_URL
+        - BOTCHECK_URL
+        - LLVMPIPE_URL
+    image: ${STEALTHBOX_IMAGE:-stealthbox2:local}
+    # A name of its own, so it runs beside an older Stealthbox's "stealthbox".
+    container_name: stealthbox2
+    hostname: stealthbox2
+    restart: unless-stopped
+    # Time for every browser to close cleanly and write its profile before Docker kills
+    # what is left (the supervisor gives the control server 50 s).
+    stop_grace_period: 60s
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      STEALTHBOX_DATA: /data
+      # Inside the box; the ports on this computer are set below.
+      STEALTHBOX_API_PORT: "8423"
+      # The container's clock. The browser's timezone and locale are its exit IP's (GeoIP).
+      TZ: ${TZ:-America/Chicago}
+    ports:
+      # CDP is localhost only, always: it has no password, and anyone who reaches it
+      # controls the browser and every site it is signed in to.
+      - "127.0.0.1:${STEALTHBOX_CDP_PORT:-9222}:9222"
+      # The console and API, behind the console password and the API token. Other
+      # devices reach it through `stealthbox share` or a reverse proxy on this computer.
+      - "127.0.0.1:${STEALTHBOX_API_PORT:-8423}:8423"
+    # Chromium crashes tabs with Docker's default 64 MB /dev/shm.
+    shm_size: 2gb
+    # A ceiling, so browsers that pile up tabs cannot take the computer's memory: on a
+    # Linux laptop they filled RAM and swap, the kernel killed processes host-wide, and
+    # Chrome stopped answering for hours. Past the memory limit the container swaps and
+    # slows down rather than losing a tab. memswap_limit is memory and swap together.
+    mem_limit: ${STEALTHBOX_MEMORY_LIMIT:-6g}
+    memswap_limit: ${STEALTHBOX_MEMORY_AND_SWAP_LIMIT:-14g}
+    volumes:
+      # The main browser's profile: cookies, storage, Widevine, its seed.
+      - profile:/profile
+      # The GeoIP database, downloaded on first start.
+      - cache:/cache
+      # Tasks, the API token, the egress table. A folder on this computer, so callers can
+      # open the files directly.
+      - ${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox2/data}:/data
+
+volumes:
+  profile:
+  cache:
+
+# Each kind of host's override, as box/compose.override.yml holds it.
+x-host-kinds:
+  # A Mac: the browser presents as a Mac, with a 1440x900 Retina screen (2880x1800 at
+  # DPR 2) and the Mac's own system fonts, read-only. On an Apple Silicon host the macOS
+  # persona clears some bot checks the Windows persona fails.
+  mac:
+    services:
+      box:
+        environment:
+          STEALTHBOX_PERSONA: macos
+          STEALTHBOX_DISPLAY_SIZE: 2880x1800
+        volumes:
+          - /System/Library/Fonts:/usr/local/share/fonts/host-system:ro
+          - /Library/Fonts:/usr/local/share/fonts/host-library:ro
+
+  # Linux without a GPU Mesa can drive: Chrome presents as the Linux Chrome it is, on an
+  # Intel HD 520 that the image's patched llvmpipe draws as in software (amd64;
+  # SwiftShader elsewhere).
+  linux:
+    services:
+      box:
+        environment:
+          STEALTHBOX_PERSONA: linux
+          # WebRTC behind a proxy: STUN answered in the box with the proxy's exit IP, and
+          # nothing else of that browser's leaving without the proxy. nft needs NET_ADMIN.
+          STEALTHBOX_UDP_ANSWER: "1"
+        cap_add:
+          - NET_ADMIN
+        # The SYN's window scale as on a current desktop: a Linux laptop's Ubuntu
+        # (kernel 7.0) has tcp_rmem's maximum at 32 MB, which scales by 10; the host's
+        # 6.8 has 6 MB, scale 7, and the detector saw 7 against real Chrome's 10. Per
+        # network namespace, so the host keeps its own.
+        sysctls:
+          net.ipv4.tcp_rmem: "4096 131072 33554432"
+        networks: [default, ipv6]
+        # The PCI bus Chrome and ANGLE read (libpci, through sysfs): only the Intel HD 520
+        # that the patched llvmpipe draws as (box/intel-pci). With the host's own
+        # devices (a datacenter server's: an ASPEED BMC) Chrome took no Intel
+        # workarounds, and canvas drew differently from the GPU's.
+        volumes:
+          - ./intel-pci:/sys/bus/pci/devices:ro
+    networks:
+      # IPv6 as well, as the host has: Docker gives containers IPv4 only, and a bot
+      # check fetched a host that has only an IPv6 address; without IPv6 a site stayed
+      # on its "Just a moment..." page for good, with it the page loaded in 3 s. A
+      # network of its own, so an install that has one updates without recreating the
+      # default network. Docker picks the subnet; traffic leaves with the host's address.
+      ipv6:
+        enable_ipv4: false
+        enable_ipv6: true
+
+  # Linux with a GPU Mesa drives (i915, xe, amdgpu, radeon, nouveau on renderD128):
+  # Chrome presents as the Linux Chrome it is and renders on the host's GPU through Mesa,
+  # as a Linux desktop's Chrome does. Measured on an Intel GPU.
+  linux-gpu:
+    services:
+      box:
+        environment:
+          STEALTHBOX_PERSONA: linux
+        devices:
+          - /dev/dri:/dev/dri
+        networks: [default, ipv6]
+    networks:
+      ipv6:
+        enable_ipv4: false
+        enable_ipv6: true
+
+  # The macOS persona on a Linux host with a GPU (chosen by hand): a Mac's screen and
+  # fonts, rendering on the host's GPU and naming that GPU in WebGL. STEALTHBOX_MAC_FONTS
+  # is a copy of a Mac's /System/Library/Fonts on this host (Stealthbox ships no Apple
+  # fonts); Compose refuses the mount while it is unset. Measured on 2026-10-24 from a home IP: the only persona that passed the bot
+  # checks of two vendors on four retail sites.
+  mac-linux-gpu:
+    services:
+      box:
+        environment:
+          STEALTHBOX_PERSONA: macos
+          STEALTHBOX_DISPLAY_SIZE: 2880x1800
+        devices:
+          - /dev/dri:/dev/dri
+        volumes:
+          - ${STEALTHBOX_MAC_FONTS:-}:/usr/local/share/fonts/host-system:ro
+        networks: [default, ipv6]
+    networks:
+      ipv6:
+        enable_ipv4: false
+        enable_ipv6: true
+
+  # The Windows persona on a Linux host, TCP handshake included (chosen by hand). A site
+  # sees the kernel's SYN, not the browser's: Linux sends TTL 64, TCP timestamps and
+  # window scale 10 in Linux's option order, which p0f reads as Linux under the Windows
+  # user agent. With these settings and the rule the supervisor loads (box/windows-syn.nft)
+  # it is Windows 10/11's: TTL 128, window 64240, mss, nop, wscale 8, nop, nop, sackOK,
+  # no timestamps. Measured on 2026-10-24: a retail site's bot check went away with it
+  # (2 of 2) and came back without it (2 of 2).
+  windows-on-linux:
+    services:
+      box:
+        environment:
+          STEALTHBOX_PERSONA: windows
+          STEALTHBOX_TCP_FINGERPRINT: windows
+        sysctls:
+          # Forwarding through the host takes one, so it leaves the machine at 128.
+          net.ipv4.ip_default_ttl: 129
+          net.ipv4.tcp_timestamps: 0
+          # Linux picks the window scale from the largest receive buffer: this gives 8.
+          net.ipv4.tcp_rmem: 4096 131072 16000000
+        cap_add:
+          - NET_ADMIN
+
+  # A Windows host, or a host left to the default: the Windows persona in SwiftShader.
+  windows: {}
