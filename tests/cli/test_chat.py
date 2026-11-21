@@ -1,0 +1,235 @@
+"""chat, wait and task: every state a task can be in, in text and JSON, with the sentence the bot is told."""
+
+import time
+
+from types import SimpleNamespace
+
+import pytest
+
+from stealthbox.client import commands
+
+TASK_ID = "00000000-0000-4000-8000-000000000001"
+LOCAL_NOTE = ("The link opens only on the computer running Stealthbox; if the owner is elsewhere run "
+              "`stealthbox share` first, then `stealthbox task {id}` for a link that works anywhere.")
+
+
+def test_done_json(run, api, fixed_ids):
+    result = run("chat", "finish", "--json")
+    assert (result.code, result.err) == (0, "")
+    body = result.json
+    assert body["ok"] is True
+    assert body["task"]["id"] == TASK_ID
+    assert (body["task"]["state"], body["task"]["result"]["outcome"]) == ("stopped", "done")
+    assert body["task"]["result"]["text"] == "The answer is 42."
+    assert body["task"]["result"]["files"] == ["report.txt"]
+    assert body["next"] == (
+        "The answer is in task.result.text. The saved files are listed in task.result.files. To follow up run "
+        f"`stealthbox chat --task {TASK_ID} \"<message>\"`; when you are finished run `stealthbox close {TASK_ID}`.")
+
+
+def test_the_whole_conversation_is_in_the_task(run, api):
+    entries = run("chat", "finish", "--json").json["task"]["entries"]
+    assert [entry["kind"] for entry in entries] == ["created", "message", "started", "result"]
+
+
+def test_a_task_is_started_with_a_put_and_the_token(run, api, fixed_ids):
+    run("chat", "finish", "--json")
+    first = api.requests[0]
+    assert (first["method"], first["path"], first["body"]) == ("PUT", f"/v1/tasks/{TASK_ID}", {"message": "finish"})
+    assert all(request["authorization"] == "Bearer test-token-value" for request in api.requests)
+
+
+def test_done_text(run, api, fixed_ids):
+    result = run("chat", "finish")
+    assert (result.code, result.err) == (0, "")
+    assert result.out.startswith(f"Task {TASK_ID}\nState: stopped (done)\n")
+    assert "Answer:\n  The answer is 42.\nFiles:\n  report.txt\n" in result.out
+    assert "test-token-value" not in result.out
+
+
+def test_waiting_for_the_user_with_a_local_link(run, api, fixed_ids):
+    body = run("chat", "ask user", "--json").json
+    assert body["ok"] is True
+    assert body["task"]["state"] == "waiting"
+    assert body["task"]["waiting"]["for"] == "user"
+    assert body["next"] == (
+        "Send the owner task.waiting.text and task.waiting.url in the same message, now; when they press Done in "
+        f"the console the task carries on by itself; then run `stealthbox wait {TASK_ID}`. "
+        + LOCAL_NOTE.format(id=TASK_ID))
+
+
+def test_waiting_for_the_user_with_a_link_that_works_anywhere(run, api, fixed_ids):
+    body = run("chat", "ask user remote", "--json").json
+    assert body["next"] == (
+        "Send the owner task.waiting.text and task.waiting.url in the same message, now; when they press Done in "
+        f"the console the task carries on by itself; then run `stealthbox wait {TASK_ID}`.")
+
+
+def test_waiting_for_the_user_with_no_link(run, api, fixed_ids):
+    body = run("chat", "ask user nolink", "--json").json
+    assert body["next"] == (
+        "Send the owner task.waiting.text now, then run `stealthbox wait " + TASK_ID + "`; when they have done it "
+        "in the console the task carries on by itself.")
+
+
+def test_waiting_for_the_caller_then_the_answer(run, api, fixed_ids):
+    body = run("chat", "ask caller", "--json").json
+    assert body["task"]["waiting"]["for"] == "caller"
+    assert body["next"] == (
+        "Ask the owner the question in task.waiting.text and send their answer with "
+        f"`stealthbox chat --task {TASK_ID} \"<answer>\"`.")
+    question_seq = body["task"]["waiting"]["seq"]
+    answered = run("chat", "--task", TASK_ID, "finish: size 9", "--json").json
+    assert answered["task"]["state"] == "stopped"
+    posted = [request for request in api.requests if request["path"].endswith("/messages")][0]
+    assert posted["body"]["answers"] == question_seq
+    assert posted["body"]["text"] == "finish: size 9"
+    assert posted["body"]["id"] not in ("first", TASK_ID)
+
+
+def test_a_message_to_a_stopped_task_has_no_answers_field(run, api, fixed_ids):
+    run("chat", "finish", "--json")
+    run("chat", "--task", TASK_ID, "finish again", "--json")
+    posted = [request for request in api.requests if request["path"].endswith("/messages")][0]
+    assert "answers" not in posted["body"]
+
+
+def test_every_message_gets_a_fresh_id(run, api, fixed_ids):
+    run("chat", "ask caller", "--json")
+    run("chat", "--task", TASK_ID, "ask caller", "--json")
+    run("chat", "--task", TASK_ID, "finish", "--json")
+    ids = [request["body"]["id"] for request in api.requests if request["path"].endswith("/messages")]
+    assert len(ids) == 2 and len(set(ids)) == 2
+
+
+FAILURES = {
+    "reported": "tell the owner task.result.text, and do not send the same request again",
+    "stuck": "reword the request once with more detail, do not loop",
+    "step_cap": "reword it once as a smaller goal, do not loop",
+    "cost_cap": "reword it once as a smaller goal, do not loop",
+    "model": "run `stealthbox key`, give the owner the link it prints, then send the message again with "
+             f"`stealthbox chat --task {TASK_ID} \"<message>\"`",
+    "browser": f"send the message again once with `stealthbox chat --task {TASK_ID} \"<message>\"`",
+    "interrupted": f"A restart cut the run off: send the message again with `stealthbox chat --task {TASK_ID} "
+                   "\"<message>\"`.",
+    "error": "Stealthbox hit a bug",
+}
+
+
+@pytest.mark.parametrize("why", FAILURES)
+def test_a_failed_task_exits_1_with_advice_for_its_reason(run, api, fixed_ids, why):
+    result = run("chat", f"fail {why}", "--json")
+    body = result.json
+    assert (result.code, body["ok"]) == (1, False)
+    assert body["error"] == f"the task failed ({why}): It did not work."
+    assert FAILURES[why] in body["next"]
+    assert body["task"]["result"]["why"] == why
+    assert result.err == ""
+
+
+def test_a_failed_task_in_text_mode(run, api, fixed_ids):
+    result = run("chat", "fail model")
+    assert result.code == 1
+    assert "State: stopped (failed, model)" in result.out
+    assert "Next: The model could not be reached" in result.out
+
+
+def test_a_cancelled_task_exits_0(run, api, fixed_ids):
+    result = run("chat", "cancel", "--json")
+    assert result.code == 0
+    assert result.json["task"]["result"]["outcome"] == "cancelled"
+    assert "nothing more will happen" in result.json["next"]
+
+
+def test_still_working_when_the_time_is_up(run, api, fixed_ids):
+    started = time.monotonic()
+    result = run("chat", "work", "--wait", "1", "--json")
+    assert time.monotonic() - started < 5
+    assert result.code == 0
+    body = result.json
+    assert body["task"]["state"] == "working"
+    assert body["next"] == f"The task is still working: run `stealthbox wait {TASK_ID}` to keep waiting."
+    polls = [request for request in api.requests if request["method"] == "GET"]
+    assert all(int(poll["query"]["wait"]) <= 1 for poll in polls)
+
+
+def test_wait_zero_returns_at_once(run, api, fixed_ids):
+    result = run("chat", "finish", "--wait", "0", "--json")
+    assert result.json["task"]["state"] == "working"
+    gets = [request for request in api.requests if request["method"] == "GET"]
+    assert [get["query"]["wait"] for get in gets] == ["0"]
+
+
+def test_a_long_wait_polls_in_slices_of_at_most_25_seconds(run, api, fixed_ids, monkeypatch):
+    moments = iter([0.0, 0.0, 30.0, 99.5, 101.0])
+    monkeypatch.setattr(commands, "time", SimpleNamespace(monotonic=lambda: next(moments)))
+    api.wait_scale = 0.01
+    result = run("chat", "work", "--wait", "100", "--json")
+    assert result.json["task"]["state"] == "working"
+    waits = [int(request["query"]["wait"]) for request in api.requests if request["method"] == "GET"][1:]
+    assert waits == [25, 25, 1]
+
+
+def test_wait_continues_a_task(run, api, fixed_ids):
+    run("chat", "finish", "--wait", "0", "--json")
+    result = run("wait", TASK_ID, "--seconds", "5", "--json")
+    assert result.json["task"]["state"] == "stopped"
+    assert result.code == 0
+
+
+def test_wait_on_a_working_task_says_to_wait_again(run, api):
+    api.seed("workingtask", ("message", "caller", {"id": "m1", "text": "work"}))
+    result = run("wait", "workingtask", "--seconds", "0", "--json")
+    assert result.json["next"] == "The task is still working: run `stealthbox wait workingtask` to keep waiting."
+
+
+def test_a_paused_task_says_the_owner_has_the_browser(run, api):
+    api.seed("pausedtask", ("message", "caller", {"id": "m1", "text": "work"}), ("paused", "user", {}))
+    body = run("task", "pausedtask", "--json").json
+    assert body["task"]["paused"] is True
+    assert body["next"].startswith("The owner has taken over the browser in the console")
+
+
+def test_task_shows_a_task(run, api):
+    api.seed("donetask", ("message", "caller", {"id": "m1", "text": "hi"}),
+             ("result", "stealthbox", {"message": 2, "outcome": "done", "why": None, "text": "ok", "files": [],
+                                       "cost_usd": 0.5}))
+    result = run("task", "donetask", "--json")
+    assert result.code == 0 and result.json["task"]["id"] == "donetask"
+    assert api.requests[-1]["path"] == "/v1/tasks/donetask"
+
+
+def test_an_unknown_task_passes_the_api_error_through(run, api):
+    result = run("task", "nosuchtask", "--json")
+    assert result.code == 1
+    assert result.json == {"ok": False, "error": "there is no task nosuchtask", "next": "stealthbox tasks"}
+
+
+def test_a_repeated_answer_gets_a_409_and_the_apis_words(run, api):
+    api.seed("answered", ("message", "caller", {"id": "m1", "text": "ask caller"}),
+             ("question", "stealthbox", {"message": 2, "for": "caller", "text": "Size?", "url": None,
+                                         "cost_usd": 0, }))
+    api.tasks["answered"].conflicts = True
+    result = run("chat", "--task", "answered", "size 9", "--json")
+    assert result.code == 1
+    assert result.json == {"ok": False, "error": "the question was already answered by the owner",
+                           "next": "stealthbox task answered"}
+    text = run("chat", "--task", "answered", "size 9")
+    assert text.out == "" and text.err == (
+        "Error: the question was already answered by the owner\nNext: stealthbox task answered\n")
+
+
+def test_json_mode_is_one_object_in_a_real_process(run_process, api):
+    result = run_process("chat", "ask user", "--json")
+    assert result.code == 0
+    assert result.err == ""
+    assert result.json["task"]["state"] == "waiting"
+
+
+def test_an_unknown_failure_reason_is_refused(run, api):
+    api.seed("oddtask", ("message", "caller", {"id": "m1", "text": "hi"}),
+             ("result", "stealthbox", {"message": 2, "outcome": "failed", "why": "gremlins", "text": "x",
+                                       "files": [], "cost_usd": 0}))
+    result = run("task", "oddtask", "--json")
+    assert result.code == 1
+    assert "failure reason this client does not know: gremlins" in result.json["error"]
