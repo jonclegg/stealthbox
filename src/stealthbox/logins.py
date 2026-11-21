@@ -17,6 +17,7 @@ import secrets
 import string
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -70,8 +71,11 @@ def strong_password() -> str:
             return password
 
 
+SAVED_FORMAT = "%Y-%m-%dT%H:%M:%S%z"
+
+
 def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    return time.strftime(SAVED_FORMAT)
 
 
 class Logins:
@@ -147,5 +151,6 @@ class Logins:
         """Each saved login without its password: site, username, when it was saved."""
         with self.lock:
             logins = self._read()
-        return [{"site": site, "username": login["username"], "when": login["saved"]}
+        return [{"site": site, "username": login["username"],
+                 "when": datetime.strptime(login["saved"], SAVED_FORMAT).timestamp()}
                 for site, login in sorted(logins.items())]

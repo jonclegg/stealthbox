@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import string
 import threading
+import time
 
 import pytest
 
@@ -78,6 +79,8 @@ def test_sites_list_never_a_password_and_forget_removes(logins):
     logins.save("example.com", USERNAME, PASSWORD)
     [listed] = logins.list()
     assert set(listed) == {"site", "username", "when"} and PASSWORD not in str(listed)
+    # Seconds, as the API hands them to the client and the console (a date string crashed both).
+    assert isinstance(listed["when"], float) and abs(listed["when"] - time.time()) < 60
     assert logins.forget("example.com") and not logins.forget("example.com")
     assert logins.get("example.com") is None
 

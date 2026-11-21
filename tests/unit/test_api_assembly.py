@@ -5,6 +5,7 @@ task whose browser cannot be opened says so, and a clean stop stops the pool."""
 from __future__ import annotations
 
 import asyncio
+import time
 
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -86,6 +87,7 @@ async def test_the_products_saved_logins_answer_what_the_api_asks_of_them(tmp_pa
         [login] = (await listed.json())["logins"]
         assert set(login) == {"site", "username", "when"} and "never shown" not in str(login)
         assert (login["site"], login["username"]) == ("shop.example", "amy@example.com")
+        assert abs(login["when"] - time.time()) < 60, "seconds, as the client and the console read it"
         forgotten = await client.delete("/v1/logins/shop.example", headers=token)
         assert (forgotten.status, (await client.get("/v1/logins", headers=token)).status) == (200, 200)
         assert (await (await client.get("/v1/logins", headers=token)).json())["logins"] == []
