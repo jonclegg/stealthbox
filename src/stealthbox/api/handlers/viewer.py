@@ -26,7 +26,7 @@ def no_screen() -> ApiError:
 async def view_task(request: web.Request) -> web.StreamResponse:
     context = context_of(request)
     task_id = request.match_info["id"]
-    if context.store.state(task_id).closed:
+    if (await asyncio.to_thread(context.store.state, task_id)).closed:
         # It gave its browser up: a view would open one nobody's task needs.
         raise Refused(f"task {task_id} is closed")
     # noVNC asks for the `binary` subprotocol, and a browser drops a connection whose server
@@ -34,7 +34,9 @@ async def view_task(request: web.Request) -> web.StreamResponse:
     socket = web.WebSocketResponse(protocols=("binary",))
     if not socket.can_prepare(request).ok:
         return await probe(context, task_id)
-    screen = await asyncio.get_running_loop().run_in_executor(None, context.pool.viewer, task_id)
+    # Opening a browser can take minutes: on threads of their own, so views never hold up
+    # the default ones (sign-in, the status, the key check).
+    screen = await asyncio.get_running_loop().run_in_executor(context.opens, context.pool.viewer, task_id)
     if screen is None:
         raise no_browser()
     # Watched until this ends: a watched task keeps its browser.
@@ -63,9 +65,9 @@ async def view_task(request: web.Request) -> web.StreamResponse:
 async def probe(context: Context, task_id: str) -> web.Response:
     """200 when a view would work now, 503 when no browser can be opened for the task, 502
     when its screen does not answer. Opens no browser and keeps no connection."""
-    screen = context.pool.screen(task_id)
+    screen = await asyncio.to_thread(context.pool.screen, task_id)
     if screen is None:
-        if not context.pool.can_open(task_id):
+        if not await asyncio.to_thread(context.pool.can_open, task_id):
             raise no_browser()
         return reply({"browser_open": False})
     try:

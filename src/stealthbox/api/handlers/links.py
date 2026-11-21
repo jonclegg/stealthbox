@@ -69,7 +69,7 @@ async def save_key(request: web.Request, link: Link, form) -> web.Response:
     except KeyRejected as rejected:
         return html_response(key_form(request, link, str(rejected)), 400)
     use_up(context, link)
-    write_private(context.data.model_key, (key + "\n").encode())
+    await asyncio.to_thread(write_private, context.data.model_key, (key + "\n").encode())
     return html_response(page("Saved", "saved", detail="OpenRouter accepted the key.", after=GO_BACK))
 
 
@@ -79,12 +79,13 @@ async def save_password(request: web.Request, link: Link, form) -> web.Response:
     if refusal is not None:
         return html_response(password_form(request, link, refusal), 400)
     use_up(context, link)
-    context.set_password(form_text(form, "password"))
+    # The scrypt hash takes a good part of a second: off the event loop.
+    await asyncio.to_thread(context.set_password, form_text(form, "password"))
     response = html_response(page(
         "Saved", "saved", detail="Password saved. Every other device is signed out. This one is signed in "
                                  f"for {context.config.device_days} days.",
         after=Markup('<a href="/console">Open the console</a>')))
-    context.sign_in_device(request, response)
+    await asyncio.to_thread(context.sign_in_device, request, response)
     return response
 
 
@@ -95,7 +96,7 @@ async def save_login(request: web.Request, link: Link, form) -> web.Response:
         return html_response(login_form(request, link, "Both the username and the password are needed.",
                                         username), 400)
     use_up(context, link)
-    context.logins.save(link.site, username, password)
+    await asyncio.to_thread(context.logins.save, link.site, username, password)
     return html_response(page("Saved", "saved", detail=f"Stealthbox will sign in to {link.site} with this login.",
                               after=GO_BACK))
 

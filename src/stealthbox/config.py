@@ -102,6 +102,7 @@ class Config:
     longest_wait_seconds: float = 25.0       # under a Cloudflare tunnel's 100-second limit
     link_seconds: float = 900.0              # a one-time link
     waiting_threads: int = 256               # one thread per request waiting on a task or the change counter
+    viewer_threads: int = 64                 # one per live view waiting for its browser to open
 
     # Console sign-in
     sign_in_tries: int = 5

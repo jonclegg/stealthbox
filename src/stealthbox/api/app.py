@@ -169,7 +169,8 @@ def create_app(config: Config, data: Data, store: TaskStore, pool: Pool, share: 
         config=config, data=data, store=store, pool=pool, share=share, logins=logins, smoke=smoke,
         token=ApiToken(data), password=ConsolePassword(data, config, clock), devices=Devices(data, config, clock),
         links=Links(config.link_seconds, clock), validate_key=validate_key, agents_document=agents_document,
-        waiters=ThreadPoolExecutor(max_workers=config.waiting_threads, thread_name_prefix="waiting"))
+        waiters=ThreadPoolExecutor(max_workers=config.waiting_threads, thread_name_prefix="waiting"),
+        opens=ThreadPoolExecutor(max_workers=config.viewer_threads, thread_name_prefix="viewer"))
     app = web.Application(middlewares=[headers, errors])
     app[CONTEXT] = context
     for route in ROUTES:
@@ -182,3 +183,4 @@ async def close(app: web.Application) -> None:
     context = app[CONTEXT]
     await context.share.stop()
     context.waiters.shutdown(wait=False, cancel_futures=True)
+    context.opens.shutdown(wait=False, cancel_futures=True)

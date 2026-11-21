@@ -55,7 +55,7 @@ async def sign_in(request: web.Request) -> web.Response:
     except SignInRefused as refused:
         return sign_in_page(str(refused), task, 429 if refused.locked else 401)
     response = web.Response(status=303, headers={"Location": f"/console#{task}" if task else "/console"})
-    context.sign_in_device(request, response)
+    await asyncio.to_thread(context.sign_in_device, request, response)
     return response
 
 
@@ -63,7 +63,7 @@ async def sign_out(request: web.Request) -> web.Response:
     context = context_of(request)
     device = context.device_of(request)
     if device is not None:
-        context.devices.sign_out(device["id"])
+        await asyncio.to_thread(context.devices.sign_out, device["id"])
     response = web.Response(status=303, headers={"Location": "/console"})
     response.del_cookie(COOKIE_NAME, path="/")
     return response
@@ -75,13 +75,13 @@ async def list_devices(request: web.Request) -> web.Response:
 
 
 async def sign_out_device(request: web.Request) -> web.Response:
-    if not context_of(request).devices.sign_out(request.match_info["id"]):
+    if not await asyncio.to_thread(context_of(request).devices.sign_out, request.match_info["id"]):
         raise ApiError(404, "no such device", None)
     return reply({"signed_out": 1})
 
 
 async def sign_out_all_devices(request: web.Request) -> web.Response:
-    return reply({"signed_out": context_of(request).devices.sign_out_everyone()})
+    return reply({"signed_out": await asyncio.to_thread(context_of(request).devices.sign_out_everyone)})
 
 
 async def change_password(request: web.Request) -> web.Response:
@@ -94,8 +94,9 @@ async def change_password(request: web.Request) -> web.Response:
     refusal = password_refusal(text_field(body, "password"), text_field(body, "again"), context.config)
     if refusal is not None:
         raise ApiError(400, refusal, None)
-    context.set_password(body["password"])
+    # The scrypt hash takes a good part of a second: off the event loop.
+    await asyncio.to_thread(context.set_password, body["password"])
     response = reply({"saved": True})
     if request[CALLER_KEY].kind == DEVICE:
-        context.sign_in_device(request, response)
+        await asyncio.to_thread(context.sign_in_device, request, response)
     return response

@@ -1,4 +1,7 @@
-"""Tasks: create, message, read (with long waits), list, steps, files, stop, pause, resume, close."""
+"""Tasks: create, message, read (with long waits), list, steps, files, stop, pause, resume, close.
+
+The task store is read and written off the event loop: a pool worker holds its lock while an
+entry goes to disk and is synced, and the loop must keep answering everyone else."""
 
 from __future__ import annotations
 
@@ -43,15 +46,14 @@ def task_view(context: Context, task_id: str, state: State, steps: int, entries:
     return task
 
 
-def accepted_reply(context: Context, task_id: str, accepted: Accepted, left_out: list[str]) -> web.Response:
-    """Answer a create or a message, and hand the run it needs to the pool. What was taken out
-    of a new message is noted once, for the caller to see."""
+def accepted_view(context: Context, task_id: str, accepted: Accepted, left_out: list[str]) -> dict:
+    """The answer to a create or a message, once the run it needs is handed to the pool. What
+    was taken out of a new message is noted once, for the caller to see."""
     if accepted.new and left_out:
         context.store.note_left_out(task_id, left_out)
     if accepted.run is not None:
         context.pool.run(task_id, accepted.run)
-    return reply(task_view(context, task_id, accepted.state, context.store.steps_of(task_id)),
-                 201 if accepted.new else 200)
+    return task_view(context, task_id, accepted.state, context.store.steps_of(task_id))
 
 
 def message_text(request: web.Request, body: dict, name: str) -> tuple[str, list[str]]:
@@ -84,8 +86,14 @@ async def create_task(request: web.Request) -> web.Response:
     context = context_of(request)
     task_id = check_id(request.match_info["id"], "task")
     text, left_out = message_text(request, await read_object(request), "message")
-    require_model_key(context)
-    return accepted_reply(context, task_id, context.store.create(task_id, text, sender_of(request)), left_out)
+    sender = sender_of(request)
+
+    def create() -> tuple[dict, bool]:
+        require_model_key(context)
+        accepted = context.store.create(task_id, text, sender)
+        return accepted_view(context, task_id, accepted, left_out), accepted.new
+    task, new = await asyncio.to_thread(create)
+    return reply(task, 201 if new else 200)
 
 
 async def send_message(request: web.Request) -> web.Response:
@@ -97,9 +105,14 @@ async def send_message(request: web.Request) -> web.Response:
     if answers is not None and (type(answers) is not int or answers < 1):
         raise ApiError(400, '"answers" is the number of the question entry, such as 7', None)
     text, left_out = message_text(request, body, "text")
-    require_model_key(context)
-    accepted = context.store.message(task_id, message_id, text, sender_of(request), answers)
-    return accepted_reply(context, task_id, accepted, left_out)
+    sender = sender_of(request)
+
+    def send() -> tuple[dict, bool]:
+        require_model_key(context)
+        accepted = context.store.message(task_id, message_id, text, sender, answers)
+        return accepted_view(context, task_id, accepted, left_out), accepted.new
+    task, new = await asyncio.to_thread(send)
+    return reply(task, 201 if new else 200)
 
 
 def current(context: Context, task_id: str, entries_after: int | None = None) -> dict:
@@ -120,13 +133,15 @@ async def get_task(request: web.Request) -> web.Response:
     if seconds > 0:
         await asyncio.get_running_loop().run_in_executor(
             context.waiters, context.store.wait, task_id, after, seconds, steps_after)
-    return reply(current(context, task_id, after))
+    return reply(await asyncio.to_thread(current, context, task_id, after))
 
 
 async def list_tasks(request: web.Request) -> web.Response:
     context = context_of(request)
-    return reply({"tasks": [task_view(context, task_id, state, steps)
-                            for task_id, state, steps in context.store.tasks()]})
+
+    def listing() -> list[dict]:
+        return [task_view(context, task_id, state, steps) for task_id, state, steps in context.store.tasks()]
+    return reply({"tasks": await asyncio.to_thread(listing)})
 
 
 async def get_changes(request: web.Request) -> web.Response:
@@ -150,7 +165,7 @@ def read_steps(path: Path, after: int) -> list[dict]:
 async def get_steps(request: web.Request) -> web.Response:
     context = context_of(request)
     task_id = request.match_info["id"]
-    context.store.state(task_id)
+    await asyncio.to_thread(context.store.state, task_id)
     after = int(number_query(request, "after", 0, whole=True))
     steps = await asyncio.to_thread(read_steps, context.data.task(task_id) / STEPS_FILE, after)
     return reply({"steps": steps})
@@ -159,14 +174,14 @@ async def get_steps(request: web.Request) -> web.Response:
 async def get_shot(request: web.Request) -> web.StreamResponse:
     context = context_of(request)
     task_id = request.match_info["id"]
-    context.store.state(task_id)
+    await asyncio.to_thread(context.store.state, task_id)
     return web.FileResponse(file_inside(context.data.task(task_id) / "shots", request.match_info["name"]))
 
 
 async def get_file(request: web.Request) -> web.StreamResponse:
     context = context_of(request)
     task_id = request.match_info["id"]
-    context.store.state(task_id)
+    await asyncio.to_thread(context.store.state, task_id)
     path = file_inside(context.data.task(task_id) / "files", request.match_info["path"])
     response = web.FileResponse(path)
     # A saved web page opened here would run as part of the console: it downloads instead.
@@ -174,34 +189,44 @@ async def get_file(request: web.Request) -> web.StreamResponse:
     return response
 
 
-async def stop_task(request: web.Request) -> web.Response:
-    context = context_of(request)
-    task_id = request.match_info["id"]
-    context.store.stop(task_id, sender_of(request))
+def stopped(context: Context, task_id: str, sender: str) -> dict:
+    context.store.stop(task_id, sender)
     context.pool.stop(task_id)
     # Read after the pool: a run it ends reports its cancelled result at once, or a moment later.
-    return reply(current(context, task_id))
+    return current(context, task_id)
+
+
+def paused(context: Context, task_id: str) -> dict:
+    context.store.pause(task_id)
+    context.pool.pause(task_id)
+    return current(context, task_id)
+
+
+def resumed(context: Context, task_id: str) -> dict:
+    context.store.resume(task_id)
+    context.pool.resume(task_id)
+    return current(context, task_id)
+
+
+def closed(context: Context, task_id: str, sender: str) -> dict:
+    context.store.close(task_id, sender)
+    context.pool.close(task_id)
+    return current(context, task_id)
+
+
+async def stop_task(request: web.Request) -> web.Response:
+    context = context_of(request)
+    return reply(await asyncio.to_thread(stopped, context, request.match_info["id"], sender_of(request)))
 
 
 async def pause_task(request: web.Request) -> web.Response:
-    context = context_of(request)
-    task_id = request.match_info["id"]
-    context.store.pause(task_id)
-    context.pool.pause(task_id)
-    return reply(current(context, task_id))
+    return reply(await asyncio.to_thread(paused, context_of(request), request.match_info["id"]))
 
 
 async def resume_task(request: web.Request) -> web.Response:
-    context = context_of(request)
-    task_id = request.match_info["id"]
-    context.store.resume(task_id)
-    context.pool.resume(task_id)
-    return reply(current(context, task_id))
+    return reply(await asyncio.to_thread(resumed, context_of(request), request.match_info["id"]))
 
 
 async def close_task(request: web.Request) -> web.Response:
     context = context_of(request)
-    task_id = request.match_info["id"]
-    context.store.close(task_id, sender_of(request))
-    context.pool.close(task_id)
-    return reply(current(context, task_id))
+    return reply(await asyncio.to_thread(closed, context, request.match_info["id"], sender_of(request)))

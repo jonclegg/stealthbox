@@ -42,6 +42,7 @@ class Context:
     validate_key: Callable[[str, float], None]
     agents_document: Path
     waiters: ThreadPoolExecutor          # requests that wait on a task: one thread each, kept off the event loop
+    opens: ThreadPoolExecutor            # live views waiting for their browser to open
 
     def on_host(self, relative: PurePosixPath) -> str:
         """Where a path inside the data folder is on the computer the caller runs on, which

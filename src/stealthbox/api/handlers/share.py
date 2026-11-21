@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from urllib.parse import urlsplit
 
 from aiohttp import web
@@ -28,5 +29,5 @@ async def stop_share(request: web.Request) -> web.Response:
     stopped = await context.share.stop()
     if address is not None:
         # The address will not come back, so the devices signed in through it are of no use.
-        context.devices.sign_out_host(urlsplit(address).netloc)
+        await asyncio.to_thread(context.devices.sign_out_host, urlsplit(address).netloc)
     return reply({"stopped": stopped})

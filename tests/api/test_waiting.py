@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
+import pytest
 from aiohttp.test_utils import TestServer
 
 from stealthbox.api.app import create_app
+from stealthbox.api.context import CONTEXT
 from stealthbox.tasks.log import USER
 from stealthbox.tasks.store import TaskStore
+from tests.api.conftest import PASSWORD
 
 
 async def start_task(api, bearer, pool, task_id="task-one"):
@@ -161,3 +165,75 @@ async def test_a_restart_ends_the_run_it_cut_off_and_keeps_open_questions(
     assert asking["state"] == "waiting" and asking["waiting"]["text"] == "Sign in, please."
     assert [task["id"] for task in (await (await api.get("/v1/tasks", headers=headers)).json())["tasks"]]
     assert pool.calls == []        # nothing restarts by itself
+
+
+# Nothing that can block runs on the event loop
+
+def hold_the_store(store, seconds: float) -> threading.Thread:
+    """Holds the store's lock, as a pool worker writing an entry does while the disk syncs."""
+    taken = threading.Event()
+
+    def hold():
+        with store.changed:
+            taken.set()
+            time.sleep(seconds)
+    thread = threading.Thread(target=hold)
+    thread.start()
+    taken.wait()
+    return thread
+
+
+@pytest.mark.parametrize("request_made", [
+    lambda api, bearer, device: api.put("/v1/tasks/task-two", json={"message": "Find the hours"}, headers=bearer),
+    lambda api, bearer, device: api.get("/v1/tasks/task-one", headers=device),
+    lambda api, bearer, device: api.get("/v1/tasks", headers=device),
+    lambda api, bearer, device: api.post("/v1/tasks/task-one/stop", headers=device),
+    lambda api, bearer, device: api.get("/viewer/task-one", headers=device),
+])
+async def test_the_event_loop_is_free_while_the_task_store_is_busy(api, bearer, device, pool, store, request_made):
+    await start_task(api, bearer, pool)
+    holder = hold_the_store(store, 1.0)
+    started = time.monotonic()
+    slow = asyncio.create_task(request_made(api, bearer, device))
+    await asyncio.sleep(0.1)   # its handler is running: blocked on the loop, this sleep ends late
+    await api.get("/v1/health")
+    assert time.monotonic() - started < 0.6, "the event loop waited on the store"
+    await slow
+    holder.join()
+
+
+async def test_the_event_loop_is_free_while_a_password_is_hashed(api, bearer, device, monkeypatch):
+    context = api.app[CONTEXT]
+    real = context.password.set
+
+    def slow_set(password):
+        time.sleep(1.0)
+        real(password)
+
+    monkeypatch.setattr(context.password, "set", slow_set)
+    started = time.monotonic()
+    changing = asyncio.create_task(api.post("/v1/password", headers=device, json={
+        "current": PASSWORD, "password": "another long passphrase", "again": "another long passphrase"}))
+    await asyncio.sleep(0.2)   # the current password is checked first, off the loop already
+    await api.get("/v1/health")
+    assert time.monotonic() - started < 0.8, "the event loop waited on the hash"
+    assert (await changing).status == 200
+
+
+async def test_views_waiting_on_browsers_never_hold_up_sign_in(api, bearer, device, pool, monkeypatch):
+    """Opening a browser for a live view can take minutes; signing in, the status and the key
+    check share the default threads and must not queue behind views."""
+    await start_task(api, bearer, pool)
+    release = threading.Event()
+
+    def opening(task_id):
+        release.wait(10)
+        return None
+
+    monkeypatch.setattr(pool, "viewer", opening)
+    views = [asyncio.create_task(api.ws_connect("/viewer/task-one", headers=device)) for _ in range(40)]
+    await asyncio.sleep(0.3)
+    response, seconds = await timed(api.post("/console/sign-in", data={"password": PASSWORD}, allow_redirects=False))
+    release.set()
+    assert response.status == 303 and seconds < 1.0
+    await asyncio.gather(*views, return_exceptions=True)
