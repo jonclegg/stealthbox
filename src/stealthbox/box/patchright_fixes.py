@@ -1,5 +1,10 @@
-"""Six fixes to Patchright 1.63.0's driver, applied at image build:
-`python -m stealthbox.box.patchright_fixes`.
+"""Six fixes to Patchright 1.63.0's driver. The image applies them at build
+(`python -m stealthbox.box.patchright_fixes`); a caller that drives the box's browser with
+its own Patchright runs this file with that Python, from the installed app:
+
+    python3 ~/.stealthbox2/app/src/stealthbox/box/patchright_fixes.py
+
+It needs only the standard library and finds the Patchright of the Python running it.
 
 1. A page whose main CDP session closes while Patchright sets up request interception
    (a tab closed by a site, by the user, or by the agent's watchdog) rejected a promise
@@ -43,12 +48,12 @@ client behaves the same. Running it again changes nothing. It fails if Patchrigh
 no longer matches: the version is pinned in pyproject.toml.
 """
 
+import importlib.metadata
+import importlib.util
 import pathlib
 import sys
 
-import patchright
-
-BUNDLE = pathlib.Path(patchright.__file__).parent / "driver" / "package" / "lib" / "coreBundle.js"
+PATCHRIGHT_VERSION = "1.63.0"
 # The default filter (browser and tab targets left out) with service workers left out too.
 AUTO_ATTACH = 'session2.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })'
 AUTO_ATTACH_WITHOUT_SERVICE_WORKERS = (
@@ -80,12 +85,27 @@ PATCHES = [
 ]
 
 
-
 def _applied(source, old, new, count):
     return old not in source and source.count(new) == count
 
 
-def is_patched(bundle=BUNDLE):
+class PatchrightMissing(Exception):
+    """This Python has no Patchright, or not the version the fixes are for."""
+
+
+def driver_bundle():
+    """The driver code of the Patchright this Python imports, found without importing it."""
+    spec = importlib.util.find_spec("patchright")
+    if spec is None or spec.origin is None:
+        raise PatchrightMissing(f"this Python has no Patchright: pip install patchright=={PATCHRIGHT_VERSION}")
+    version = importlib.metadata.version("patchright")
+    if version != PATCHRIGHT_VERSION:
+        raise PatchrightMissing(f"these fixes are for Patchright {PATCHRIGHT_VERSION} and this Python has {version}: "
+                                f"pip install patchright=={PATCHRIGHT_VERSION}")
+    return pathlib.Path(spec.origin).parent / "driver" / "package" / "lib" / "coreBundle.js"
+
+
+def is_patched(bundle):
     """True when this Patchright driver carries every fix."""
     source = bundle.read_text()
     return all(_applied(source, old, new, count) for old, new, count in PATCHES)
@@ -108,13 +128,23 @@ def patched(source):
     return source, applied
 
 
-def patch(bundle=BUNDLE):
+def patch(bundle):
     source, applied = patched(bundle.read_text())
     if applied:
         bundle.write_text(source)
     return applied
 
 
+def main():
+    try:
+        bundle = driver_bundle()
+        count = patch(bundle)
+    except (PatchrightMissing, PatchrightChanged) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    print(f"{count} of {len(PATCHES)} fixes applied, the rest already there: {bundle}", file=sys.stderr)
+    return 0
+
+
 if __name__ == "__main__":
-    count = patch()
-    print(f"{count} of {len(PATCHES)} fixes applied, the rest already there: {BUNDLE}", file=sys.stderr)
+    sys.exit(main())

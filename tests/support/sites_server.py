@@ -87,7 +87,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._html(f"<title>A shop</title><body>{CHECK_KINDS[kind]}<p>Welcome to the shop.</p></body>")
             return
         if path == "/" and host.endswith(".test"):
-            self._html(f"<title>{host}</title><h1>Welcome to {host}</h1><p>The front page.</p>")
+            # A site's own search, as a real front page has: callers are told to use it.
+            self._html(f"<title>{host}</title><h1>Welcome to {host}</h1><p>The front page.</p>"
+                       f'<form action="/shop/"><input type="search" name="q" aria-label="Search {host}"></form>')
             return
         if path == "/never":
             # Answers nothing until the server stops: a page that never loads.
