@@ -19,7 +19,7 @@ what is written here.
   browser pool and the box are each behind a small protocol. The product has one
   implementation of each; tests have a fake. No other indirection.
 - **Every lesson has a test.** A number, a wait or a workaround carried over from
-  Stealthbox 1 goes in `docs/lessons.md` with the test that guards it.
+  Stealthbox 1 goes in `docs/lessons/<area>.md` with the test that guards it.
 - **Fail fast.** No silent fallbacks. `try/except` only where the outside world comes in
   (HTTP, the model, the browser, the disk at startup).
 - Full words in names. Imports at the top. Settings and limits live in `config.py` and
@@ -77,7 +77,7 @@ box/                           Dockerfile, compose file, supervisor, fonts
 bin/stealthbox, bin/stealthbox.cmd   host launcher: start, stop, update; forwards the rest
 install.sh, install.ps1
 AGENTS.md                      the one document for bots (also served at /agents.md)
-docs/                          architecture.md, lessons.md, release.md
+docs/                          architecture.md, lessons/<area>.md, release.md
 tests/unit, tests/api, tests/browser, tests/console, tests/cli, tests/box, tests/install
 tests/support/                 fakes and the local test sites
 e2e/, nightly/                 real model, real sites
@@ -177,8 +177,8 @@ never a bare 500 page. Who may call a route is declared in the route table:
 |---|---|---|
 | `GET /v1/health` | none | `{"ok": true}` once the API can take tasks |
 | `GET /v1/status` | token | ready, browser, model key set, console password set, share url, console url, version |
-| `PUT /v1/tasks/{id}` | token | `{"message": "..."}`: create the task and send its first message. `201`, or `200` if it already exists with that message |
-| `POST /v1/tasks/{id}/messages` | device | `{"id": "...", "text": "...", "answers": 7}` |
+| `PUT /v1/tasks/{id}` | device | `{"message": "..."}`: create the task and send its first message; the sender is `caller` for the token and `user` for a device. `201`, or `200` if it already exists with that message. `412` while the model key is not set |
+| `POST /v1/tasks/{id}/messages` | device | `{"id": "...", "text": "...", "answers": 7}`. `412` while the model key is not set |
 | `GET /v1/tasks/{id}?after=12&wait=25` | device | the task; waits up to `wait` seconds (at most 25) for an entry after `after` |
 | `GET /v1/tasks` | device | every task not closed, newest first, without entries |
 | `GET /v1/tasks/{id}/steps?after=0` | device | the steps after a step number |
@@ -191,11 +191,46 @@ never a bare 500 page. Who may call a route is declared in the route table:
 | `POST /v1/links` | token | `{"kind": "key" or "password" or "login", "site": "..."}`: a one-time link, good 15 minutes |
 | `GET /link/{code}`, `POST /link/{code}` | code | the page behind a one-time link, and its form |
 | `GET /v1/logins`, `DELETE /v1/logins/{site}` | device | saved logins: site, username, when; never a password |
-| `POST /v1/share`, `DELETE /v1/share` | token | start or stop the quick tunnel |
-| `POST /v1/smoke`, `GET /v1/smoke/{id}` | token | visit sites and report |
+| `POST /v1/share`, `DELETE /v1/share` | token | start or stop the quick tunnel. Starting is `412` while the console has no password |
+| `POST /v1/smoke`, `GET /v1/smoke/{id}` | token | visit sites and report: `state` and one result per site |
 | `GET /console`, `POST /console/sign-in`, `POST /console/sign-out` | none | the console or its sign-in page |
-| `GET /v1/devices`, `POST /v1/devices/{id}/sign-out`, `POST /v1/password` | device | |
+| `GET /v1/devices`, `POST /v1/devices/{id}/sign-out`, `POST /v1/devices/sign-out-all`, `POST /v1/password` | device | the devices; sign one out; sign every one out, the caller's too; change the password |
 | `GET /agents.md` | none | the document for bots |
+
+**Needs the owner (`412`).** When a request cannot work until the owner does something, the
+answer is `412` with the usual body, and the client exits 4: `PUT /v1/tasks/{id}` and
+`POST /v1/tasks/{id}/messages` without a model key (`"the model key is not set"`, next
+`stealthbox key`; nothing is written to the task's log), and `POST /v1/share` without a
+console password (`"the console has no password yet"`, next `stealthbox password`).
+
+### Shapes
+
+Exact bodies, as the code sends them. Times are seconds, UTC.
+
+```
+GET /v1/status       {"ready": true, "browser": {"ready": true, "browsers": 0, "waiting": 0, "memory": 0.0},
+                      "model_key_set": true, "console_password_set": true, "share_url": null,
+                      "console_url": "http://127.0.0.1:8423/console", "version": "2.0.0.dev0"}
+                     (`browser` is what the pool reports; `share_url` is the tunnel's address while shared;
+                      `console_url` is the link the owner opens: the share's, STEALTHBOX_URL's, else this computer's)
+POST /v1/links       201 {"url": "http://127.0.0.1:8423/link/<code>", "kind": "key", "site": null,
+                          "expires_in_seconds": 900}            (`site` is set for kind `login`)
+GET /v1/logins       {"logins": [{"site": "example.com", "username": "amy@example.com", "when": 1700000000.0}]}
+POST /v1/share       {"url": "https://<name>.trycloudflare.com", "console_url": "https://<name>.trycloudflare.com/console"}
+DELETE /v1/share     {"stopped": true}                         (false when nothing was shared)
+POST /v1/smoke       202 {"id": "<smoke id>"}
+GET /v1/smoke/{id}   {"id": "<smoke id>", "state": "running" | "done",
+                      "results": [{"site": "example.com", "reached": true,
+                                   "screenshot": "<path>" | null, "error": null | "<why>"}]}
+GET /v1/changes      {"changes": 41}
+GET /v1/devices      {"devices": [{"id": "...", "label": "iPhone · Safari", "host": "...", "signed_in": 1700000000.0,
+                                   "expires": 1702592000.0, "current": false}]}
+POST /v1/devices/{id}/sign-out   {"signed_out": 1}
+POST /v1/devices/sign-out-all    {"signed_out": 3}
+POST /v1/password    {"saved": true}                           (every device is signed out; a device caller gets a new cookie in the answer)
+POST /console/sign-in  form `password` (and `task`): 303 to `/console` or `/console#<task>` with the device cookie;
+                       an HTML page with 401 (wrong), 429 (locked out)
+```
 
 Long waits stop at 25 seconds: a Cloudflare tunnel ends a request at 100, and it holds
 server-sent events back, so there is no event stream.
@@ -309,7 +344,7 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
 What decides how the browser looks to a site is carried over exactly, as data and as
 tested code: the persona assembly, the Chrome flags per persona, the fonts, the window
 model, the input timing, GeoIP timezone and locale, WebRTC and TCP handling, the
-Patchright driver patches. `docs/lessons.md` lists each with its test.
+Patchright driver patches. `docs/lessons/<area>.md` lists each with its test.
 
 ## The console
 

@@ -10,7 +10,7 @@ from yarl import URL
 from stealthbox import VERSION
 from stealthbox.api.context import CONTEXT
 from stealthbox.tasks.log import DONE
-from tests.api.conftest import sign_in
+from tests.api.conftest import SMOKE_RESULT, sign_in
 from tests.api.test_task_routes import put
 
 # Health and status
@@ -21,6 +21,7 @@ async def test_health_needs_nothing(api):
 
 
 async def test_status_says_what_is_ready_and_what_is_set_up(api, bearer, data, pool):
+    data.model_key.unlink()
     status = await (await api.get("/v1/status", headers=bearer)).json()
     assert status == {"ready": True, "browser": {"ready": True, "browsers": 0, "waiting": 0, "memory": 0.0},
                       "model_key_set": False, "console_password_set": False, "share_url": None,
@@ -60,7 +61,7 @@ async def test_smoke_starts_and_reports(api, bearer, smoke):
     assert response.status == 202 and await response.json() == {"id": "smoke-1"}
     assert smoke.started == [["example.com", "shop.example.org"]]
     report = await api.get("/v1/smoke/smoke-1", headers=bearer)
-    assert await report.json() == {"id": "smoke-1", "report": {"status": "done", "passed": 1, "total": 1}}
+    assert await report.json() == {"id": "smoke-1", "state": "done", "results": [SMOKE_RESULT]}
 
 
 async def test_smoke_with_no_body_uses_the_default_sites(api, bearer, smoke):

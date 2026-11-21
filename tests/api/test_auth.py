@@ -267,6 +267,16 @@ async def test_one_device_can_be_signed_out_and_the_others_stay(api):
     assert response.status == 404 and (await response.json()).keys() == {"error", "next"}
 
 
+async def test_sign_out_all_signs_every_device_out_including_the_callers(api, bearer):
+    phone = await sign_in(api, user_agent=IPHONE)
+    laptop = await sign_in(api)
+    response = await api.post("/v1/devices/sign-out-all", headers=laptop)
+    assert (response.status, await response.json()) == (200, {"signed_out": 2})
+    assert (await api.get("/v1/tasks", headers=phone)).status == 401
+    assert (await api.get("/v1/tasks", headers=laptop)).status == 401
+    assert (await (await api.post("/v1/devices/sign-out-all", headers=bearer)).json()) == {"signed_out": 0}
+
+
 async def test_signing_out_clears_this_device_only(api):
     mine = await sign_in(api)
     other = await sign_in(api)

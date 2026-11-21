@@ -80,6 +80,10 @@ async def sign_out_device(request: web.Request) -> web.Response:
     return reply({"signed_out": 1})
 
 
+async def sign_out_all_devices(request: web.Request) -> web.Response:
+    return reply({"signed_out": context_of(request).devices.sign_out_everyone()})
+
+
 async def change_password(request: web.Request) -> web.Response:
     context = context_of(request)
     body = await read_object(request)

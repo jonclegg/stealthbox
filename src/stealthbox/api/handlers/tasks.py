@@ -37,6 +37,12 @@ def accepted_reply(context: Context, task_id: str, accepted: Accepted) -> web.Re
     return reply(view(task_id, accepted.state), 201 if accepted.new else 200)
 
 
+def require_model_key(context: Context) -> None:
+    """A task needs the model, and only the owner can supply its key: refuse before anything is logged."""
+    if not context.data.model_key.exists():
+        raise ApiError(412, "the model key is not set", "stealthbox key")
+
+
 def check_id(value: str, what: str) -> str:
     if not TASK_ID.match(value):
         raise ApiError(400, f"a {what} id is 6 to 64 letters, digits, - or _", None)
@@ -47,7 +53,8 @@ async def create_task(request: web.Request) -> web.Response:
     context = context_of(request)
     task_id = check_id(request.match_info["id"], "task")
     text = text_field(await read_object(request), "message")
-    return accepted_reply(context, task_id, context.store.create(task_id, text, CALLER))
+    require_model_key(context)
+    return accepted_reply(context, task_id, context.store.create(task_id, text, sender_of(request)))
 
 
 async def send_message(request: web.Request) -> web.Response:
@@ -58,6 +65,7 @@ async def send_message(request: web.Request) -> web.Response:
     answers = body.get("answers")
     if answers is not None and (type(answers) is not int or answers < 1):
         raise ApiError(400, '"answers" is the number of the question entry, such as 7', None)
+    require_model_key(context)
     accepted = context.store.message(task_id, message_id, text_field(body, "text"), sender_of(request), answers)
     return accepted_reply(context, task_id, accepted)
 

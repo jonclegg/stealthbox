@@ -15,7 +15,7 @@ from stealthbox.api.app import create_app
 from stealthbox.api.context import CONTEXT
 from stealthbox.api.openrouter import KeyRejected
 from stealthbox.config import Config
-from stealthbox.data import Data
+from stealthbox.data import Data, write_private
 from stealthbox.share import Share
 from stealthbox.tasks.store import TaskStore
 from tests.support.fake_pool import FakePool
@@ -50,6 +50,10 @@ class FakeLogins:
         return self.saved.pop(site, None) is not None
 
 
+SMOKE_RESULT = {"site": "example.com", "reached": True, "screenshot": "/data/smoke/smoke-1/example.com.jpg",
+                "error": None}
+
+
 class FakeSmoke:
     def __init__(self):
         self.started: list[list[str]] = []
@@ -59,7 +63,7 @@ class FakeSmoke:
         return f"smoke-{len(self.started)}"
 
     def get(self, smoke_id: str) -> dict | None:
-        return {"status": "done", "passed": 1, "total": 1} if smoke_id == "smoke-1" else None
+        return {"state": "done", "results": [SMOKE_RESULT]} if smoke_id == "smoke-1" else None
 
 
 @dataclass
@@ -145,6 +149,8 @@ def agents_document(tmp_path):
 
 @pytest.fixture
 async def api(config, data, store, pool, share, logins, smoke, key_checks, agents_document, clock, aiohttp_client):
+    # The model key is what the owner sets up first; tests that need it missing delete the file.
+    write_private(data.model_key, b"sk-or-v1-test\n")
     app = create_app(config, data, store, pool, share, logins, smoke, validate_key=key_checks,
                      agents_document=agents_document, clock=clock)
     client: TestClient = await aiohttp_client(TestServer(app))
@@ -155,6 +161,12 @@ async def api(config, data, store, pool, share, logins, smoke, key_checks, agent
 @pytest.fixture
 def bearer(api):
     return {"Authorization": f"Bearer {api.token}"}
+
+
+@pytest.fixture
+def password_set(api):
+    """The owner has chosen a console password (needed before the console can be shared)."""
+    api.app[CONTEXT].password.set(PASSWORD)
 
 
 @pytest.fixture

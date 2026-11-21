@@ -11,6 +11,8 @@ from stealthbox.api.context import CONTEXT
 from stealthbox.share import Share
 from tests.api.conftest import SHARE_ADDRESS, fake_cloudflared, sign_in
 
+pytestmark = pytest.mark.usefixtures("password_set")
+
 
 def arguments_of(share: Share) -> list[str]:
     path = f"{share.command[0]}.arguments"
@@ -133,3 +135,11 @@ async def test_stopping_twice_is_harmless(config, tmp_path, started):
         await share.start()
         assert await share.stop() is True
     assert await share.stop() is False
+
+
+async def test_sharing_without_a_console_password_is_412_and_starts_nothing(api, bearer, share, data):
+    data.console_password.unlink()
+    response = await api.post("/v1/share", headers=bearer)
+    assert response.status == 412
+    assert await response.json() == {"error": "the console has no password yet", "next": "stealthbox password"}
+    assert share.process is None and arguments_of(share) == []

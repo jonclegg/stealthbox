@@ -388,3 +388,44 @@ async def test_an_encoded_slash_reaches_the_handler_as_a_slash(api, bearer, devi
     await put(api, bearer)
     await api.get(URL("/v1/tasks/task-one/files/..%2F..%2Fapi-token", encoded=True), headers=device)
     assert seen == ["../../api-token"]
+
+
+# The model key comes first
+
+NO_KEY = {"error": "the model key is not set", "next": "stealthbox key"}
+
+
+async def test_a_new_task_without_a_model_key_is_412_and_writes_nothing(api, bearer, data, pool):
+    data.model_key.unlink()
+    response = await put(api, bearer, status=412)
+    assert await response.json() == NO_KEY
+    assert not data.task("task-one").exists()
+    assert (await (await api.get("/v1/tasks", headers=bearer)).json())["tasks"] == []
+    assert pool.runs("task-one") == []
+
+
+async def test_a_message_without_a_model_key_is_412_and_adds_no_entry(api, bearer, data, pool):
+    await put(api, bearer, status=201)
+    pool.started("task-one")
+    pool.finish("task-one", "ok")
+    before = (await (await api.get("/v1/tasks/task-one", headers=bearer)).json())["seq"]
+    data.model_key.unlink()
+    response = await post_message(api, bearer, text="again")
+    assert (response.status, await response.json()) == (412, NO_KEY)
+    assert (await (await api.get("/v1/tasks/task-one", headers=bearer)).json())["seq"] == before
+    assert pool.runs("task-one") == [2]
+
+
+# A console device may start a task
+
+async def test_a_device_may_create_a_task_and_is_the_user(api, device, bearer, pool):
+    response = await api.put("/v1/tasks/task-one", json={"message": "Find the price"}, headers=device)
+    assert response.status == 201
+    entries = (await (await api.get("/v1/tasks/task-one", headers=bearer)).json())["entries"]
+    assert [(entry["kind"], entry["from"]) for entry in entries] == [("created", USER), ("message", USER)]
+
+
+async def test_the_token_creates_tasks_as_the_caller(api, bearer):
+    await put(api, bearer, status=201)
+    entries = (await (await api.get("/v1/tasks/task-one", headers=bearer)).json())["entries"]
+    assert [entry["from"] for entry in entries] == [CALLER, CALLER]

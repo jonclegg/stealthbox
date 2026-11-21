@@ -66,7 +66,7 @@ async def test_the_console_cannot_make_links(api, device):
 
 
 async def test_links_are_made_from_the_owners_address_else_the_share_else_this_computer(
-        api, bearer, config, data, store, pool, share, logins, smoke, key_checks, agents_document, clock,
+        api, password_set, bearer, config, data, store, pool, share, logins, smoke, key_checks, agents_document, clock,
         aiohttp_client):
     assert (await make(api, bearer, PASSWORD))["url"].startswith("http://127.0.0.1:8423/link/")
     assert (await api.post("/v1/share", headers=bearer)).status == 200
@@ -107,6 +107,7 @@ async def test_a_good_key_is_checked_saved_privately_and_the_page_says_go_back_t
 
 
 async def test_a_key_openrouter_refuses_is_not_saved_and_the_link_still_works(api, bearer, data, key_checks):
+    data.model_key.unlink()
     path = path_of(await make(api, bearer, KEY))
     response = await api.post(path, data={"key": "bad-key"})
     assert response.status == 400 and "OpenRouter does not recognise that key." in await response.text()
@@ -121,7 +122,8 @@ async def test_an_empty_key_is_asked_for_again(api, bearer, data):
     assert response.status == 400 and "Paste the OpenRouter key." in await response.text()
 
 
-async def test_the_key_page_opens_only_on_this_computer_or_through_the_links_own_address(api, bearer, share):
+async def test_the_key_page_opens_only_on_this_computer_or_through_the_links_own_address(
+        api, password_set, bearer, share):
     path = path_of(await make(api, bearer, KEY))
     for host in ("127.0.0.1:8423", "localhost:8423", "[::1]:8423"):
         assert (await api.get(path, headers={"Host": host})).status == 200, host

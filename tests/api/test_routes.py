@@ -15,7 +15,7 @@ from tests.api.conftest import sign_in
 DOCUMENTED = {
     ("GET", "/v1/health", "none"),
     ("GET", "/v1/status", "token"),
-    ("PUT", "/v1/tasks/{id}", "token"),
+    ("PUT", "/v1/tasks/{id}", "device"),
     ("POST", "/v1/tasks/{id}/messages", "device"),
     ("GET", "/v1/tasks/{id}", "device"),
     ("GET", "/v1/tasks", "device"),
@@ -41,6 +41,7 @@ DOCUMENTED = {
     ("POST", "/console/sign-in", "none"),
     ("POST", "/console/sign-out", "none"),
     ("GET", "/v1/devices", "device"),
+    ("POST", "/v1/devices/sign-out-all", "device"),
     ("POST", "/v1/devices/{id}/sign-out", "device"),
     ("POST", "/v1/password", "device"),
     ("GET", "/agents.md", "none"),

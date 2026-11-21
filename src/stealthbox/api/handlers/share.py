@@ -6,11 +6,15 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from stealthbox.api.http import context_of, reply
+from stealthbox.api.http import ApiError, context_of, reply
 
 
 async def start_share(request: web.Request) -> web.Response:
-    address = await context_of(request).share.start()
+    context = context_of(request)
+    # The link would open the console to anyone who finds it, so it waits for a password.
+    if not context.password.is_set():
+        raise ApiError(412, "the console has no password yet", "stealthbox password")
+    address = await context.share.start()
     return reply({"url": address, "console_url": f"{address}/console"})
 
 

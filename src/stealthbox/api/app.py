@@ -51,7 +51,7 @@ class Route:
 ROUTES = (
     Route("GET", "/v1/health", NONE, status.health),
     Route("GET", "/v1/status", BY_TOKEN, status.status),
-    Route("PUT", "/v1/tasks/{id}", BY_TOKEN, tasks.create_task),
+    Route("PUT", "/v1/tasks/{id}", BY_DEVICE, tasks.create_task),
     Route("POST", "/v1/tasks/{id}/messages", BY_DEVICE, tasks.send_message),
     Route("GET", "/v1/tasks/{id}", BY_DEVICE, tasks.get_task),
     Route("GET", "/v1/tasks", BY_DEVICE, tasks.list_tasks),
@@ -78,6 +78,7 @@ ROUTES = (
     Route("POST", "/console/sign-out", NONE, console.sign_out),
     Route("GET", "/console/{path:.+}", NONE, console.static_file),
     Route("GET", "/v1/devices", BY_DEVICE, console.list_devices),
+    Route("POST", "/v1/devices/sign-out-all", BY_DEVICE, console.sign_out_all_devices),
     Route("POST", "/v1/devices/{id}/sign-out", BY_DEVICE, console.sign_out_device),
     Route("POST", "/v1/password", BY_DEVICE, console.change_password),
     Route("GET", "/agents.md", NONE, status.agents_document),
