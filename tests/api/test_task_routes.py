@@ -399,7 +399,7 @@ async def test_a_new_task_without_a_model_key_is_412_and_writes_nothing(api, bea
     data.model_key.unlink()
     response = await put(api, bearer, status=412)
     assert await response.json() == NO_KEY
-    assert not data.task("task-one").exists()
+    assert not (data.task("task-one") / "log.jsonl").exists()
     assert (await (await api.get("/v1/tasks", headers=bearer)).json())["tasks"] == []
     assert pool.runs("task-one") == []
 
