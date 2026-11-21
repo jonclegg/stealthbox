@@ -7,12 +7,13 @@ import io
 import json
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from stealthbox.box import browsers as browsers_module, launcher
+from stealthbox.box import browsers as browsers_module, chrome, launcher
 from stealthbox.box.browsers import BrowserError, Launcher
 from stealthbox.box.displays import Display
 from stealthbox.box.egress import Egress
@@ -204,3 +205,24 @@ def test_ports_are_taken_upward_from_5100_skipping_busy_ones(tmp_path):
         except OSError:
             pass  # something here already holds it, which is as good
         assert found.allocate_port() > browsers_module.BASE_CDP_PORT
+
+
+def test_openbox_configs_written_at_once_from_threads_are_each_whole(tmp_path):
+    """Task browsers opening together each write the one rc.xml, from threads of one process."""
+    path = tmp_path / "openbox" / "rc.xml"
+    contents = [f"<config>{number}</config>" * 2000 for number in range(8)]
+    failures = []
+
+    def write(content):
+        try:
+            for _ in range(20):
+                chrome.write_atomically(path, content)
+        except OSError as error:
+            failures.append(error)
+    threads = [threading.Thread(target=write, args=(content,)) for content in contents]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert failures == [] and path.read_text() in contents
+    assert [file.name for file in path.parent.iterdir()] == ["rc.xml"]

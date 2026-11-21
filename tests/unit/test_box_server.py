@@ -241,6 +241,14 @@ async def test_the_task_browser_limit_is_kept(aiohttp_client, box_config, fake_d
     assert full.status == 503 and "close one" in (await full.json())["error"]
 
 
+async def test_the_task_browser_limit_is_kept_when_two_open_at_once(aiohttp_client, box_config, fake_displays):
+    config = BoxConfig(**{**box_config.__dict__, "task_browsers": 1})
+    box = await make_box(aiohttp_client, config)
+    answers = await asyncio.gather(*(box.client.post(f"/sessions/s_{name}/open") for name in ("one", "two")))
+    assert sorted(answer.status for answer in answers) == [200, 503]
+    assert len([key for key in box.browsers.browsers if key != MAIN]) == 1
+
+
 async def test_a_task_browser_keeps_its_egress(aiohttp_client, box_config, fake_displays):
     box = await make_box(aiohttp_client, box_config, proxy="http://user:pass@proxy.example:8080")
     assert box.launcher.launches[0]["egress"] == "proxy"

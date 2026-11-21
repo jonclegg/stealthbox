@@ -25,14 +25,16 @@ DROPPED_HEADERS = (b"proxy-authorization:", b"proxy-connection:", b"connection:"
 
 
 def redact_proxy_url(proxy_url: str | None) -> str | None:
-    """The proxy URL with its password replaced, for logs and status output."""
+    """The proxy URL with its password replaced, for logs and status output; a login that
+    is only a token, in the username's place, is replaced whole."""
     if proxy_url is None:
         return None
     parsed = urlparse(proxy_url)
-    if parsed.password is None:
+    if parsed.username is None and parsed.password is None:
         return proxy_url
     netloc = parsed.netloc.rsplit("@", 1)[1]
-    return parsed._replace(netloc=f"{parsed.username}:***@{netloc}").geturl()
+    shown = "***" if parsed.password is None else f"{parsed.username}:***"
+    return parsed._replace(netloc=f"{shown}@{netloc}").geturl()
 
 
 class ProxyRelay:

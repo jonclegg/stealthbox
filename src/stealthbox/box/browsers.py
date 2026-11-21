@@ -321,6 +321,9 @@ class Browsers:
         # Display numbers of task browsers, taken from the moment one is chosen: two
         # browsers opening at once both chose :100 while neither had started yet.
         self._displays: set[int] = set()
+        # Task browsers between the check of the limit and running: two opens of different
+        # keys at once both passed the limit while neither was running yet.
+        self._starting: set[str] = set()
 
     def _lock(self, key: str) -> asyncio.Lock:
         return self._locks.setdefault(key, asyncio.Lock())
@@ -379,32 +382,40 @@ class Browsers:
             if browser is not None:
                 await self._discard(key)
             running = [item for item in self.browsers.values() if item.is_task and item.running]
-            if len(running) >= self.config.task_browsers:
-                raise BrowserError(f"{len(running)} task browsers are open, the most there may be; "
-                                   "close one with POST /sessions/<key>/close", 503)
-            profile = self.config.browsers_dir / key
-            await asyncio.to_thread(copy_profile, main.profile, profile)
-            number = displays.lowest_free(self._displays)
-            self._displays.add(number)
+            if len(running) + len(self._starting) >= self.config.task_browsers:
+                raise BrowserError(f"{len(running) + len(self._starting)} task browsers are open, the most there "
+                                   "may be; close one with POST /sessions/<key>/close", 503)
+            self._starting.add(key)
             try:
-                display = await asyncio.to_thread(displays.start, number, self.config.display_size,
-                                                  self.launcher.on_gpu(), self.config.display_start_seconds,
-                                                  self.config.screens_dir)
-            except BaseException:
-                self._displays.discard(number)
-                await asyncio.to_thread(remove_tree, profile)
-                raise
-            try:
-                # Launched as the main browser was, so both present the same machine.
-                browser = await self.launcher.launch(key, main.seed, profile, display, egress)
-            except BaseException:
-                await asyncio.to_thread(displays.stop, display)
-                self._displays.discard(number)
-                await asyncio.to_thread(remove_tree, profile)
-                raise
-            self.browsers[key] = browser
-            self.save()
-            return browser
+                return await self._start_task(key, main, egress)
+            finally:
+                self._starting.discard(key)
+
+    async def _start_task(self, key: str, main: Browser, egress: str) -> Browser:
+        """A new task browser: a copy of the main profile, a display of its own, the launch."""
+        profile = self.config.browsers_dir / key
+        await asyncio.to_thread(copy_profile, main.profile, profile)
+        number = displays.lowest_free(self._displays)
+        self._displays.add(number)
+        try:
+            display = await asyncio.to_thread(displays.start, number, self.config.display_size,
+                                              self.launcher.on_gpu(), self.config.display_start_seconds,
+                                              self.config.screens_dir)
+        except BaseException:
+            self._displays.discard(number)
+            await asyncio.to_thread(remove_tree, profile)
+            raise
+        try:
+            # Launched as the main browser was, so both present the same machine.
+            browser = await self.launcher.launch(key, main.seed, profile, display, egress)
+        except BaseException:
+            await asyncio.to_thread(displays.stop, display)
+            self._displays.discard(number)
+            await asyncio.to_thread(remove_tree, profile)
+            raise
+        self.browsers[key] = browser
+        self.save()
+        return browser
 
     async def close(self, key: str) -> bool:
         """Close a task's browser and delete its profile copy; whether one was open."""

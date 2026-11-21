@@ -28,6 +28,8 @@ class TestRedactProxyUrl:
 
     def test_without_password_unchanged(self):
         assert redact_proxy_url("http://host:8080") == "http://host:8080"
+        # A login that is only a token, in the username's place, is a secret all the same.
+        assert redact_proxy_url("http://tok3n-abc@host:8080") == "http://***@host:8080"
         assert redact_proxy_url(None) is None
 
 

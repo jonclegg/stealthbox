@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -234,6 +235,10 @@ def write_atomically(path: Path, content: str) -> None:
     """Every display's openbox reads the one rc.xml, and task browsers start at the same
     time: written whole, so none reads it half-written."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(f"{path.name}.{os.getpid()}")
-    partial.write_text(content)
+    # A name of its own for each write: the launches are threads of one process, so a name
+    # made from the process id was shared, and one write replaced another's half-written file.
+    descriptor, partial = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write(content)
+    os.chmod(partial, 0o644)
     os.replace(partial, path)
