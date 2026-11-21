@@ -49,6 +49,21 @@ The launcher (`bin/stealthbox`, `bin/stealthbox.ps1`), the installers (`install.
 | Piped from curl it reads no more of its own script | A child that reads standard input would eat the rest of a piped script | `test_piped_from_curl_it_runs_to_the_end_without_a_file` |
 | Homebrew is looked for outside the PATH | A shell that did not read the owner's profile has no `brew` | `test_a_mac_with_consent_and_no_homebrew_opens_the_download_page_and_asks_the_owner` |
 
+## On a clean machine
+
+`tests/install/on-a-clean-machine/run.sh` installs the last commit, as a release tarball, on a
+fresh Debian 13 machine (a privileged container with its own Docker engine). First run
+2026-11-21 on the a cloud host test host, `--without-key`, the box image from a `docker save`: the whole
+conversation passed (installer 85 s to a running box, then status, awkward arguments, the
+password link, smoke with the screenshot opened as the tester, share and unshare through a real
+tunnel, update keeping `box/.env`, stop and start; 7 min 50 s with building the machine).
+
+| Rule | Why | Test |
+|---|---|---|
+| The machine and its image are `sb2-clean-machine` and `stealthbox2:clean-machine`; it publishes no ports, never mounts the host's Docker socket, and mounts one fresh folder under `TMPDIR`, which holds the source, the secrets, the scripts and the engine's image store; that store is removed from inside a container at the end | Test hosts run other containers; the machine is privileged | `run.sh` itself (by hand on a container host) |
+| The engine's image store is a folder on the host's disk (`dockerd --data-root /test/engine`) | In the container's own layer it would be an overlay on an overlay, which the engine cannot use | `run.sh` (by hand) |
+| A saved box image is tagged `stealthbox2:local` after loading | An install without a release runs that tag, and would otherwise try to build it, which needs the private release files | `conversation.sh` (by hand) |
+
 ## Windows (read as text, never run here)
 
 | Rule | Why | Test |
