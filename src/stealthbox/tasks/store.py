@@ -10,23 +10,12 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 
 from stealthbox.data import Data
 from stealthbox.tasks.log import (
     CALLER, CANCELLED, FAILED, INTERRUPTED, STEALTHBOX, STOPPED, SYSTEM, TASK_ID, USER, WAITING, WORKING,
-    State, TaskLog,
+    State, StepsFile, TaskLog,
 )
-
-
-STEPS_FILE = "steps.jsonl"
-
-
-def steps_on_disk(path: Path) -> int:
-    """The whole steps in a task's steps file; a last line with no newline is still being written."""
-    if not path.exists():
-        return 0
-    return path.read_bytes().count(b"\n")
 
 
 class NoSuchTask(Exception):
@@ -66,7 +55,7 @@ class TaskStore:
                 if not log.entries:
                     continue
                 self.logs[folder.name] = log
-                self.steps[folder.name] = steps_on_disk(folder / STEPS_FILE)
+                self.steps[folder.name] = StepsFile(folder).recover()
                 state = log.state()
                 for message in ([state.running] if state.running is not None else []) + list(state.queued):
                     self._append(folder.name, "result", SYSTEM, message=message, outcome=FAILED, why=INTERRUPTED,

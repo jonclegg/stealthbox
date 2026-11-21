@@ -16,6 +16,7 @@ from pathlib import Path
 from stealthbox.data import append_private_line
 
 TASK_ID = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+STEPS_FILE = "steps.jsonl"
 
 CALLER, USER, STEALTHBOX, SYSTEM = "caller", "user", "stealthbox", "system"
 
@@ -147,21 +148,50 @@ def view(task_id: str, state: State, steps: int, entries: list[dict] | None = No
     return task
 
 
+def whole_lines(path: Path, repair: bool) -> list[str]:
+    """The whole lines of an append-only JSON-lines file; a last line with no newline is
+    still being written. With `repair` (at a start, when nothing writes), a crash's torn
+    last line is cut off, so the next line starts on a line of its own."""
+    if not path.exists():
+        return []
+    content = path.read_bytes()
+    whole = content[:content.rfind(b"\n") + 1]
+    if repair and whole != content:
+        with open(path, "r+b") as handle:
+            handle.truncate(len(whole))
+    return [line for line in whole.decode().split("\n") if line]
+
+
+class StepsFile:
+    """A task's steps (<task>/steps.jsonl): a run appends one line a step, synced, and the
+    API reads them. The one reader and writer of the file, so all agree on a step being
+    written and on a torn one."""
+
+    def __init__(self, folder: Path):
+        self.path = Path(folder) / STEPS_FILE
+
+    def append(self, step: dict) -> None:
+        append_private_line(self.path, json.dumps(step, ensure_ascii=False))
+
+    def count(self) -> int:
+        return len(whole_lines(self.path, repair=False))
+
+    def read(self, after: int) -> list[dict]:
+        """The whole steps after the first `after`."""
+        return [json.loads(line) for line in whole_lines(self.path, repair=False)[after:]]
+
+    def recover(self) -> int:
+        """At a start: cut off a step a crash tore, and count the whole ones."""
+        return len(whole_lines(self.path, repair=True))
+
+
 class TaskLog:
     """One task's entries, in memory and on disk."""
 
     def __init__(self, path: Path):
         self.path = Path(path)
-        self.entries: list[dict] = []
-        if self.path.exists():
-            content = self.path.read_bytes()
-            whole = content[:content.rfind(b"\n") + 1]
-            if whole != content:
-                # A crash cut the last line short. It was never answered for, so it goes,
-                # and the next entry starts on a line of its own.
-                with open(self.path, "r+b") as handle:
-                    handle.truncate(len(whole))
-            self.entries = [json.loads(line) for line in whole.decode().split("\n") if line]
+        # A crash cut the last line short: it was never answered for, so it goes.
+        self.entries = [json.loads(line) for line in whole_lines(self.path, repair=True)]
 
     def append(self, kind: str, sender: str, time: float, **fields) -> dict:
         if sender not in SENDERS[kind]:

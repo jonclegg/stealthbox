@@ -8,7 +8,8 @@ import os
 import pytest
 from yarl import URL
 
-from stealthbox.tasks.log import CALLER, USER
+from stealthbox.tasks.log import CALLER, USER, StepsFile
+from stealthbox.tasks.store import TaskStore
 
 
 async def put(api, bearer, task_id="task-one", message="Find the price", status=None):
@@ -349,6 +350,20 @@ async def test_a_step_still_being_written_is_left_for_the_next_read(api, bearer,
     (data.task("task-one") / "steps.jsonl").write_text('{"action": "one"}\n{"action": "tw')
     steps = (await (await api.get("/v1/tasks/task-one/steps", headers=device)).json())["steps"]
     assert steps == [{"action": "one"}]
+
+
+async def test_a_step_torn_by_a_crash_is_cut_off_at_the_restart_and_the_next_step_reads(api, bearer, device, data):
+    """A crash mid-write left half a line: the next step written after the restart must start
+    a line of its own, or the steps can never be read again."""
+    await put(api, bearer)
+    path = data.task("task-one") / "steps.jsonl"
+    path.write_text('{"number": 1}\n{"number": 2, "act')
+    restarted = TaskStore(data)
+    restarted.recover()
+    assert restarted.steps_of("task-one") == 1
+    StepsFile(data.task("task-one")).append({"number": 2})
+    steps = (await (await api.get("/v1/tasks/task-one/steps", headers=device)).json())["steps"]
+    assert steps == [{"number": 1}, {"number": 2}]
 
 
 async def test_a_task_with_no_steps_yet_has_an_empty_list(api, bearer, device):

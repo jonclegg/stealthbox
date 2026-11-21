@@ -6,8 +6,6 @@ entry goes to disk and is synced, and the loop must keep answering everyone else
 from __future__ import annotations
 
 import asyncio
-import json
-from pathlib import Path
 from urllib.parse import quote
 
 from aiohttp import web
@@ -25,8 +23,8 @@ from stealthbox.api.http import (
     reply,
     text_field,
 )
-from stealthbox.tasks.log import CALLER, TASK_ID, USER, State, view
-from stealthbox.tasks.store import STEPS_FILE, Accepted
+from stealthbox.tasks.log import CALLER, TASK_ID, USER, State, StepsFile, view
+from stealthbox.tasks.store import Accepted
 
 
 def sender_of(request: web.Request) -> str:
@@ -153,21 +151,12 @@ async def get_changes(request: web.Request) -> web.Response:
     return reply({"changes": changes})
 
 
-def read_steps(path: Path, after: int) -> list[dict]:
-    if not path.exists():
-        return []
-    content = path.read_bytes()
-    # The agent may be halfway through writing a step; it is read once it is whole.
-    whole = content[:content.rfind(b"\n") + 1]
-    return [json.loads(line) for line in whole.decode().split("\n")[after:] if line]
-
-
 async def get_steps(request: web.Request) -> web.Response:
     context = context_of(request)
     task_id = request.match_info["id"]
     await asyncio.to_thread(context.store.state, task_id)
     after = int(number_query(request, "after", 0, whole=True))
-    steps = await asyncio.to_thread(read_steps, context.data.task(task_id) / STEPS_FILE, after)
+    steps = await asyncio.to_thread(StepsFile(context.data.task(task_id)).read, after)
     return reply({"steps": steps})
 
 

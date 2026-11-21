@@ -8,7 +8,6 @@ model (one message, no history), act, record the step.
 from __future__ import annotations
 
 import dataclasses
-import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -31,9 +30,8 @@ from stealthbox.agent.types import (
     Outcome, Screenshot, Step, Surface, SurfaceError,
 )
 from stealthbox.config import Config
-from stealthbox.data import append_private_line
 from stealthbox.logins import Logins
-from stealthbox.tasks.log import BROWSER, COST_CAP, MODEL, REPORTED, STEP_CAP, STUCK
+from stealthbox.tasks.log import BROWSER, COST_CAP, MODEL, REPORTED, STEP_CAP, STUCK, StepsFile
 
 # How a reply's status ends the message.
 ENDINGS = {"done": (DONE, None), "needs_user": (ASK_USER, None), "needs_input": (ASK_CALLER, None),
@@ -119,7 +117,7 @@ def _steps(run: Run) -> Outcome:
     job = run.job
     screens = Screens()
     notices: list[str] = []
-    first = _steps_on_disk(job.folder) + 1
+    first = StepsFile(job.folder).count() + 1
     troubles = 0
     for index in range(job.config.step_cap):
         if job.controls.paused:
@@ -152,11 +150,6 @@ def _steps(run: Run) -> Outcome:
         if ending is not None:
             return ending
     return _outcome(run, FAILED, f"I stopped after {job.config.step_cap} steps, the most one message gets.", STEP_CAP)
-
-
-def _steps_on_disk(folder: Path) -> int:
-    path = folder / "steps.jsonl"
-    return len(path.read_text().splitlines()) if path.exists() else 0
 
 
 def _first_line(error: Exception) -> str:
@@ -245,7 +238,7 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
                     action=taken.action or "", did=did, reason=decision.reason if decision else "",
                     model=model_name, cost_usd=cost, seconds=seconds, shot=shot_name, message=job.message_seq,
                     x=taken.x, y=taken.y, text=taken.text, thinking=thinking[:THINKING_CHARACTERS])
-        append_private_line(job.folder / "steps.jsonl", json.dumps(dataclasses.asdict(step), ensure_ascii=False))
+        StepsFile(job.folder).append(dataclasses.asdict(step))
         job.on_step(step)
 
     model_started = time.time()
