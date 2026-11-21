@@ -235,8 +235,18 @@ def test_a_failed_engine_install_is_a_failure_with_its_output(published):
     assert "Unable to locate package" in outcome.json()["error"]
 
 
-def test_docker_installed_but_not_usable_without_consent_gives_the_owner_the_commands(published):
-    published.script(docker={"info": {"exit": 1, "stderr": "permission denied while trying to connect"}})
+# How each Docker says its daemon is not running: before 29, and 29's (a clean Debian 13
+# machine, 2026-11-21, which the installer took for an unknown failure and exited 1).
+DAEMON_NOT_RUNNING = [
+    "Cannot connect to the Docker daemon. Is the docker daemon running?",
+    "Server:\nfailed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and "
+    "if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory",
+]
+
+
+@pytest.mark.parametrize("message", ["permission denied while trying to connect", *DAEMON_NOT_RUNNING])
+def test_docker_installed_but_not_usable_without_consent_gives_the_owner_the_commands(published, message):
+    published.script(docker={"info": {"exit": 1, "stderr": message}})
     outcome = published.installer("--json")
     assert outcome.code == 4 and outcome.needs_line() == "user"
     next_step = outcome.json()["next"]
@@ -244,9 +254,9 @@ def test_docker_installed_but_not_usable_without_consent_gives_the_owner_the_com
     assert published.snapshot() == []
 
 
-def test_docker_not_running_with_consent_starts_it(published):
-    published.script(docker={"info": {"answers": [
-        {"exit": 1, "stderr": "Cannot connect to the Docker daemon. Is the docker daemon running?"}, {"exit": 0}]}})
+@pytest.mark.parametrize("message", DAEMON_NOT_RUNNING)
+def test_docker_not_running_with_consent_starts_it(published, message):
+    published.script(docker={"info": {"answers": [{"exit": 1, "stderr": message}, {"exit": 0}]}})
     outcome = published.installer("--json", extra_environment={"STEALTHBOX_INSTALL_DOCKER": "yes"})
     assert installer_ran_well(outcome)["state"] == "ready"
     assert [call["argv"][:3] for call in published.calls("sudo") if call["argv"][0] == "systemctl"] == [

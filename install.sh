@@ -410,11 +410,13 @@ ensure_linux_engine() {
   progress "Container engine: Docker Engine."
 }
 
-# docker is installed but this user cannot reach its daemon.
+# docker is installed but this user cannot reach its daemon. Docker 29 says a daemon that is not
+# running "failed to connect to the docker API ... no such file or directory"; older ones
+# "Cannot connect to the Docker daemon".
 make_linux_docker_usable() {
   message=$(tail -n 3 "$ENGINE_LOG")
   case "$message" in
-    *"permission denied"*|*"Cannot connect"*|*"Is the docker daemon running"*|*"No such file"*) ;;
+    *"permission denied"*|*"Cannot connect"*|*"Is the docker daemon running"*|*"No such file"*|*"no such file"*|*"failed to connect to the docker API"*) ;;
     *) fail "docker info failed: $message" "Fix Docker so docker info works for this user, then run the installer again." ;;
   esac
   commands="sudo systemctl enable --now docker  then: sudo usermod -aG docker \"\$USER\"  then log out and back in"
