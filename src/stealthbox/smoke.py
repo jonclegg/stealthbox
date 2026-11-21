@@ -30,8 +30,6 @@ logger = logging.getLogger("stealthbox.smoke")
 
 CHALLENGE_MESSAGE = ("A bot check is blocking this page. Work it so the real page loads, then reply done. "
                      "Do not navigate anywhere else.")
-# A front page's own scripts settling, and a check that shows a moment after the load.
-SETTLE_SECONDS = (3.0, 4.5)
 
 
 def smoke_key(smoke_id: str) -> str:
@@ -94,7 +92,7 @@ class Smoke:
             browser.surface.use(page)
             page.bring_to_front()
             page.goto(f"https://{site}/", wait_until="domcontentloaded", timeout=config.load_seconds * 1000)
-            page.wait_for_timeout(random.uniform(*SETTLE_SECONDS) * config.pause_scale * 1000)
+            page.wait_for_timeout(random.uniform(*config.smoke_settle_seconds) * config.pause_scale * 1000)
             blocks = scan(page, config).blocks
             if blocks and services.data.model_key.exists():
                 job = Job(task_id=f"smoke-{smoke_id}", message=CHALLENGE_MESSAGE, sender=CALLER, message_seq=0,

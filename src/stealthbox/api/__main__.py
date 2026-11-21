@@ -41,8 +41,7 @@ def assemble(config: Config, data: Data, *, model: Model, surfaces: Callable[[Bo
         logger.info("Task %s was cut off by the restart: its run ends as failed (interrupted)", task_id)
     share = Share(config)
     logins = Logins(data)
-    box = Box(box_url, data.api_token, config.box_call_seconds, config.browser_open_seconds,
-              config.box_ready_seconds)
+    box = Box(box_url, data.api_token, config)
 
     def login_link(site: str) -> str:
         # The app's own one-time links, so the page it opens is the one `POST /v1/links` makes.

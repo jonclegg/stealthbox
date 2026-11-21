@@ -41,7 +41,6 @@ from stealthbox.config import Config
 
 MIN_WIDTH = 400
 MIN_HEIGHT = 250
-MAX_CANDIDATES = 150
 # The fewest images a container holds to be the gallery the model pointed into.
 GALLERY_IMAGES = 3
 # A low-quality placeholder is usually the real photo with a blur requested from the image
@@ -117,7 +116,7 @@ def _loaded_image(page: Page, frame_id: str, url: str) -> bytes | None:
 def save_images(page: Page, folder: Path, config: Config, x: int | None = None, y: int | None = None) -> list[str]:
     """Save the item's photos on `page` into `folder`. Returns the file names."""
     found = page.evaluate(script("harvest_images"), [x, y, GALLERY_IMAGES])
-    urls = [url for url in found["urls"][:MAX_CANDIDATES]
+    urls = [url for url in found["urls"][:config.image_candidates]
             if not PLACEHOLDER.search(url) and address_refusal(url, config.allow_local_sites) is None]
     # The Page domain on our own session, for its resource reads (a page cannot see it), and
     # off again after, so the session is not sent the page's events from then on.

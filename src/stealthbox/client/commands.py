@@ -14,11 +14,11 @@ from dataclasses import dataclass
 from stealthbox.client import guidance, render
 from stealthbox.client.api import Api
 from stealthbox.client.result import EXIT_FAILED, EXIT_OK, EXIT_OWNER, ClientError, Result, UsageError
+from stealthbox.config import Config
 
 NOT_FOUND = 404
-# A command returns inside a bot's shell limit of 90 to 120 seconds, with room to spare.
-DEFAULT_WAIT_SECONDS = 75.0
-POLL_SECONDS = 1.0
+DEFAULT_WAIT_SECONDS = Config.client_wait_seconds
+POLL_SECONDS = Config.client_poll_seconds
 
 
 @dataclass

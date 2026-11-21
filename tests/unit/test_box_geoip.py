@@ -52,7 +52,7 @@ def reader(monkeypatch):
 
 
 def located(tmp_path, ip):
-    return GeoIP(tmp_path, 20, 86400).locate(ip, Deadline(20))
+    return GeoIP(tmp_path, 20, 86400, 10, 300).locate(ip, Deadline(20))
 
 
 def test_a_city_gives_the_zone_locale_and_position(tmp_path, reader):
@@ -104,19 +104,19 @@ def test_the_exit_ip_comes_from_the_echo_services_through_the_proxy(monkeypatch)
         return Answer(error=httpx.ConnectError("refused")) if "ipify" in url else Answer(text="198.51.100.14\n")
 
     monkeypatch.setattr(httpx, "get", get)
-    assert geoip.exit_ip("http://proxy:1", Deadline(20)) == "198.51.100.14"
+    assert geoip.exit_ip("http://proxy:1", Deadline(20), 10) == "198.51.100.14"
     assert asked == [("https://api.ipify.org", "http://proxy:1"), ("https://checkip.amazonaws.com", "http://proxy:1")]
 
 
 def test_an_echo_service_answering_nonsense_is_skipped(monkeypatch):
     monkeypatch.setattr(httpx, "get", lambda url, proxy, timeout: Answer(text="<html>rate limited</html>"))
-    assert geoip.exit_ip(None, Deadline(20)) is None
+    assert geoip.exit_ip(None, Deadline(20), 10) is None
 
 
 def test_no_exit_ip_stops_the_launch_and_the_proxys_own_address_stands_in(tmp_path, reader, monkeypatch):
-    found = GeoIP(tmp_path, 20, 86400)
+    found = GeoIP(tmp_path, 20, 86400, 10, 300)
     monkeypatch.setattr(found, "ensure_database", lambda: None)
-    monkeypatch.setattr(geoip, "exit_ip", lambda proxy, deadline: None)
+    monkeypatch.setattr(geoip, "exit_ip", lambda proxy, deadline, request_seconds: None)
     with pytest.raises(GeoError, match="no echo service"):
         found.place(None)
     reader["203.0.113.5"] = city("Europe/Berlin", "DE", "Berlin")
@@ -125,13 +125,13 @@ def test_no_exit_ip_stops_the_launch_and_the_proxys_own_address_stands_in(tmp_pa
 
 def test_the_database_is_downloaded_once_and_refreshed_when_a_month_old(tmp_path, monkeypatch):
     downloads = []
-    monkeypatch.setattr(geoip, "download", lambda destination: downloads.append(destination) or (
+    monkeypatch.setattr(geoip, "download", lambda destination, seconds: downloads.append(destination) or (
         destination.parent.mkdir(parents=True, exist_ok=True), destination.write_text("db")))
-    found = GeoIP(tmp_path, 20, refresh_seconds=86400)
+    found = GeoIP(tmp_path, 20, 86400, 10, 300)
     found.ensure_database()
     found.ensure_database()
     assert downloads == [tmp_path / "geoip" / "GeoLite2-City.mmdb"]
-    stale = GeoIP(tmp_path, 20, refresh_seconds=0)
+    stale = GeoIP(tmp_path, 20, 0, 10, 300)
     threads = []
     monkeypatch.setattr(geoip.threading, "Thread", lambda target, daemon, name: SimpleNamespace(
         start=lambda: threads.append(name)))
@@ -140,9 +140,9 @@ def test_the_database_is_downloaded_once_and_refreshed_when_a_month_old(tmp_path
 
 
 def test_a_database_that_cannot_be_downloaded_stops_the_launch(tmp_path, monkeypatch):
-    def fail(destination):
+    def fail(destination, seconds):
         raise httpx.ConnectError("offline")
 
     monkeypatch.setattr(geoip, "download", fail)
     with pytest.raises(GeoError, match="could not be downloaded"):
-        GeoIP(tmp_path, 20, 86400).ensure_database()
+        GeoIP(tmp_path, 20, 86400, 10, 300).ensure_database()

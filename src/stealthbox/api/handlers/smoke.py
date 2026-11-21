@@ -8,14 +8,14 @@ from aiohttp import web
 
 from stealthbox.api.http import ApiError, context_of, read_object, reply, checked_site
 
-MOST_SITES = 20
 
 
 async def start_smoke(request: web.Request) -> web.Response:
     body = await read_object(request) if request.can_read_body else {}
     sites = body.get("sites", [])
-    if not isinstance(sites, list) or len(sites) > MOST_SITES:
-        raise ApiError(400, f'"sites" is a list of at most {MOST_SITES} sites', None)
+    most = context_of(request).config.smoke_most_sites
+    if not isinstance(sites, list) or len(sites) > most:
+        raise ApiError(400, f'"sites" is a list of at most {most} sites', None)
     smoke_id = context_of(request).smoke.start([checked_site(site) for site in sites])
     return reply({"id": smoke_id}, 202)
 

@@ -8,6 +8,7 @@ import urllib.request
 
 import pytest
 
+from stealthbox.config import Config
 from stealthbox.pool.box import Box
 from tests.support.fake_box import FakeBox
 
@@ -21,7 +22,8 @@ def box(tmp_path):
 
 @pytest.fixture
 def client(box, tmp_path):
-    return Box(box.url, tmp_path / "api-token", call_seconds=20, open_seconds=30, ready_seconds=2)
+    return Box(box.url, tmp_path / "api-token",
+               Config(data_dir=tmp_path, box_call_seconds=20, browser_open_seconds=30, box_ready_seconds=2))
 
 
 def tabs(box: FakeBox, key: str) -> list[dict]:

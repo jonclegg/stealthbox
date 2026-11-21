@@ -192,9 +192,9 @@ class Service:
     starts: int = 0
 
 
-async def answers(url: str) -> bool:
+async def answers(url: str, seconds: float) -> bool:
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as http:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=seconds)) as http:
             async with http.get(url) as answer:
                 return answer.status == 200
     except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
@@ -232,8 +232,8 @@ class Supervisor:
                     # found) and the container stayed up with no API until someone
                     # restarted it; faulthandler prints every thread's stack when that happens.
                     Service("api", [*python, "stealthbox.api"])]
-        ready = [lambda: answers(f"http://127.0.0.1:{config.port}/ready"),
-                 lambda: answers(f"http://127.0.0.1:{config.api_port}/v1/health")]
+        ready = [lambda: answers(f"http://127.0.0.1:{config.port}/ready", config.ready_check_seconds),
+                 lambda: answers(f"http://127.0.0.1:{config.api_port}/v1/health", config.ready_check_seconds)]
         return cls(config, prepare,
                    lambda: displays.start(displays.MAIN_DISPLAY, config.display_size, on_gpu,
                                           config.display_start_seconds, config.screens_dir),

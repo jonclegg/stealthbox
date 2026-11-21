@@ -78,6 +78,7 @@ class Config:
     recent_steps_shown: int = 8
     read_text_characters: int = 6000
     read_links: int = 60
+    image_candidates: int = 150              # save_images: the addresses a page offers that are tried
     image_load_seconds: float = 30.0         # save_images: the page loading the photos it had not loaded yet
     pause_scale: float = 1.0                 # the pauses between actions (agent/input.py); tests set 0
 
@@ -91,6 +92,13 @@ class Config:
     browser_open_seconds: float = 180.0
     box_call_seconds: float = 30.0           # any other call to the box's control server
     box_ready_seconds: float = 5.0           # asking whether the box is ready, for status
+    # Before connecting, tabs that would stall Patchright's connect are closed (pool/box.py):
+    # each tab gets tab_answer_seconds to answer, one being made unborn_tab_seconds to get
+    # its address, the closed ones closing_tabs_seconds to go, and all of it tabs_check_seconds.
+    tab_answer_seconds: float = 5.0
+    unborn_tab_seconds: float = 2.0
+    closing_tabs_seconds: float = 10.0
+    tabs_check_seconds: float = 60.0
     screen_answer_seconds: float = 5.0       # a task's RFB server sending its greeting, when the console asks
     # How often an idle worker reads what its browser sent: sync Patchright reads the driver
     # only during a call, and an idle browser's events piled up to 2.6 GB over a night.
@@ -99,6 +107,9 @@ class Config:
     window_min_width: int = 800              # a window shrunk below this is maximized again
     window_min_height: int = 500
     smoke_check_steps: int = 12              # steps the agent gets to work one site's bot check
+    smoke_most_sites: int = 20               # sites one smoke test may visit
+    # A front page's own scripts settling, and a check that shows a moment after the load.
+    smoke_settle_seconds: tuple[float, float] = (3.0, 4.5)
 
     # Waiting
     longest_wait_seconds: float = 25.0       # under a Cloudflare tunnel's 100-second limit
@@ -122,6 +133,10 @@ class Config:
     # so a client never gives up and retries while the first start still runs.
     share_request_seconds: float = 45.0
     client_request_seconds: float = 30.0     # the client's wait for any other request
+    # How long `chat`, `wait` and `smoke` wait unless told: inside a bot's shell limit of
+    # 90 to 120 seconds, with room to spare.
+    client_wait_seconds: float = 75.0
+    client_poll_seconds: float = 1.0         # `smoke` reading its report again
     key_check_seconds: float = 20.0          # asking OpenRouter whether a pasted key is real
 
     @classmethod
@@ -141,6 +156,8 @@ class Config:
                 raise ConfigError(f"{name} must be at least 1")
         if self.longest_wait_seconds > 90:
             raise ConfigError("a wait longer than 90 seconds does not survive a Cloudflare tunnel")
+        if self.tabs_check_seconds <= self.unborn_tab_seconds + self.tab_answer_seconds + self.closing_tabs_seconds:
+            raise ConfigError("the tab check must outlast one unborn tab, one tab's answer and the closing together")
         if self.share_request_seconds <= self.share_start_seconds + self.share_stop_seconds:
             raise ConfigError("the client's share request must outlast the API's share start and stop")
 
@@ -211,6 +228,9 @@ class BoxConfig:
     rest_seconds: float = 300.0              # an unused browser's front tabs freeze; 0: never
     unattended_seconds: float = 300.0        # a task browser with no client closes; 0: never
     geoip_timeout_seconds: float = 20.0
+    geoip_request_seconds: float = 10.0      # one request to a GeoIP or IP-echo service
+    geoip_download_seconds: float = 300.0    # the GeoIP database (~70 MB)
+    ready_check_seconds: float = 5.0         # the supervisor asking a service whether it answers
     udp_answer: bool = False                 # WebRTC behind the proxy answered in the box
     tcp_fingerprint: str | None = None       # "windows": Windows' SYN (needs the sysctls)
     egress_table: Path | None = None         # None: <data>/egress-table.json

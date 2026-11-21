@@ -35,7 +35,6 @@ ECHO_URLS = ["https://api.ipify.org", "https://checkip.amazonaws.com", "https://
 IP_PLACE_URL = "https://ipinfo.io/{ip}/json"
 # How far off a position may be, in metres: a city.
 ACCURACY_METRES = 20000.0
-REQUEST_SECONDS = 10.0
 
 # One download at a time in this process, so browsers starting together do not each
 # fetch the same 70 MB.
@@ -106,14 +105,14 @@ class Deadline:
         return time.monotonic() >= self.end
 
 
-def exit_ip(proxy: str | None, deadline: Deadline) -> str | None:
+def exit_ip(proxy: str | None, deadline: Deadline, request_seconds: float) -> str | None:
     """The IP traffic leaves from, from the echo services: through the proxy when given
     (its exit IP), else the machine's own public IP."""
     for url in ECHO_URLS:
         if deadline.passed():
             return None
         try:
-            answer = httpx.get(url, proxy=proxy, timeout=min(REQUEST_SECONDS, deadline.left()))
+            answer = httpx.get(url, proxy=proxy, timeout=min(request_seconds, deadline.left()))
             answer.raise_for_status()
             found = answer.text.strip()
             ipaddress.ip_address(found)
@@ -150,7 +149,7 @@ def ip_place_online(ip: str, timeout: float) -> tuple[str, float, float]:
     (2026-11-08). Bot vendors place IPs by city. Raises if ipinfo does not answer with a
     real zone.
     """
-    answer = httpx.get(IP_PLACE_URL.format(ip=ip), timeout=min(REQUEST_SECONDS, timeout))
+    answer = httpx.get(IP_PLACE_URL.format(ip=ip), timeout=timeout)
     answer.raise_for_status()
     place = answer.json()
     zoneinfo.ZoneInfo(place["timezone"])
@@ -159,13 +158,16 @@ def ip_place_online(ip: str, timeout: float) -> tuple[str, float, float]:
 
 
 class GeoIP:
-    def __init__(self, cache_dir: Path, timeout_seconds: float, refresh_seconds: float):
+    def __init__(self, cache_dir: Path, timeout_seconds: float, refresh_seconds: float, request_seconds: float,
+                 download_seconds: float):
         self.database = cache_dir / "geoip" / GEOIP_DATABASE
         self.timeout_seconds = timeout_seconds
         self.refresh_seconds = refresh_seconds
+        self.request_seconds = request_seconds      # one request to an echo or GeoIP service
+        self.download_seconds = download_seconds    # the database
 
     def exit_ip(self, proxy: str | None) -> str | None:
-        return exit_ip(proxy, Deadline(self.timeout_seconds))
+        return exit_ip(proxy, Deadline(self.timeout_seconds), self.request_seconds)
 
     def place(self, proxy: str | None) -> Place:
         """The exit IP through `proxy` (or direct) and where it is. The database comes
@@ -174,7 +176,7 @@ class GeoIP:
         deadline = Deadline(self.timeout_seconds)
         # Resolved even when the database fails: dropping the exit IP would let WebRTC
         # fall back to the real IP behind a proxy.
-        ip = exit_ip(proxy, deadline)
+        ip = exit_ip(proxy, deadline, self.request_seconds)
         if ip is None and proxy and not deadline.passed():
             ip = proxy_host_ip(proxy)
         if ip is None:
@@ -195,7 +197,8 @@ class GeoIP:
             # GeoLite2 places some IPs only by country, at its middle (Kansas for the
             # US); those are placed by city through ipinfo, so position and clock agree.
             try:
-                timezone, latitude, longitude = ip_place_online(ip, deadline.left() or REQUEST_SECONDS)
+                timezone, latitude, longitude = ip_place_online(
+                    ip, min(self.request_seconds, deadline.left() or self.request_seconds))
                 logger.info("%s is placed by country only; ipinfo places it in %s", ip, timezone)
             except (httpx.HTTPError, KeyError, ValueError, zoneinfo.ZoneInfoNotFoundError) as error:
                 logger.warning("%s is placed by country only (%s) and ipinfo did not answer: %s",
@@ -218,7 +221,7 @@ class GeoIP:
         with _DOWNLOAD_LOCK:
             if not self.database.exists():
                 try:
-                    download(self.database)
+                    download(self.database, self.download_seconds)
                 except (httpx.HTTPError, OSError) as error:
                     raise GeoError(f"the GeoIP database could not be downloaded: {error}") from error
 
@@ -226,20 +229,20 @@ class GeoIP:
         if not _DOWNLOAD_LOCK.acquire(blocking=False):
             return
         try:
-            download(self.database)
+            download(self.database, self.download_seconds)
         except (httpx.HTTPError, OSError) as error:
             logger.warning("The GeoIP database was not refreshed: %s", error)
         finally:
             _DOWNLOAD_LOCK.release()
 
 
-def download(destination: Path) -> None:
+def download(destination: Path, seconds: float) -> None:
     """Download the database whole, then put it in place."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     logger.info("Downloading the GeoIP database (~70 MB)")
     descriptor, partial = tempfile.mkstemp(dir=destination.parent, suffix=".tmp")
     try:
-        with httpx.stream("GET", GEOIP_DATABASE_URL, follow_redirects=True, timeout=300.0) as answer:
+        with httpx.stream("GET", GEOIP_DATABASE_URL, follow_redirects=True, timeout=seconds) as answer:
             answer.raise_for_status()
             with os.fdopen(descriptor, "wb") as handle:
                 for chunk in answer.iter_bytes(chunk_size=65536):

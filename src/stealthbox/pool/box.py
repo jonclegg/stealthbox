@@ -21,15 +21,12 @@ from pathlib import Path
 
 import aiohttp
 
+from stealthbox.config import Config
+
 DETAIL_CHARACTERS = 300
 # Fields of a cookie (CDP Network.Cookie) that Storage.setCookies takes back.
 COOKIE_FIELDS = ("name", "value", "domain", "path", "secure", "httpOnly", "sameSite", "expires", "priority",
                  "sourceScheme", "sourcePort", "partitionKey")
-# A tab whose renderer does not answer this in time would stall Patchright's connect.
-RESPONSIVE_SECONDS = 5.0
-# A tab being created has no URL for a moment.
-UNBORN_GRACE_SECONDS = 2.0
-CLOSING_SECONDS = 10.0
 
 
 class BoxError(Exception):
@@ -53,12 +50,13 @@ def session_key(task_id: str) -> str:
 
 
 class Box:
-    def __init__(self, url: str, token_path: Path, call_seconds: float, open_seconds: float, ready_seconds: float):
+    def __init__(self, url: str, token_path: Path, config: Config):
         self.url = url.rstrip("/")
         self.token_path = Path(token_path)
-        self.call_seconds = call_seconds
-        self.open_seconds = open_seconds
-        self.ready_seconds = ready_seconds
+        self.config = config
+        self.call_seconds = config.box_call_seconds
+        self.open_seconds = config.browser_open_seconds
+        self.ready_seconds = config.box_ready_seconds
         # Browser commands run on a loop of their own: the threads that ask (a browser's
         # worker, its watchdog) cannot run one, and a worker's sync Patchright has its own.
         self.loop = asyncio.new_event_loop()
@@ -145,7 +143,7 @@ class Box:
         Patchright's connect sets up every page and waits on each: a tab whose renderer does
         not answer stalled every new connection for the rest of a site-test shard, and so did
         a tab left half-created, with no URL at all."""
-        return self._run(self._close_unresponsive_tabs(key))
+        return self._run(self._close_unresponsive_tabs(key), self.config.tabs_check_seconds)
 
     # Underneath
 
@@ -165,9 +163,9 @@ class Box:
         except (urllib.error.URLError, OSError) as error:
             raise BoxError(f"the box did not answer {method} {route}: {error}") from None
 
-    def _run(self, coroutine):
+    def _run(self, coroutine, seconds: float | None = None):
         try:
-            return asyncio.run_coroutine_threadsafe(asyncio.wait_for(coroutine, self.call_seconds),
+            return asyncio.run_coroutine_threadsafe(asyncio.wait_for(coroutine, seconds or self.call_seconds),
                                                     self.loop).result()
         except (aiohttp.ClientError, OSError, asyncio.TimeoutError, concurrent.futures.TimeoutError,
                 CommandFailed) as error:
@@ -214,7 +212,8 @@ class Box:
                 targets = pages((await browser.send("Target.getTargets"))["targetInfos"])
                 unborn = {target["targetId"] for target in targets if not target["url"]}
                 if unborn:
-                    await asyncio.sleep(UNBORN_GRACE_SECONDS)
+                    # A tab being created has no address for a moment.
+                    await asyncio.sleep(self.config.unborn_tab_seconds)
                     targets = pages((await browser.send("Target.getTargets"))["targetInfos"])
                     unborn &= {target["targetId"] for target in targets if not target["url"]}
                 closing = [target for target in targets if target["targetId"] in unborn]
@@ -227,7 +226,8 @@ class Box:
                     except CommandFailed:
                         continue  # closed between the list and the attach
                     try:
-                        async with asyncio.timeout(RESPONSIVE_SECONDS):
+                        # One whose renderer does not answer in time would stall Patchright's connect.
+                        async with asyncio.timeout(self.config.tab_answer_seconds):
                             await browser.send("Network.setCacheDisabled", {"cacheDisabled": False}, session)
                     except TimeoutError:
                         closing.append(target)
@@ -238,7 +238,7 @@ class Box:
                 # A connect that starts while a closed tab is still going crashes Patchright's
                 # driver ("Network.setCacheDisabled: session closed").
                 going = {target["targetId"] for target in closing}
-                async with asyncio.timeout(CLOSING_SECONDS):
+                async with asyncio.timeout(self.config.closing_tabs_seconds):
                     while going:
                         await asyncio.sleep(0.25)
                         going &= {target["targetId"] for target in (await browser.send("Target.getTargets"))["targetInfos"]}

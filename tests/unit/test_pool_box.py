@@ -9,6 +9,7 @@ import threading
 
 import pytest
 
+from stealthbox.config import Config, ConfigError
 from stealthbox.pool.box import Box, BoxError, Opened, session_key
 
 
@@ -53,7 +54,8 @@ def server():
 def box(server, tmp_path):
     token = tmp_path / "api-token"
     token.write_text("the-api-token\n")
-    return Box(f"http://127.0.0.1:{server.server_address[1]}", token, call_seconds=5, open_seconds=5, ready_seconds=1)
+    config = Config(data_dir=tmp_path, box_call_seconds=5, browser_open_seconds=5, box_ready_seconds=1)
+    return Box(f"http://127.0.0.1:{server.server_address[1]}", token, config)
 
 
 def test_a_tasks_browser_is_opened_for_the_site_its_message_names(server, box):
@@ -75,7 +77,8 @@ def test_a_refusal_says_which_route_and_carries_its_status(server, box):
 
 
 def test_a_box_that_does_not_answer_is_a_box_error_and_not_ready(tmp_path):
-    box = Box("http://127.0.0.1:9", tmp_path / "api-token", call_seconds=1, open_seconds=1, ready_seconds=1)
+    box = Box("http://127.0.0.1:9", tmp_path / "api-token",
+              Config(data_dir=tmp_path, box_call_seconds=1, browser_open_seconds=1, box_ready_seconds=1))
     with pytest.raises(BoxError) as unreached:
         box.close("s_task-one")
     assert unreached.value.status is None and "did not answer POST /sessions/s_task-one/close" in str(unreached.value)
@@ -112,3 +115,12 @@ def test_awake_and_the_sessions_the_box_has(server, box):
     box.awake("s_task-one", True)
     assert server.requests[0]["body"] == {"awake": True}
     assert box.sessions() == {"s_task-one": "proxy", "s_task-two": "direct"}
+
+
+def test_the_tab_check_before_a_connect_outlasts_its_own_waits(tmp_path):
+    """It waits on an unborn tab, each tab's answer and the closing: a wait around it no
+    longer than those cut it off with a BoxError on a slow browser."""
+    config = Config(data_dir=tmp_path)
+    assert config.tabs_check_seconds > config.unborn_tab_seconds + config.tab_answer_seconds + config.closing_tabs_seconds
+    with pytest.raises(ConfigError, match="tab check"):
+        Config(data_dir=tmp_path, tabs_check_seconds=config.box_call_seconds / 2).check()

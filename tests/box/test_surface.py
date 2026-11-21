@@ -27,8 +27,7 @@ MOST_DIFFERENCE = 12
 @pytest.fixture
 def surface(playwright, site, tmp_path) -> Iterator[ScreenSurface]:
     config = Config(data_dir=tmp_path)
-    box = Box(BOX, tmp_path / "api-token", config.box_call_seconds, config.browser_open_seconds,
-              config.box_ready_seconds)
+    box = Box(BOX, tmp_path / "api-token", config)
     opened = box.open(KEY, None)
     browser = playwright.chromium.connect_over_cdp(box.cdp_url(KEY))
     page = browser.contexts[0].pages[0]
