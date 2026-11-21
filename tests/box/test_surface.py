@@ -78,5 +78,9 @@ def test_a_window_shrunk_below_the_minimum_is_maximized_again(surface):
     cdp(surface.page, "Browser.setWindowBounds", {"windowId": window["windowId"], "bounds": {"windowState": "normal"}})
     cdp(surface.page, "Browser.setWindowBounds",
         {"windowId": window["windowId"], "bounds": {"width": 400, "height": 300}})
+    # Shrunk before the run looks, as another client's shrink is: Chrome resizes after
+    # answering, and a screenshot racing the resize measured a 508 px window around a 937 px
+    # page (first run in the image).
+    surface.page.wait_for_function(f"innerWidth < {surface.config.window_min_width}")
     shot = surface.screenshot()
     assert shot.width >= surface.config.window_min_width and shot.height >= surface.config.window_min_height
