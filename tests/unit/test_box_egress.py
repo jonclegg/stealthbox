@@ -113,7 +113,7 @@ async def test_a_report_waiting_on_the_tables_lock_leaves_the_event_loop_free(tm
         with open(tmp_path / "egress-table.json.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             holding.set()
-            time.sleep(1.0)
+            time.sleep(0.6)
     holder = threading.Thread(target=hold)
     holder.start()
     holding.wait()
@@ -121,6 +121,6 @@ async def test_a_report_waiting_on_the_tables_lock_leaves_the_event_loop_free(tm
                                               "observation": {"title": "a shop", "text": "Boots", "frames": []}}))
     started = time.monotonic()
     await asyncio.sleep(0.05)
-    assert time.monotonic() - started < 0.5, "the event loop waited on the egress table's lock"
+    assert time.monotonic() - started < 0.3, "the event loop waited on the egress table's lock"
     await report
     holder.join()

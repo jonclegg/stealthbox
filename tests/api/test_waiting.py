@@ -192,12 +192,12 @@ def hold_the_store(store, seconds: float) -> threading.Thread:
 ])
 async def test_the_event_loop_is_free_while_the_task_store_is_busy(api, bearer, device, pool, store, request_made):
     await start_task(api, bearer, pool)
-    holder = hold_the_store(store, 1.0)
+    holder = hold_the_store(store, 0.6)
     started = time.monotonic()
     slow = asyncio.create_task(request_made(api, bearer, device))
     await asyncio.sleep(0.1)   # its handler is running: blocked on the loop, this sleep ends late
     await api.get("/v1/health")
-    assert time.monotonic() - started < 0.6, "the event loop waited on the store"
+    assert time.monotonic() - started < 0.4, "the event loop waited on the store"
     await slow
     holder.join()
 
@@ -207,7 +207,7 @@ async def test_the_event_loop_is_free_while_a_password_is_hashed(api, bearer, de
     real = context.password.set
 
     def slow_set(password):
-        time.sleep(1.0)
+        time.sleep(0.6)
         real(password)
 
     monkeypatch.setattr(context.password, "set", slow_set)
@@ -216,7 +216,7 @@ async def test_the_event_loop_is_free_while_a_password_is_hashed(api, bearer, de
         "current": PASSWORD, "password": "another long passphrase", "again": "another long passphrase"}))
     await asyncio.sleep(0.2)   # the current password is checked first, off the loop already
     await api.get("/v1/health")
-    assert time.monotonic() - started < 0.8, "the event loop waited on the hash"
+    assert time.monotonic() - started < 0.6, "the event loop waited on the hash"
     assert (await changing).status == 200
 
 
