@@ -3,9 +3,8 @@
 # with DOCKER=no): without STEALTHBOX_INSTALL_DOCKER=yes the installer changes nothing and exits 3;
 # with it, it installs Docker Engine and carries on.
 #
-# UNRUN: written to be run on a Linux host with Docker by run.sh --without-docker. Installing
-# Docker Engine inside a container has no systemd, so enabling the daemon may need this machine
-# to start dockerd itself; expect to adjust the second half the first time it runs.
+# Run by run.sh --without-docker. The machine has no systemd, so the engine it installs may not
+# start; what is asserted is that consent installs it.
 set -eu
 
 export HOME=/home/tester
@@ -40,4 +39,4 @@ while :; do
   sleep 10
 done
 command -v docker > /dev/null || fail "docker is still not installed: $(cat "$work/consented.err")"
-echo "THE CONSENT PATH PASSED (the box may still be starting: exit $code)"
+echo "THE CONSENT PATH PASSED (the installer's last answer, exit $code: $(cat "$work/consented.out"))"
