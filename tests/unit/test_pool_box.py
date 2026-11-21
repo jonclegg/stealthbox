@@ -107,7 +107,8 @@ def test_input_goes_to_the_tab_and_answers_the_real_cursor(server, box):
 
 def test_awake_and_the_sessions_the_box_has(server, box):
     server.answers["/sessions/s_task-one/awake"] = (200, {"awake": True})
-    server.answers["/"] = (200, {"processes": {"main": {}, "s_task-one": {}, "s_task-two": {}}})
+    server.answers["/"] = (200, {"processes": {"main": {"egress": "direct"}, "s_task-one": {"egress": "proxy"},
+                                               "s_task-two": {"egress": "direct"}}})
     box.awake("s_task-one", True)
     assert server.requests[0]["body"] == {"awake": True}
-    assert box.sessions() == ["s_task-one", "s_task-two"]
+    assert box.sessions() == {"s_task-one": "proxy", "s_task-two": "direct"}

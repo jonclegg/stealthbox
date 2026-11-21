@@ -184,7 +184,8 @@ log keeps the one it had then. `entries` are there only when `after` was given.
   nothing else is refused with `400`.
 - **Restarts are honest.** At startup a task whose log ends mid-work gets a `result`
   `failed` / `interrupted` from `system`. Nothing restarts by itself. A question stays open.
-- **A waiting or watched task keeps its browser.** Idle stopped tasks give theirs up after
+- **A waiting or watched task keeps its browser.** Its connection is made again as soon as
+  it drops (a control-server or API restart). Idle stopped tasks give theirs up after
   `idle_seconds`. When a task's browser was closed anyway, its next run logs a `note` and
   tells the model it starts in a new tab.
 

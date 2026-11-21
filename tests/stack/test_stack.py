@@ -254,3 +254,35 @@ def test_the_live_view_reaches_the_tasks_screen_on_its_unix_socket(stack):
                 await socket.send_bytes(b"hello")
                 return greeting, (await socket.receive(timeout=10)).data
     assert asyncio.run(view()) == (b"RFB 003.008\n", b"hello")
+
+
+def connected(stack, task_id: str) -> bool:
+    """Whether the pool is connected to the task's browser, so the box keeps it."""
+    browser = stack.box.browsers.get(f"s_{task_id}")
+    return browser is not None and browser.running and browser.connections >= 1 and browser.unattended is None
+
+
+def test_a_waiting_tasks_browser_is_connected_again_at_once_after_the_control_server_restarts(make_stack):
+    """The box closes a task browser no client is connected to: the person finishing a
+    sign-in must not lose it because the control server restarted."""
+    stack = make_stack(unattended_seconds=5)
+    task = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
+    assert task["state"] == "waiting" and connected(stack, task["id"])
+    stack.box.restart()
+    until(lambda: connected(stack, task["id"]), seconds=4, what="the waiting task's browser being connected again")
+    assert stack.http("GET", f"/viewer/{task['id']}", headers=stack.device()) == (200, {"browser_open": True})
+    answered = stack.client("chat", "Done, carry on", "--task", task["id"], "--wait", "60").json["task"]
+    assert answered["result"]["text"] == "Signed in; carried on and finished."
+    # Connected again to the same browser, never closed and opened anew.
+    assert stack.box.closed == []
+
+
+def test_a_waiting_tasks_browser_is_connected_again_when_the_api_starts_again(make_stack):
+    stack = make_stack(unattended_seconds=5)
+    task = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
+    stack.kill_api()
+    stack.start_api()
+    until(lambda: connected(stack, task["id"]), seconds=4, what="the waiting task's browser being taken up again")
+    answered = stack.client("chat", "Done, carry on", "--task", task["id"], "--wait", "60").json["task"]
+    assert answered["result"]["text"] == "Signed in; carried on and finished."
+    assert f"s_{task['id']}" not in stack.box.closed

@@ -91,9 +91,10 @@ class Box:
     def awake(self, key: str, awake: bool) -> None:
         self._request("POST", f"/sessions/{key}/awake", {"awake": awake}, self.call_seconds)
 
-    def sessions(self) -> list[str]:
-        """The task browsers the box has running, by key."""
-        return [key for key in self._request("GET", "/", None, self.call_seconds)["processes"] if key != "main"]
+    def sessions(self) -> dict[str, str]:
+        """The task browsers the box has running: each key's egress."""
+        processes = self._request("GET", "/", None, self.call_seconds)["processes"]
+        return {key: browser["egress"] for key, browser in processes.items() if key != "main"}
 
     def egress(self, site: str) -> dict:
         """{"site", "egress", "reason", ...}: the way out the site's table entry names."""

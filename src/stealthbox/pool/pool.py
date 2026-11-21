@@ -31,7 +31,7 @@ from typing import Protocol
 from stealthbox.config import Config
 from stealthbox.pool.box import Box, BoxError, session_key
 from stealthbox.pool.browser import AWAKE, CLOSE, OPEN, Chore, Owner, RunMessage, first_line
-from stealthbox.tasks.log import STOPPED
+from stealthbox.tasks.log import STOPPED, WAITING
 from stealthbox.tasks.store import TaskStore
 
 logger = logging.getLogger("stealthbox.pool")
@@ -173,7 +173,8 @@ class TaskPool:
                     self._unwatch(key)
                     return None
             else:
-                browser.put(AWAKE)
+                # Connected again first if its connection has gone; held awake while watched.
+                browser.put(OPEN)
         deadline = time.monotonic() + self.config.browser_open_seconds
         while time.monotonic() < deadline:
             with self.lock:
@@ -303,8 +304,27 @@ class TaskPool:
         for browser in browsers:
             browser.thread.join(max(0.0, deadline - time.monotonic()))
 
+    def take_up_waiting(self) -> None:
+        """At the start: the browsers of the tasks waiting on someone that the box still runs
+        are connected again, or the box would close them with no client while the person is
+        finishing a sign-in in one."""
+        try:
+            running = self.box.sessions()
+        except BoxError as error:
+            logger.warning("The browsers of waiting tasks were not taken up: %s", first_line(error))
+            return
+        use = self._memory_use()
+        with self.lock:
+            for task_id, state, _steps in self.store.tasks():
+                key = session_key(task_id)
+                if state.state == WAITING and key in running:
+                    logger.info("Taking up the browser of %s, which waits on the %s", task_id, state.waiting.who)
+                    self._queue(key, task_id, OPEN)
+            self._dispatch(use)
+
     def _keep_house(self) -> None:
         try:
+            self.take_up_waiting()
             while not self.stopping.wait(self.config.pool_check_seconds):
                 self.tick()
         except BaseException:

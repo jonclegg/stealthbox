@@ -62,8 +62,8 @@ async def test_the_assembled_api_runs_with_the_products_parts(tmp_path):
                 break
             await asyncio.sleep(0.1)
         assert (result.outcome, result.why) == (FAILED, BROWSER)
-        assert result.text.startswith("The browser could not be opened: the box did not answer POST "
-                                      "/sessions/s_task-new/open")
+        # Asked first which browsers the box runs (one from before a restart is taken up on its egress).
+        assert result.text.startswith("The browser could not be opened: the box did not answer GET /: ")
     finally:
         await client.close()
     assert context.pool.stopping.is_set() and not context.pool.housekeeping.is_alive()

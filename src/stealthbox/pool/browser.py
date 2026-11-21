@@ -31,7 +31,7 @@ from stealthbox.data import Data
 from stealthbox.logins import Logins
 from stealthbox.pool.box import Box, BoxError, Opened
 from stealthbox.pool.surface import TabSurface
-from stealthbox.tasks.log import BROWSER, CALLER, ERROR, USER
+from stealthbox.tasks.log import BROWSER, CALLER, ERROR, USER, WAITING
 from stealthbox.tasks.store import TaskStore
 
 logger = logging.getLogger("stealthbox.pool")
@@ -150,7 +150,7 @@ class TaskBrowser:
         self.working = False
         self.shutting_down = False           # the API is stopping: a run cut off is left for the restart to end
         self.controls: Controls | None = None
-        self.opened = threading.Event()      # set once the browser has been open and connected
+        self.opened = threading.Event()      # set while the browser is open and connected
         self.box_browser: Opened | None = None
         self.playwright: Playwright | None = None
         self.connection: Browser | None = None
@@ -178,9 +178,10 @@ class TaskBrowser:
 
     @property
     def screen_socket(self) -> str | None:
-        """The unix socket its screen is served on, once it is open."""
+        """The unix socket its screen is served on, while it is open and connected; nothing of
+        a browser whose connection has gone, which the box may have closed since."""
         opened = self.box_browser
-        return opened.rfb_socket if opened is not None else None
+        return opened.rfb_socket if opened is not None and self.opened.is_set() else None
 
     def _acting(self) -> bool:
         """Whether the agent is working this browser: a run, not taken over by the user."""
@@ -259,8 +260,23 @@ class TaskBrowser:
         try:
             self._round_trip()
         except PlaywrightError as error:
-            logger.info("Browser %s's connection ended (%s); its next run connects again", self.key, first_line(error))
             self._drop_connection()
+            if not self._kept_for_someone():
+                logger.info("Browser %s's connection ended (%s); its next run connects again", self.key,
+                            first_line(error))
+                return
+            # The box closes a task browser no client is connected to: the person finishing a
+            # sign-in in it, or watching it, must not lose it.
+            logger.info("Browser %s's connection ended (%s); connecting again now", self.key, first_line(error))
+            try:
+                self.connect(None)
+            except (BoxError, PlaywrightError) as again:
+                logger.warning("Browser %s could not be connected again: %s", self.key, first_line(again))
+
+    def _kept_for_someone(self) -> bool:
+        """Whether its task waits on the user or the caller, or someone watches it."""
+        return self.owner.watched(self.key) or (
+            self.task_id is not None and self.services.store.state(self.task_id).state == WAITING)
 
     def _round_trip(self) -> None:
         try:
@@ -272,6 +288,7 @@ class TaskBrowser:
 
     def _drop_connection(self) -> None:
         connection, self.connection = self.connection, None
+        self.opened.clear()
         try:
             connection.close()
         except PlaywrightError:
@@ -330,6 +347,10 @@ class TaskBrowser:
         box = self.services.box
         # Connecting again to a browser this one opened: on the egress it was opened on.
         egress = self.box_browser.egress if self.box_browser is not None else None
+        if egress is None and site is None:
+            # One the box runs from before the API started (a task waiting on someone, taken
+            # up again, or a live view): on the egress it runs on, so its pages stay.
+            egress = box.sessions().get(self.key)
         try:
             return box.open(self.key, site, egress)
         except BoxError as error:
