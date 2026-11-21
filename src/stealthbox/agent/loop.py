@@ -8,6 +8,7 @@ model (one message, no history), act, record the step.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -32,6 +33,8 @@ from stealthbox.agent.types import (
 from stealthbox.config import Config
 from stealthbox.logins import Logins
 from stealthbox.tasks.log import BROWSER, COST_CAP, MODEL, REPORTED, STEP_CAP, STUCK, StepsFile
+
+logger = logging.getLogger("stealthbox.agent")
 
 # How a reply's status ends the message.
 ENDINGS = {"done": (DONE, None), "needs_user": (ASK_USER, None), "needs_input": (ASK_CALLER, None),
@@ -123,6 +126,7 @@ def _steps(run: Run) -> Outcome:
         if job.controls.paused:
             # The user is driving the browser. Hold here, then look again. The watchdog is
             # disarmed after every step, so it never closes the tab the user is in.
+            logger.info("Task %s: the user has taken over; holding", job.task_id)
             while job.controls.paused and not job.controls.cancelled:
                 time.sleep(PAUSED_POLL_SECONDS)
             notices.append(TAKEN_OVER)

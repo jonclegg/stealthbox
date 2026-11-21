@@ -93,6 +93,7 @@ class FakeBox:
         self.inputs: list[dict] = []
         self.reports: list[dict] = []
         self.most_open = 0                       # the most task browsers open at once
+        self.json_reads: dict[str, int] = {}     # GET /sessions/<key>/json/...: each connect and pool check
         self.screens = socket_folder()           # the screens' unix sockets
         self.port = free_port()
         self.loop = asyncio.new_event_loop()
@@ -234,6 +235,7 @@ class FakeBox:
 
     async def task_json(self, request: web.Request) -> web.Response:
         key = request.match_info["key"]
+        self.json_reads[key] = self.json_reads.get(key, 0) + 1
         return await self._json(request, self._running(key), f"sessions/{key}/")
 
     async def _devtools(self, request: web.Request, browser: FakeBrowser) -> web.WebSocketResponse:

@@ -23,6 +23,14 @@ def until(condition, seconds: float = 30, what: str = "the condition") -> None:
         time.sleep(0.1)
 
 
+def housekeeping_ran(stack, task_id: str, times: int = 2) -> None:
+    """Wait until the pool has checked the task's browser `times` more times (every 0.5 s
+    here): a positive sign that a moment has passed in which anything due would have happened."""
+    key = f"s_{task_id}"
+    before = stack.box.json_reads.get(key, 0)
+    until(lambda: stack.box.json_reads.get(key, 0) >= before + times, what="the pool's housekeeping")
+
+
 def started_working(stack, words: str) -> str:
     """A task started with `chat` that does not wait; its id once its run has taken a step."""
     result = stack.client("chat", words, "--wait", "0")
@@ -122,9 +130,9 @@ def test_taking_over_holds_the_agent_and_handing_back_makes_it_look_again(stack)
     task_id = started_working(stack, f"clock {nonce()}")
     status, task = stack.http("POST", f"/v1/tasks/{task_id}/pause", {})
     assert status == 200 and task["paused"]
-    time.sleep(0.6)   # the step in progress ends
+    until(lambda: f"Task {task_id}: the user has taken over; holding" in stack.logs(), what="the agent holding")
     held = steps(stack, task_id)
-    time.sleep(1.5)
+    housekeeping_ran(stack, task_id)
     assert steps(stack, task_id) == held, "the agent took steps while the user had the browser"
     assert stack.task(task_id)["state"] == "working"
     status, task = stack.http("POST", f"/v1/tasks/{task_id}/resume", {})
@@ -148,7 +156,8 @@ def test_a_fourth_task_waits_for_a_browser_then_runs(stack, tmp_path):
     flags = [tmp_path / f"release-{number}" for number in range(3)]
     holding = [started_working(stack, f"until {flag} {nonce()}") for flag in flags]
     fourth = stack.client("chat", f"visit {nonce()}", "--wait", "0").json["task"]["id"]
-    time.sleep(2)
+    until(lambda: stack.http("GET", "/v1/status")[1]["browser"]["waiting"] == 1, what="the fourth task queued")
+    housekeeping_ran(stack, holding[0])
     assert not stack.started(fourth) and stack.task(fourth)["state"] == "working"
     assert stack.http("GET", "/v1/status")[1]["browser"]["waiting"] == 1
     flags[0].touch()   # the first task finishes, so its browser is the one idle
@@ -165,7 +174,7 @@ def test_an_idle_tasks_browser_closes_but_one_waiting_on_the_user_does_not(make_
     waiting = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
     assert idle["state"] == "stopped" and waiting["state"] == "waiting"
     until(lambda: f"s_{idle['id']}" in stack.box.closed, seconds=10, what="the idle browser closing")
-    time.sleep(3)
+    housekeeping_ran(stack, waiting["id"], times=3)
     assert f"s_{waiting['id']}" in stack.box.open_keys(), "a task waiting on the user keeps its browser"
     again = stack.client("chat", "Where are you?", "--task", idle["id"], "--wait", "60").json["task"]
     assert again["result"]["text"] == "Told it starts in a new tab."
