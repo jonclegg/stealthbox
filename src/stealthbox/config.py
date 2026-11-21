@@ -49,12 +49,21 @@ class Config:
     # Waiting
     longest_wait_seconds: float = 25.0       # under a Cloudflare tunnel's 100-second limit
     link_seconds: float = 900.0              # a one-time link
+    waiting_threads: int = 256               # one thread per request waiting on a task or the change counter
 
     # Console sign-in
     sign_in_tries: int = 5
     sign_in_lockout_seconds: float = 900.0
     sign_in_tries_everyone: int = 30
     device_days: int = 30
+    password_min_length: int = 8
+    password_min_strength: int = 2           # 2 is "Fair" on the meter; 0 and 1 are refused
+    password_scrypt_n: int = 2 ** 17         # scrypt's cost for a new password; each hash records its own
+
+    # Sharing and one-time pages
+    share_start_seconds: float = 30.0        # how long cloudflared gets to print its address
+    share_stop_seconds: float = 5.0          # how long it gets to exit before it is killed
+    key_check_seconds: float = 20.0          # asking OpenRouter whether a pasted key is real
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str] | None = None) -> Config:

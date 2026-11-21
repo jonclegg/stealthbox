@@ -1,0 +1,13 @@
+<h1>Set up Stealthbox</h1>
+<p>Your OpenRouter key, kept on this machine. Your agent never sees it.</p>
+{{message}}
+<form method="post" action="/link/{{code}}">
+  <input type="text" name="username" value="stealthbox" autocomplete="username" hidden>
+  <label for="key">OpenRouter key</label>
+  <input id="key" name="key" type="password" autocomplete="off" spellcheck="false"
+         placeholder="sk-or-v1-..." required autofocus>
+  <p class="hint">Stealthbox drives the browser with a model through OpenRouter. It keeps the key in its data
+  folder, in a file only you can read. Create one at
+  <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>.</p>
+  <button type="submit">Check and save</button>
+</form>

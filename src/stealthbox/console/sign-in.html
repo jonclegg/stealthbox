@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stealthbox</title>
+<link rel="stylesheet" href="/console/style.css">
+</head>
+<body class="one-time"><main><div class="card">
+<h1>Sign in to the console</h1>
+<p>The live browser and what Stealthbox is doing in it.</p>
+{{message}}
+<form method="post" action="/console/sign-in" data-testid="sign-in">
+  <input type="text" name="username" value="stealthbox" autocomplete="username" hidden>
+  <input type="hidden" name="task" id="task" value="{{task}}">
+  <label for="password">Console password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+  <button type="submit">Sign in</button>
+</form>
+<p class="hint">This device stays signed in for 30 days. Forgot the password? Run <code>stealthbox password</code>
+for a reset link. It signs out every device.</p>
+<script>if (location.hash) document.getElementById('task').value = decodeURIComponent(location.hash.slice(1));</script>
+</div></main></body></html>

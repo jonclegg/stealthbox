@@ -1,0 +1,160 @@
+"""Tasks: create, message, read (with long waits), list, steps, files, stop, pause, resume, close."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from urllib.parse import quote
+
+from aiohttp import web
+
+from stealthbox.api.context import Context
+from stealthbox.api.http import (
+    CALLER_KEY,
+    TOKEN,
+    ApiError,
+    context_of,
+    file_inside,
+    number_query,
+    read_object,
+    reply,
+    text_field,
+)
+from stealthbox.tasks.log import CALLER, TASK_ID, USER, view
+from stealthbox.tasks.store import Accepted
+
+
+def sender_of(request: web.Request) -> str:
+    """The token is a calling program; anyone else here is the person at the console."""
+    return CALLER if request[CALLER_KEY].kind == TOKEN else USER
+
+
+def accepted_reply(context: Context, task_id: str, accepted: Accepted) -> web.Response:
+    """Answer a create or a message, and hand the run it needs to the pool."""
+    if accepted.run is not None:
+        context.pool.run(task_id, accepted.run)
+    return reply(view(task_id, accepted.state), 201 if accepted.new else 200)
+
+
+def check_id(value: str, what: str) -> str:
+    if not TASK_ID.match(value):
+        raise ApiError(400, f"a {what} id is 6 to 64 letters, digits, - or _", None)
+    return value
+
+
+async def create_task(request: web.Request) -> web.Response:
+    context = context_of(request)
+    task_id = check_id(request.match_info["id"], "task")
+    text = text_field(await read_object(request), "message")
+    return accepted_reply(context, task_id, context.store.create(task_id, text, CALLER))
+
+
+async def send_message(request: web.Request) -> web.Response:
+    context = context_of(request)
+    task_id = request.match_info["id"]
+    body = await read_object(request)
+    message_id = check_id(text_field(body, "id"), "message")
+    answers = body.get("answers")
+    if answers is not None and (type(answers) is not int or answers < 1):
+        raise ApiError(400, '"answers" is the number of the question entry, such as 7', None)
+    accepted = context.store.message(task_id, message_id, text_field(body, "text"), sender_of(request), answers)
+    return accepted_reply(context, task_id, accepted)
+
+
+def snapshot(context: Context, task_id: str, after: int) -> web.Response:
+    # The state and the entries are read together, so `seq` is the last entry sent.
+    with context.store.changed:
+        return reply(view(task_id, context.store.state(task_id), context.store.entries(task_id, after)))
+
+
+async def get_task(request: web.Request) -> web.Response:
+    context = context_of(request)
+    task_id = request.match_info["id"]
+    after = int(number_query(request, "after", 0, whole=True))
+    seconds = min(number_query(request, "wait", 0), context.config.longest_wait_seconds)
+    if seconds > 0:
+        await asyncio.get_running_loop().run_in_executor(context.waiters, context.store.wait, task_id, after, seconds)
+    return snapshot(context, task_id, after)
+
+
+async def list_tasks(request: web.Request) -> web.Response:
+    return reply({"tasks": [view(task_id, state) for task_id, state in context_of(request).store.tasks()]})
+
+
+async def get_changes(request: web.Request) -> web.Response:
+    context = context_of(request)
+    after = int(number_query(request, "after", 0, whole=True))
+    seconds = min(number_query(request, "wait", 0), context.config.longest_wait_seconds)
+    changes = await asyncio.get_running_loop().run_in_executor(
+        context.waiters, context.store.wait_for_change, after, seconds)
+    return reply({"changes": changes})
+
+
+def read_steps(path: Path, after: int) -> list[dict]:
+    if not path.exists():
+        return []
+    content = path.read_bytes()
+    # The agent may be halfway through writing a step; it is read once it is whole.
+    whole = content[:content.rfind(b"\n") + 1]
+    return [json.loads(line) for line in whole.decode().split("\n")[after:] if line]
+
+
+async def get_steps(request: web.Request) -> web.Response:
+    context = context_of(request)
+    task_id = request.match_info["id"]
+    context.store.state(task_id)
+    after = int(number_query(request, "after", 0, whole=True))
+    steps = await asyncio.to_thread(read_steps, context.data.task(task_id) / "steps.jsonl", after)
+    return reply({"steps": steps})
+
+
+async def get_shot(request: web.Request) -> web.StreamResponse:
+    context = context_of(request)
+    task_id = request.match_info["id"]
+    context.store.state(task_id)
+    return web.FileResponse(file_inside(context.data.task(task_id) / "shots", request.match_info["name"]))
+
+
+async def get_file(request: web.Request) -> web.StreamResponse:
+    context = context_of(request)
+    task_id = request.match_info["id"]
+    context.store.state(task_id)
+    path = file_inside(context.data.task(task_id) / "files", request.match_info["path"])
+    response = web.FileResponse(path)
+    # A saved web page opened here would run as part of the console: it downloads instead.
+    response.headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(path.name)}"
+    return response
+
+
+async def stop_task(request: web.Request) -> web.Response:
+    context = context_of(request)
+    task_id = request.match_info["id"]
+    context.store.stop(task_id, sender_of(request))
+    context.pool.stop(task_id)
+    # Read after the pool: a run it ends reports its cancelled result at once, or a moment later.
+    return reply(view(task_id, context.store.state(task_id)))
+
+
+async def pause_task(request: web.Request) -> web.Response:
+    context = context_of(request)
+    task_id = request.match_info["id"]
+    state = context.store.pause(task_id)
+    context.pool.pause(task_id)
+    return reply(view(task_id, state))
+
+
+async def resume_task(request: web.Request) -> web.Response:
+    context = context_of(request)
+    task_id = request.match_info["id"]
+    state = context.store.resume(task_id)
+    context.pool.resume(task_id)
+    return reply(view(task_id, state))
+
+
+async def close_task(request: web.Request) -> web.Response:
+    context = context_of(request)
+    task_id = request.match_info["id"]
+    state = context.store.close(task_id, sender_of(request))
+    context.pool.close(task_id)
+    return reply(view(task_id, state))
