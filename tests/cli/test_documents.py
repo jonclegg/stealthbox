@@ -356,6 +356,22 @@ def test_ci_runs_exactly_the_documented_test_commands():
     assert "`pytest` runs the first three (the configured test paths)" in architecture
 
 
+def test_the_image_build_is_skipped_only_when_the_release_files_need_a_login():
+    """A red image job must mean a broken build: the files are checked first, over the same URLs the Dockerfile uses."""
+    steps = yaml.safe_load(read(".github/workflows/ci.yml"))["jobs"]["image"]["steps"]
+    [check] = [step for step in steps if step.get("id") == "files"]
+    dockerfile = read("box/Dockerfile")
+    # The Dockerfile fills in the architecture of the first and third name itself.
+    for prefix, name, stem in (("FURY_CORE", "fury-core-linux-x64.tar.xz", "fury-core-linux-"),
+                               ("LLVMPIPE", "stealthbox-llvmpipe-linux-x86_64.tar.xz", "stealthbox-llvmpipe-linux-x86_64.tar.xz"),
+                               ("BOTCHECK", "stealthbox-botcheck-linux-x86_64.tar.gz", "stealthbox-botcheck-linux-")):
+        assert f"ARG {prefix}_REPO=" in dockerfile and f"ARG {prefix}_TAG=" in dockerfile
+        assert prefix in check["run"] and name in check["run"] and stem in dockerfile
+    assert "curl -fsSIL" in check["run"]
+    after = steps[steps.index(check) + 1:]
+    assert after and all(step["if"] == "steps.files.outputs.public == 'true'" for step in after)
+
+
 def test_what_unshare_answers_is_what_the_architecture_says_at_each_layer(run, api):
     """The API answers `stopped` (tests/api/test_share.py); the client prints `shared: false`."""
     architecture = read("docs/architecture.md")

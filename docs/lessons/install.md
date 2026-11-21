@@ -65,6 +65,17 @@ tunnel, update keeping `box/.env`, stop and start; 7 min 50 s with building the 
 | The engine's image store is a folder on the host's disk (`dockerd --data-root /test/engine`) | In the container's own layer it would be an overlay on an overlay, which the engine cannot use | `run.sh` (by hand) |
 | A saved box image is tagged `stealthbox2:local` after loading | An install without a release runs that tag, and would otherwise try to build it, which needs the private release files | `conversation.sh` (by hand) |
 
+## On Linux in CI (GitHub's runners, first run 2026-11-21)
+
+The tests under `tests/install` had only ever run on a Mac. Run in a `python:3.12-slim` container (dash as `/bin/sh`), as root and as an ordinary user, they pass with these fixes.
+
+| Rule | Why | Test |
+|---|---|---|
+| `gzip` is one of the sandbox's real tools | GNU tar (Linux) runs `gzip` as a separate program to read a `.tar.gz`, and the sandbox's PATH held neither; BSD tar (a Mac) reads gzip itself, so the installer's unpacking failed only on Linux | `test_the_installer_unpacks_its_download_with_only_the_sandbox_tools` |
+| The fake `id` answers `-u` and `-un` as an ordinary user (`1000`, `tester`) unless a test sets `FAKE_ID_U` | The real `id` under root made the installer skip every `sudo` call the tests look for; five tests failed in a root container | `test_the_installer_acts_as_an_ordinary_user_whoever_runs_the_tests` |
+| `Sandbox.install()` asserts the installer's exit code and shows its output | The document tests ran the launcher after a failed install and died on a missing file, hiding the installer's message | `test_a_failed_install_in_the_sandbox_shows_the_installers_own_output` |
+| The image job checks with HEAD requests that the prebuilt release files can be downloaded without a login, and skips the build with a notice when they cannot | The files are release assets of a private repository, so every build failed for a reason that is not a break in the code | `test_the_image_build_is_skipped_only_when_the_release_files_need_a_login` |
+
 ## Windows (read as text, never run here)
 
 | Rule | Why | Test |
