@@ -73,7 +73,7 @@ def test_b_needs_you_the_banner_link_then_done_carry_on(console, server):
     login_page.get_by_role("button", name="Save login").click()
     expect(login_page.get_by_role("heading", name="Saved")).to_be_visible()
     expect(login_page.locator("body")).to_contain_text("Done, carry on")
-    assert server.logins.saved["example.com"]["username"] == "amy@example.com"
+    assert server.logins.get("example.com")[0] == "amy@example.com"
     login_page.close()
 
     page.bring_to_front()
@@ -379,4 +379,4 @@ def test_k_save_a_login_from_a_link_and_see_it_in_settings(console, server):
     console.tap(logins.locator(".confirm").get_by_role("button", name="Forget"))
     expect(page.locator("#logins-note")).to_have_text("Forgot the login for shop.example.")
     expect(logins.locator(".item")).to_have_count(0)
-    assert server.logins.saved == {}
+    assert server.logins.list() == []

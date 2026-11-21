@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import time
 from pathlib import Path
 
@@ -262,7 +263,9 @@ def test_the_live_view_reaches_the_tasks_screen_on_its_unix_socket(stack):
                 greeting = (await socket.receive(timeout=10)).data
                 await socket.send_bytes(b"hello")
                 return greeting, (await socket.receive(timeout=10)).data
-    assert asyncio.run(view()) == (b"RFB 003.008\n", b"hello")
+    # On a thread of its own: Playwright's loop runs on this one.
+    with concurrent.futures.ThreadPoolExecutor(1) as thread:
+        assert thread.submit(asyncio.run, view()).result(30) == (b"RFB 003.008\n", b"hello")
 
 
 def connected(stack, task_id: str) -> bool:
