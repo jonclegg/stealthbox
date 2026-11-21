@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import random
+from collections.abc import Callable
 from typing import Protocol
 
 import mss
@@ -68,9 +69,9 @@ def to_css_pixels(image: Image.Image, size: tuple[int, int]) -> Image.Image:
 
 
 class ScreenSurface:
-    def __init__(self, box: Box, display: str, page: Page, config: Config):
+    def __init__(self, box: Box, display: Callable[[], str], page: Page, config: Config):
         self.box = box
-        self.display = display
+        self.display = display                # the browser's display now: an egress switch moves it
         self.page = page
         self.config = config
 
@@ -91,7 +92,7 @@ class ScreenSurface:
         except GeometryError as error:
             raise SurfaceError(str(error)) from error
         try:
-            with mss.MSS(display=self.display) as screen:
+            with mss.MSS(display=self.display()) as screen:
                 raw = screen.grab(region)
         except mss.exception.ScreenShotError as error:  # the region is off the X screen; the loop retries
             raise SurfaceError(f"the display could not be read at {region}: {error}") from error
@@ -141,6 +142,6 @@ class ScreenSurface:
 
 def screen_surfaces(box: Box, config: Config):
     """The product's surface factory: a ScreenSurface on the task browser's display."""
-    def make(display: str, page: Page) -> ScreenSurface:
+    def make(display: Callable[[], str], page: Page) -> ScreenSurface:
         return ScreenSurface(box, display, page, config)
     return make

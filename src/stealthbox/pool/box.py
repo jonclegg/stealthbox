@@ -10,7 +10,9 @@ API's event loop and never under its lock.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -57,6 +59,10 @@ class Box:
         self.call_seconds = call_seconds
         self.open_seconds = open_seconds
         self.ready_seconds = ready_seconds
+        # Browser commands run on a loop of their own: the threads that ask (a browser's
+        # worker, its watchdog) cannot run one, and a worker's sync Patchright has its own.
+        self.loop = asyncio.new_event_loop()
+        threading.Thread(target=self.loop.run_forever, name="box-commands", daemon=True).start()
 
     @property
     def host(self) -> str:
@@ -163,8 +169,10 @@ class Box:
 
     def _run(self, coroutine):
         try:
-            return asyncio.run(asyncio.wait_for(coroutine, self.call_seconds))
-        except (aiohttp.ClientError, OSError, asyncio.TimeoutError, CommandFailed) as error:
+            return asyncio.run_coroutine_threadsafe(asyncio.wait_for(coroutine, self.call_seconds),
+                                                    self.loop).result()
+        except (aiohttp.ClientError, OSError, asyncio.TimeoutError, concurrent.futures.TimeoutError,
+                CommandFailed) as error:
             raise BoxError(f"a browser command through the box failed: {str(error) or type(error).__name__}") from None
 
     async def _socket_url(self, http: aiohttp.ClientSession, key: str | None) -> str:

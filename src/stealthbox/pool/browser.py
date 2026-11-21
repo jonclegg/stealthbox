@@ -408,7 +408,7 @@ class TaskBrowser:
                       login_link=services.login_link, notebook=services.notebook, close_tab=self.close_tab,
                       # Each step is in steps.jsonl already, where the API reads it.
                       on_step=lambda step: None, enter_site=self.enter_site)
-            outcome = self._work_message(job)
+            outcome = self.work_message(job)
             if self.shutting_down and outcome.kind == CANCELLED:
                 return  # the API is stopping: at its next start the run reads as interrupted
             report(store, task_id, message, outcome, services.console_link)
@@ -422,7 +422,9 @@ class TaskBrowser:
         finally:
             self.controls = None
 
-    def _work_message(self, job: Job) -> Outcome:
+    def work_message(self, job: Job) -> Outcome:
+        """The agent's work on one message, on this thread. A broken browser or a bug ends it
+        as a failure the task can show, not the worker."""
         try:
             return work(job)
         except PlaywrightError as error:

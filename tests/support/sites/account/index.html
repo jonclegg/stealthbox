@@ -1,0 +1,19 @@
+<!doctype html><title>Members</title>
+<h1 id="who">Not signed in</h1>
+<form id="form">
+  <input id="email" name="email" type="email" placeholder="Email" style="display:block; width:300px; height:30px; margin:8px 0">
+  <button id="go" type="submit" style="width:120px; height:32px">Sign in</button>
+</form>
+<script>
+  // The sign-in is a cookie, kept for a day: what a site's session is.
+  const member = document.cookie.split('; ').find((cookie) => cookie.startsWith('member='));
+  if (member) {
+    document.getElementById('who').textContent = 'Signed in as ' + decodeURIComponent(member.slice(7));
+    document.getElementById('form').remove();
+  }
+  document.getElementById('form').onsubmit = (event) => {
+    event.preventDefault();
+    document.cookie = 'member=' + encodeURIComponent(document.getElementById('email').value) + '; max-age=86400; path=/';
+    location.reload();
+  };
+</script>
