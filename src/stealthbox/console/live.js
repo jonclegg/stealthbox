@@ -12,6 +12,11 @@ import { wireKeyboard } from './keys.js';
 // the view; its own console lines would only repeat them.
 initLogging('none');
 
+// A page being left closes its view; that is not a failure to explain.
+let leaving = false;
+addEventListener('pagehide', () => { leaving = true; });
+addEventListener('pageshow', () => { leaving = false; });
+
 // A connection that was live and dropped (a restart, the tunnel) gets one quiet retry.
 const RETRY_AFTER_DROP_SECONDS = 2;
 
@@ -71,7 +76,7 @@ export class LiveView {
       this.applyInteractive();
     });
     rfb.addEventListener('disconnect', () => {
-      if (this.rfb !== rfb) return;
+      if (this.rfb !== rfb || leaving) return;
       this.rfb = null;
       this.dropped(live);
     });
@@ -134,7 +139,7 @@ export class LiveView {
     // noVNC's canvas takes focus only by click; a keyboard user reaches it with Tab when it is theirs.
     if (canvas) {
       canvas.tabIndex = this.interactive ? 0 : -1;
-      canvas.setAttribute('aria-label', this.interactive ? 'The browser: click to type into it' : 'The browser');
+      canvas.setAttribute('aria-label', this.interactive ? 'The browser. Type into it; F6 leaves it.' : 'The browser');
     }
     if (this.interactive) this.view.dataset.interactive = '';
     else delete this.view.dataset.interactive;

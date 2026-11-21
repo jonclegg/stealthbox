@@ -28,6 +28,7 @@ export class Banner {
     this.box.className = `banner tone-${state.tone}`;
     this.done.hidden = state !== NEEDS_YOU;
     this.answerHere.hidden = state !== WAITING_FOR_AGENT;
+    byId('banner-actions').hidden = state === PAUSED;
     if (state === PAUSED) {
       this.title.textContent = 'You have the browser';
       this.text.textContent = 'Use it as you would. Stealthbox holds after its current step and picks up from '

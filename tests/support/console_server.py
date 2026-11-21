@@ -120,7 +120,9 @@ class ConsoleServer:
         self.loop.close()
 
     async def _shut(self) -> None:
-        # Every connection drops at once, as when the process ends.
+        # No new connections, then every open one drops at once, as when the process ends.
+        for site in list(self.runner.sites):
+            await site.stop()
         for connection in list(self.runner.server.connections):
             connection.force_close()
         await self.runner.cleanup()

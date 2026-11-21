@@ -131,6 +131,16 @@ export function wireKeyboard(live) {
     commandHeld = false;
   });
 
+  // noVNC sends every key to the remote browser, Tab included, so a keyboard alone could
+  // never leave the view: F6 (the browser's own "next pane" key) leaves it, for the task's
+  // controls above (Hand back, when the owner took over).
+  view.addEventListener('keydown', (event) => {
+    if (event.key !== 'F6' || event.target.tagName !== 'CANVAS') return;
+    event.preventDefault();
+    event.stopPropagation();
+    [...byId('task-actions').querySelectorAll('button')].find((button) => !button.hidden)?.focus();
+  }, true);
+
   return {
     allow(on) {
       allowed = on;

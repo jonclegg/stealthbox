@@ -61,7 +61,7 @@
           <p class="banner-text" id="banner-text"></p>
           <p class="warning" id="banner-warning" hidden></p>
           <p class="hint" id="banner-hint"></p>
-          <div class="banner-actions">
+          <div class="banner-actions" id="banner-actions">
             <button class="button needs" type="button" id="done">Done, carry on</button>
             <button class="button" type="button" id="answer-here">Answer here</button>
             <p class="error" id="banner-error" role="alert"></p>
@@ -79,6 +79,7 @@
             <div class="view" id="view" data-mode="none" aria-label="Live browser">
               <img class="view-poster" id="view-poster" alt="The last screenshot of the browser" hidden>
               <div class="view-frame" id="view-frame"></div>
+              <p class="view-hint" aria-hidden="true">F6 leaves the browser</p>
               <div class="view-message" id="view-message" role="status" hidden>
                 <p id="view-message-text"></p>
                 <button class="button" type="button" id="view-retry">Try again</button>
@@ -86,7 +87,7 @@
               <input class="view-keys" id="view-keys" type="text" aria-label="Type into the browser" autocomplete="off"
                      autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
             </div>
-            <div class="view-bar">
+            <div class="view-bar" id="view-bar">
               <p class="view-tag" id="view-tag"></p>
               <button class="button" type="button" id="keyboard-button" aria-pressed="false">Keyboard</button>
               <button class="button" type="button" id="paste-button">Paste</button>

@@ -204,7 +204,7 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 .confirm p { flex-basis: 100%; font-weight: 600; }
 
 .banner { flex: none; display: grid; gap: 10px; margin: 12px 16px 0; padding: 14px 16px; border-radius: 10px;
-          border: 1px solid; overflow-wrap: anywhere; }
+          border-width: 1px; border-style: solid; overflow-wrap: anywhere; }
 .banner.tone-needs, .banner.tone-active, .banner.tone-neutral { color: var(--ink); }
 .banner-title { font-weight: 700; font-size: 15px; }
 .banner.tone-needs .banner-title { color: var(--needs-ink); }
@@ -213,11 +213,12 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 .banner-text a { font-weight: 600; }
 .banner .warning { font-size: 14px; color: var(--needs-ink); font-weight: 600; }
 .banner .hint { color: var(--ink); }
+.banner .hint:empty { display: none; }
 .banner-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .banner-actions .error, .banner-actions .done-note { flex-basis: 100%; }
 
 .tabs { flex: none; display: flex; gap: 4px; margin: 12px 16px 0; padding: 4px; border-radius: 10px; background: var(--raised); }
-.tabs button { flex: 1; min-height: 40px; border: 0; border-radius: 7px; background: transparent; font-weight: 600;
+.tabs button { flex: 1; min-height: 44px; border: 0; border-radius: 7px; background: transparent; font-weight: 600;
                font-size: 15px; cursor: pointer; color: var(--muted); }
 .tabs button[aria-selected="true"] { background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
 .panels { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 16px;
@@ -246,6 +247,10 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 .view-message { position: absolute; left: 12px; right: 12px; bottom: 12px; display: grid; gap: 8px; justify-items: start;
                 padding: 12px 14px; border-radius: var(--radius); background: var(--panel); color: var(--ink);
                 box-shadow: var(--shadow); font-size: 15px; }
+/* Over the view, so showing it moves nothing under a finger or pointer. */
+.view-hint { display: none; position: absolute; top: 8px; left: 8px; padding: 4px 10px; border-radius: 999px;
+             font-size: 13px; font-weight: 600; background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
+.view[data-interactive]:has(canvas:focus-visible) .view-hint { display: block; }
 /* The field the phone's keyboard types into: on screen (iOS shows a keyboard only for a field
    it can see) but invisible, and 16px so iOS does not zoom the page when it gets focus. */
 .view-keys { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0;
@@ -273,18 +278,18 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 .said.from-stealthbox { width: 92%; }
 .notice { align-self: center; text-align: center; font-size: 14px; color: var(--muted); max-width: 90%; overflow-wrap: anywhere; }
 .files { display: flex; flex-wrap: wrap; gap: 6px; }
-.files a { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 12px; border-radius: 999px;
+.files a { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 12px; border-radius: 999px;
            border: 1px solid var(--line); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 
 .steps { border-left: 2px solid var(--line); padding-left: 12px; width: 100%; }
-.steps summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--muted); min-height: 36px;
+.steps summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--muted); min-height: 44px;
                  display: flex; align-items: center; }
 .steps ol { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 12px; }
 .step { display: grid; gap: 2px; font-size: 15px; overflow-wrap: anywhere; }
 .step-head { font-size: 13px; font-weight: 700; color: var(--muted); }
 .step-did { font-family: var(--mono); font-size: 14px; }
 .step-saw, .step-why { color: var(--muted); }
-.step .button { justify-self: start; min-height: 36px; padding: 0 12px; font-size: 14px; margin-top: 4px; }
+.step .button { justify-self: start; padding: 0 12px; font-size: 14px; margin-top: 4px; }
 .step img { width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); margin-top: 6px; }
 .working-line { font-size: 14px; color: var(--accent-ink); font-weight: 600; }
 
@@ -319,7 +324,7 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 /* ---------- password fields (settings and the one-time password page) ---------- */
 .field { position: relative; }
 .field input { padding-right: 76px; }
-.field .show { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); margin: 0; min-height: 40px;
+.field .show { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); margin: 0; min-height: 44px;
                padding: 0 12px; font-size: 14px; font-weight: 600; color: var(--accent-ink); background: none; border: 0;
                cursor: pointer; }
 .field .tick { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); color: var(--ok-ink);

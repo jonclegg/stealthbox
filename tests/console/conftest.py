@@ -36,6 +36,8 @@ addEventListener('error', (event) => {
 addEventListener('unhandledrejection', (event) => window.__problems.push('unhandled rejection: ' + event.reason));
 """
 
+ELSEWHERE = "console.test"
+
 # A long poll or a steps request the console itself abandoned (it opened another task, or
 # the page navigated): not a failure.
 ABANDONED = re.compile(r"(wait=\d+|/steps\?after=\d+)$")
@@ -44,11 +46,17 @@ ABANDONED = re.compile(r"(wait=\d+|/steps\?after=\d+)$")
 class Console:
     """One device with the console open."""
 
-    def __init__(self, browser, server: ConsoleServer, size: str, color_scheme: str = "light"):
+    def __init__(self, browser, server: ConsoleServer, size: str, color_scheme: str = "light", host: str | None = None):
         self.server = server
         self.size = size
-        self.context = browser.new_context(**SIZES[size], color_scheme=color_scheme, base_url=server.url)
-        self.context.add_init_script(RECORD_PROBLEMS)
+        self.url = f"http://{host}:{server.port}" if host else server.url
+        self.context = browser.new_context(**SIZES[size], color_scheme=color_scheme, base_url=self.url)
+        # Patchright adds a script by rewriting the page as it loads, which fails the page's
+        # first stylesheet and image on any host but 127.0.0.1 (a test-only effect, seen with
+        # an empty script too). There, only requests and answers are watched.
+        self.records_scripts = host is None
+        if self.records_scripts:
+            self.context.add_init_script(RECORD_PROBLEMS)
         self.page: Page = self.context.new_page()
         self.allowed: set[int] = set()
         self.network_may_fail = False
@@ -120,7 +128,7 @@ class Console:
     def problems(self) -> list[str]:
         recorded = []
         for page in self.context.pages:
-            if not page.is_closed() and page.url.startswith(self.server.url):
+            if self.records_scripts and not page.is_closed() and page.url.startswith(self.url):
                 recorded += page.evaluate("window.__problems || []", isolated_context=False)
         return recorded + self.failures
 
@@ -150,11 +158,31 @@ class Console:
 
 
 @pytest.fixture(scope="session")
-def browser():
-    with sync_playwright() as playwright:
-        chromium = playwright.chromium.launch()
-        yield chromium
-        chromium.close()
+def playwright():
+    with sync_playwright() as running:
+        yield running
+
+
+# Patchright serves a reloaded page through its own route to add the scripts above, and
+# Chromium then counts the page as from outside this computer and blocks its WebSocket to
+# 127.0.0.1 (ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS). A page the API serves itself is
+# not affected; the check is off for the tests' browser only.
+BROWSER_ARGUMENTS = ["--disable-features=LocalNetworkAccessChecks"]
+
+
+@pytest.fixture(scope="session")
+def browser(playwright):
+    chromium = playwright.chromium.launch(args=BROWSER_ARGUMENTS)
+    yield chromium
+    chromium.close()
+
+
+@pytest.fixture(scope="session")
+def browser_elsewhere(playwright):
+    """A Chromium that finds this computer by another name, as a phone finds it through a share."""
+    chromium = playwright.chromium.launch(args=[*BROWSER_ARGUMENTS, f"--host-resolver-rules=MAP {ELSEWHERE} 127.0.0.1"])
+    yield chromium
+    chromium.close()
 
 
 @pytest.fixture
@@ -196,3 +224,13 @@ def devices(browser, server, size):
 @pytest.fixture
 def console(devices) -> Console:
     return devices()
+
+
+@pytest.fixture
+def elsewhere(browser_elsewhere, server, size):
+    """A console opened at http://console.test:<port>, not at 127.0.0.1."""
+    console = Console(browser_elsewhere, server, size, host=ELSEWHERE)
+    yield console
+    problems = console.problems()
+    console.close()
+    assert problems == [], problems
