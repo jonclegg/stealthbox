@@ -16,7 +16,8 @@ SAME = Screen(True, True)
 
 
 def situation(**changes) -> prompt.Situation:
-    values = dict(message="Find a kettle", sender=CALLER, conversation=[], notebook="Guidance that ships",
+    values = dict(message="Find a kettle", sender=CALLER, today="Saturday 21 November 2026", conversation=[],
+                  notebook="Guidance that ships",
                   memory=[], step=1, stuck_steps=12, recent=[], last_read=None, still=0, still_limit=3, stuck=False,
                   url="https://shop.example/", screenshot_size=(1280, 720),
                   viewport={"width": 1280, "height": 720, "ratio": 1}, hints=[], blocks=[])
@@ -26,11 +27,17 @@ def situation(**changes) -> prompt.Situation:
 
 def test_the_sections_come_in_order():
     text = prompt.build(situation())
-    marks = ["You are Stealthbox.", "Conversation so far:", "Caller's latest message: Find a kettle",
+    marks = ["You are Stealthbox.", "Today is Saturday 21 November 2026.", "Conversation so far:", "Caller's latest message: Find a kettle",
              "Your notebook", "Your working memory", "Step 1.", "Current URL:", "Actions:", "To sign in,",
              "If a bot check is on screen, work it", "Detected from the DOM right now:", "Reply with ONLY a JSON object"]
     positions = [text.index(mark) for mark in marks]
     assert positions == sorted(positions)
+
+
+def test_the_model_is_told_the_date_for_a_message_that_counts_from_today():
+    text = prompt.conversation(situation(message="Book one night two weeks from today",
+                                         today="Saturday 21 November 2026"))
+    assert text.startswith("Today is Saturday 21 November 2026.\n\n")
 
 
 def test_the_first_message_says_so():

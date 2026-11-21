@@ -47,9 +47,13 @@ _targets: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 def site_of(url: str) -> str:
-    """The site a URL is on, for the notebook and for goto: its host without www."""
-    host = (urlparse(url or "").hostname or "").lower()
-    return host.removeprefix("www.")
+    """The site a URL is on, for the notebook and for goto: its host without www. Only a web
+    page is on a site: a run that started on chrome://newtab/ was logged as a site "newtab",
+    whose recent runs (every task's) were then shown on the first step of the next task."""
+    parsed = urlparse(url or "")
+    if parsed.scheme not in ("http", "https"):
+        return ""
+    return (parsed.hostname or "").lower().removeprefix("www.")
 
 
 def address_refusal(url: str, allow_local_sites: bool) -> str | None:

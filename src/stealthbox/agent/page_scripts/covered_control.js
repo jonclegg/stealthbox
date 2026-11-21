@@ -5,6 +5,10 @@
   const stack = document.elementsFromPoint(x, y);
   const top = stack[0];
   if (!top || top.closest(controls)) return null;
+  // A click on a web component's own content (a shop's date picker, be-datepicker): from the
+  // document only its host shows, and what lies under the component was called covered by it,
+  // so the model was told to scroll away from the calendar it was using.
+  if (top.shadowRoot && top.shadowRoot.elementFromPoint(x, y)) return null;
   const label = top.closest('label');
   for (const el of stack.slice(1)) {
     const control = el.closest(controls);
