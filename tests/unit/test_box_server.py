@@ -87,10 +87,34 @@ async def test_json_list_points_every_socket_at_the_box(box, path):
         f"ws://127.0.0.1:{box.client.port}/devtools/page/AAAA1111"]
 
 
-async def test_a_proxy_in_front_names_the_public_address(box):
+async def test_forwarded_headers_never_name_the_socket_address(box):
+    """The control server is never forwarded: the address is the loopback one the client used."""
     answer = await box.client.get("/json/version", headers={"X-Forwarded-Host": "cdp.example.com, internal:9222",
                                                             "X-Forwarded-Proto": "https, http"})
-    assert (await answer.json())["webSocketDebuggerUrl"] == "wss://cdp.example.com/devtools/browser/browser-guid"
+    assert (await answer.json())["webSocketDebuggerUrl"] == \
+        f"ws://127.0.0.1:{box.client.port}/devtools/browser/browser-guid"
+
+
+@pytest.mark.parametrize("host", ["attacker.example:9222", "attacker.example", "127.0.0.1.attacker.example:9222",
+                                  "stealthbox2:9222", "10.0.0.5:9222", "", "user@127.0.0.1:9222"])
+@pytest.mark.parametrize("path", ["/", "/json/list", "/json/version", "/json", "/egress", "/ready"])
+async def test_a_request_for_any_name_but_this_computer_is_refused(box, host, path):
+    """A page whose name is rebound to 127.0.0.1 is same-origin with itself: only the Host
+    header tells it apart, as Chrome's own CDP server tells it apart."""
+    answer = await box.client.get(path, headers={"Host": host})
+    assert answer.status == 403 and (await answer.json()) == {"error": "this server answers only to this computer's name"}
+
+
+async def test_a_socket_for_another_name_is_refused(box):
+    with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
+        await box.client.ws_connect("/devtools/page/AAAA1111", headers={"Host": "attacker.example:9222"})
+    assert refused.value.status == 403 and box.browsers.browsers[MAIN].connections == 0
+
+
+@pytest.mark.parametrize("host", ["localhost:{port}", "127.0.0.1:{port}", "[::1]:{port}", "LOCALHOST.:{port}"])
+async def test_this_computers_names_are_answered(box, host):
+    answer = await box.client.get("/json/version", headers={"Host": host.format(port=box.client.port)})
+    assert answer.status == 200
 
 
 async def test_the_main_browser_takes_no_parameters(box):

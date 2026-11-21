@@ -385,6 +385,8 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
 `examples/` and outside CDP clients depend on it:
 
 - CDP on 9222: `/json/*` and `/devtools/*`, byte for byte, with the socket address rewritten.
+  It answers only a request that names this computer (a loopback `Host`), as Chrome's own
+  CDP server does, and a POST or socket only from no page or the same loopback origin.
 - `POST /input`: `{"target": "<tab id>", "actions": [...]}` with `move`, `path`, `down`,
   `up`, `click`, `wheel`, `type`, `key`, `sleep`, delivered as X11 events; answers with the
   real cursor position.

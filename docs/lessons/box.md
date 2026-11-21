@@ -107,6 +107,7 @@ hold the box to it. Three arguments were left out on purpose and only those
 | tini as PID 1 | `box/Dockerfile` | 455 crashpad zombies after a day | `test_the_image_has_what_the_box_runs` |
 | /dev/shm 2 GB, memory ceiling 6 GB / 14 GB with swap | `box/compose.yml` | tabs crashed with 64 MB; a laptop filled RAM and swap, Chrome hung for hours | `test_it_runs_beside_an_older_stealthbox` |
 | Origin guard on sockets and POSTs | `box/guards.py`, `server.py` | a page in the owner's browser opening CDP or posting a no-cors form | `test_box_guards.py`, `test_a_socket_from_a_foreign_page_is_refused`, `test_a_cross_site_post_never_reaches_a_route` |
+| Every request, GET and socket included, must name this computer in its Host (a loopback name or address); forwarded headers are never read | `box/guards.py`, `server.py` | a page whose name is rebound to 127.0.0.1 reading `/json/list` (every tab's address and title), `/` and `/egress`, as Chrome's own CDP server refuses it | `test_a_request_for_any_name_but_this_computer_is_refused`, `test_a_socket_for_another_name_is_refused`, `test_this_computers_names_are_answered`, `test_forwarded_headers_never_name_the_socket_address` |
 | The client's socket ends when Chrome's does | `cdp.py::proxy_socket` | a client believing it is still connected | `test_the_client_socket_ends_when_chromes_does` |
 
 ## Running the image

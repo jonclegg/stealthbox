@@ -2,13 +2,15 @@
 127.0.0.1 only, and anyone who reaches CDP controls the browser and every site it is
 signed in to. What these guards keep out is a web page in the owner's own browser:
 
+- Every request (GET and WebSocket too) must name this computer in its Host: a page whose
+  own name is rebound to 127.0.0.1 is same-origin with itself, so only its Host header tells
+  it apart, as Chrome's own CDP server tells it apart. Without this it could read
+  /json/list (every tab's address and title), the browsers' state and the egress table.
 - A WebSocket upgrade or a POST that carries an Origin must come from DevTools, or from
   a page whose Origin is the very loopback host and port the request was sent to.
   Programs (Playwright, Puppeteer, the API) send no Origin and are let in; a browser
   always sends one on a cross-site POST, so a no-cors form cannot open or close
   browsers here without reading the answer.
-- A request's Host decides the Origin check only when it is a loopback name, so a page
-  that rebinds its own name to this machine is still another origin.
 """
 
 from __future__ import annotations
@@ -43,6 +45,12 @@ def is_loopback(hostname: str) -> bool:
         return ipaddress.ip_address(hostname).is_loopback
     except ValueError:
         return False
+
+
+def host_is_loopback(host: str | None) -> bool:
+    """Whether a Host header names this computer: a loopback name or address and a port."""
+    request_host = host_port(host or "", 80)
+    return request_host is not None and is_loopback(request_host[0])
 
 
 def origin_is_allowed(origin: str | None, host: str | None, request_scheme: str = "http") -> bool:

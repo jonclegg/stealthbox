@@ -14,7 +14,7 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 import aiohttp
@@ -164,18 +164,6 @@ async def set_lifecycle_state(port: int, targets: list[str], state: str) -> list
             continue
         done.append(target)
     return done
-
-
-def ws_scheme(headers: Mapping[str, str], scheme: str) -> str:
-    """wss when the client came in over HTTPS (a TLS-terminating proxy in front)."""
-    proto = headers.get("X-Forwarded-Proto", scheme).split(",", 1)[0].strip().lower()
-    return "wss" if proto == "https" else "ws"
-
-
-def external_host(headers: Mapping[str, str], port: int) -> str:
-    """The host the client reached the box at, for the socket addresses it is given."""
-    forwarded = headers.get("X-Forwarded-Host", "").split(",", 1)[0].strip()
-    return forwarded or headers.get("Host") or f"localhost:{port}"
 
 
 def rewrite_socket_urls(data: dict | list, base: str) -> dict | list:

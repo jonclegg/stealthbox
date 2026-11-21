@@ -31,7 +31,7 @@ from stealthbox.box import cdp, egress as egress_module, geometry, input as nati
 from stealthbox.box.browsers import IMAGE_FONTS, RENDER_NODE, Browser, BrowserError, Browsers, Launcher
 from stealthbox.box.egress import Egress, EgressError
 from stealthbox.box.geoip import GeoIP
-from stealthbox.box.guards import origin_is_allowed
+from stealthbox.box.guards import host_is_loopback, origin_is_allowed
 from stealthbox.box.persona import Catalogue, Host
 from stealthbox.config import BoxConfig
 from stealthbox.data import Data
@@ -50,7 +50,11 @@ def error(message: str, status: int) -> web.Response:
 
 @web.middleware
 async def guard_and_answer_errors(request: web.Request, handler):
-    """No POST from a web page on another site (guards.py), and every refusal as JSON."""
+    """Nothing for a name but this computer's, no POST from a web page on another site
+    (guards.py), and every refusal as JSON."""
+    if not host_is_loopback(request.headers.get("Host")):
+        logger.warning("Refused %s %s for Host %r", request.method, request.path, request.headers.get("Host"))
+        return error("this server answers only to this computer's name", 403)
     if request.method == "POST" and not origin_is_allowed(request.headers.get("Origin"), request.headers.get("Host")):
         return error("untrusted origin", 403)
     try:
@@ -80,8 +84,9 @@ async def json_body(request: web.Request, required: bool) -> dict:
 
 
 def socket_base(request: web.Request, prefix: str) -> str:
-    port = request.app[BROWSERS].config.port
-    return f"{cdp.ws_scheme(request.headers, request.scheme)}://{cdp.external_host(request.headers, port)}/{prefix}devtools/"
+    """Where a client reaches the browser's sockets: the loopback name and port it used (the
+    guard lets nothing else in), so a client on the host gets the port published there."""
+    return f"ws://{request.headers['Host']}/{prefix}devtools/"
 
 
 async def chrome_json(request: web.Request, browser: Browser, endpoint: str, prefix: str) -> web.Response:
@@ -134,8 +139,7 @@ async def proxy_devtools(request: web.Request, browser: Browser) -> web.WebSocke
 
 
 def refuse_untrusted_socket(request: web.Request) -> web.Response | None:
-    scheme = request.headers.get("X-Forwarded-Proto", request.scheme)
-    if origin_is_allowed(request.headers.get("Origin"), request.headers.get("Host"), request_scheme=scheme):
+    if origin_is_allowed(request.headers.get("Origin"), request.headers.get("Host")):
         return None
     logger.warning("Refused a CDP socket from Origin %r for Host %r", request.headers.get("Origin"),
                    request.headers.get("Host"))
