@@ -1,10 +1,195 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Stealthbox console</title>
+<link rel="icon" href="/console/brand/favicon.png">
+<link rel="apple-touch-icon" href="/console/brand/apple-touch-icon.png">
 <link rel="stylesheet" href="/console/style.css">
+<script type="module" src="/console/app.js"></script>
 </head>
-<body><main><div class="card">
-<h1>Stealthbox console</h1>
-<form method="post" action="/console/sign-out"><button type="submit">Sign out</button></form>
-</div></main></body></html>
+<body class="console">
+<div class="app" id="app" data-screen="list">
+  <header class="topbar">
+    <a class="brand" href="#"><img src="/console/brand/favicon.png" alt="" width="28" height="28">Stealthbox</a>
+    <nav aria-label="Console"><a href="#/settings" id="settings-link">Settings</a></nav>
+  </header>
+  <p class="connection" id="connection" role="status" hidden>Reconnecting…</p>
+
+  <div class="layout">
+    <nav class="rail" aria-label="Tasks">
+      <form class="start" id="start-form">
+        <label for="start-text">Ask Stealthbox to do something</label>
+        <div class="start-row">
+          <textarea id="start-text" rows="2" placeholder="e.g. check my order status on example.com"
+                    enterkeyhint="go"></textarea>
+          <button class="button primary" type="submit" id="start-button">Start</button>
+        </div>
+        <p class="error" id="start-error" role="alert"></p>
+      </form>
+      <div class="task-list" id="task-list"><p class="list-empty" id="list-empty">Loading…</p></div>
+    </nav>
+
+    <main class="main" id="main">
+      <section class="empty" id="empty-screen">
+        <h1>Nothing to show yet</h1>
+        <p id="empty-text">Tasks appear here when you or your agent ask Stealthbox to do something. Each one gets its own browser.</p>
+      </section>
+
+      <section class="task" id="task-screen" data-panel="browser" aria-labelledby="task-title" hidden>
+        <div class="task-head">
+          <a class="back" href="#">‹ Tasks <span class="count" id="needs-count" hidden></span></a>
+          <div class="title-row"><h1 id="task-title" tabindex="-1"></h1><span class="pill" id="task-state"></span></div>
+          <p class="task-message" id="task-message"></p>
+          <div class="now"><p id="task-now"></p><p class="cost" id="task-cost"></p></div>
+          <p class="done-note" id="task-note" role="status"></p>
+          <div class="actions" id="task-actions">
+            <button class="button primary" type="button" id="take-over">Take over</button>
+            <button class="button primary" type="button" id="hand-back">Hand back</button>
+            <button class="button danger" type="button" id="stop">Stop</button>
+            <button class="button" type="button" id="close">Close</button>
+            <p class="error" id="actions-error" role="alert"></p>
+          </div>
+          <div class="confirm" id="close-confirm" hidden>
+            <p>Close this task? It leaves the list and gives up its browser.</p>
+            <button class="button danger filled" type="button" id="close-yes">Close it</button>
+            <button class="button" type="button" id="close-no">Cancel</button>
+          </div>
+        </div>
+
+        <div class="banner" id="banner" hidden>
+          <p class="banner-title" id="banner-title"></p>
+          <p class="banner-text" id="banner-text"></p>
+          <p class="warning" id="banner-warning" hidden></p>
+          <p class="hint" id="banner-hint"></p>
+          <div class="banner-actions" id="banner-actions">
+            <button class="button needs" type="button" id="done">Done, carry on</button>
+            <button class="button" type="button" id="answer-here">Answer here</button>
+            <p class="error" id="banner-error" role="alert"></p>
+            <p class="done-note" id="banner-note" role="status"></p>
+          </div>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Show">
+          <button type="button" role="tab" id="tab-browser" aria-controls="stage" aria-selected="true">Browser</button>
+          <button type="button" role="tab" id="tab-conversation" aria-controls="side" aria-selected="false">Conversation</button>
+        </div>
+
+        <div class="panels">
+          <section class="stage" id="stage" role="tabpanel" aria-labelledby="tab-browser">
+            <div class="view" id="view" data-mode="none" aria-label="Live browser">
+              <img class="view-poster" id="view-poster" alt="The last screenshot of the browser" hidden>
+              <div class="view-frame" id="view-frame"></div>
+              <p class="view-hint" aria-hidden="true">F6 leaves the browser</p>
+              <div class="view-message" id="view-message" role="status" hidden>
+                <p id="view-message-text"></p>
+                <button class="button" type="button" id="view-retry">Try again</button>
+              </div>
+              <input class="view-keys" id="view-keys" type="text" aria-label="Type into the browser" autocomplete="off"
+                     autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
+            </div>
+            <div class="view-bar" id="view-bar">
+              <p class="view-tag" id="view-tag"></p>
+              <button class="button" type="button" id="keyboard-button" aria-pressed="false">Keyboard</button>
+              <button class="button" type="button" id="paste-button">Paste</button>
+              <p class="error" id="view-error" role="alert"></p>
+              <p class="done-note" id="view-note" role="status"></p>
+            </div>
+          </section>
+
+          <section class="side" id="side" role="tabpanel" aria-labelledby="tab-conversation">
+            <ol class="thread" id="thread" aria-label="Conversation"></ol>
+            <form class="composer" id="composer">
+              <label class="visually-hidden" for="composer-text">Message to Stealthbox</label>
+              <textarea id="composer-text" rows="2"></textarea>
+              <button class="button primary" type="submit" id="send">Send</button>
+              <p class="hint" id="composer-hint"></p>
+              <p class="error" id="composer-error" role="alert"></p>
+            </form>
+          </section>
+        </div>
+      </section>
+
+      <section class="settings" id="settings-screen" aria-labelledby="settings-title" hidden>
+        <div class="settings-inner">
+          <div>
+            <a class="back" href="#">‹ Tasks</a>
+            <h1 id="settings-title" tabindex="-1">Settings</h1>
+          </div>
+
+          <section class="card" aria-labelledby="password-title">
+            <h2 id="password-title">Console password</h2>
+            <p>Changing it signs out every other device.</p>
+            <form class="form" id="password-form">
+              <input type="text" name="username" value="stealthbox" autocomplete="username" hidden>
+              <label for="current-password">Current password</label>
+              <input id="current-password" type="password" autocomplete="current-password" required>
+              <label for="new-password">New password</label>
+              <p class="hint" id="new-password-hint">At least 8 characters. Your password manager can save it.</p>
+              <div class="field">
+                <input id="new-password" type="password" autocomplete="new-password"
+                       aria-describedby="new-password-hint new-password-verdict new-password-advice" required>
+                <button class="show" type="button" id="show-passwords" aria-controls="new-password again-password"
+                        aria-pressed="false">Show</button>
+              </div>
+              <div class="strength"><div class="segments" id="new-password-segments" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+                <span class="verdict" id="new-password-verdict" aria-live="polite"></span></div>
+              <p class="hint" id="new-password-advice"></p>
+              <label for="again-password">Confirm password</label>
+              <div class="field">
+                <input id="again-password" type="password" autocomplete="new-password" aria-describedby="again-password-error" required>
+                <span class="tick" id="again-password-tick" aria-hidden="true">✓</span>
+              </div>
+              <p class="hint bad" id="again-password-error" aria-live="polite"></p>
+              <button class="button primary" type="submit" id="change-password">Change password</button>
+              <p class="error" id="password-error" role="alert"></p>
+              <p class="done-note" id="password-note" role="status"></p>
+            </form>
+          </section>
+
+          <section class="card" aria-labelledby="devices-title">
+            <h2 id="devices-title">Signed-in devices</h2>
+            <ul class="items" id="devices"></ul>
+            <p class="done-note" id="devices-note" role="status"></p>
+            <div class="card-actions">
+              <button class="button danger" type="button" id="sign-out-all">Sign out everywhere</button>
+            </div>
+            <div class="confirm" id="sign-out-all-confirm" hidden>
+              <p>Sign out every device, this one too?</p>
+              <button class="button danger filled" type="button" id="sign-out-all-yes">Sign out everywhere</button>
+              <button class="button" type="button" id="sign-out-all-no">Cancel</button>
+              <p class="error" id="sign-out-all-error" role="alert"></p>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="logins-title">
+            <h2 id="logins-title">Saved logins</h2>
+            <p>Stealthbox signs in to these sites for you. Their passwords are never shown.</p>
+            <ul class="items" id="logins"></ul>
+            <p class="done-note" id="logins-note" role="status"></p>
+          </section>
+
+          <section class="card" aria-labelledby="share-title">
+            <h2 id="share-title">Share link</h2>
+            <div id="share-remote" hidden>
+              <p class="hint">Open this address on another device to use the console there.</p>
+              <div class="share-address"><code id="share-address"></code>
+                <button class="button" type="button" id="copy-address">Copy</button></div>
+              <p class="error" id="copy-error" role="alert"></p>
+              <p class="done-note" id="copy-note" role="status"></p>
+            </div>
+            <p class="hint" id="share-local" hidden>Only this computer can open this address. For a link that works on
+              your phone, run <code>stealthbox share</code> on this computer: it prints one.</p>
+          </section>
+        </div>
+      </section>
+
+      <section class="empty" id="missing-screen" hidden>
+        <h1 id="missing-title">No such task</h1>
+        <p id="missing-text"></p>
+        <a class="button" href="#">Show all tasks</a>
+      </section>
+    </main>
+  </div>
+  <p class="visually-hidden" id="announce" aria-live="polite"></p>
+</div>
+</body></html>

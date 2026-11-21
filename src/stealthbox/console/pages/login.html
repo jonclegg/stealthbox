@@ -7,7 +7,7 @@ encrypted on the machine running Stealthbox. Your agent never sees it.</p>
   <input id="username" name="username" type="text" autocomplete="username" spellcheck="false"
          value="{{username}}" required autofocus>
   <label for="password">Password</label>
-  <input id="password" name="password" type="password" autocomplete="current-password" required>
-  <p class="hint">If {{site}} sends you a one-time code when Stealthbox signs in, Stealthbox will ask you for it.</p>
-  <button type="submit">Save login</button>
+  <input id="password" name="password" type="password" autocomplete="current-password" aria-describedby="code-hint" required>
+  <p class="hint" id="code-hint">If {{site}} sends you a one-time code when Stealthbox signs in, Stealthbox will ask you for it.</p>
+  <button class="button primary" type="submit" data-working="Saving…">Save login</button>
 </form>

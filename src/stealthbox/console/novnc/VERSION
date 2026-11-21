@@ -1,0 +1,3 @@
+@novnc/novnc 1.7.0, from https://registry.npmjs.org/@novnc/novnc/-/novnc-1.7.0.tgz
+integrity sha512-ucEJOx4T2avIRCleodk7YobZj5O2Ga2AeLfQ69A/yjG9HHba2+PDgwSkN3FttrmG+70ZGx21sElNFouK13RzyA==
+Unchanged: core/, vendor/, LICENSE.txt (MPL-2.0), AUTHORS and docs/LICENSE.*
