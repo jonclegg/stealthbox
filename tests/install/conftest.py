@@ -78,7 +78,7 @@ class Sandbox:
         self.environment = {
             "HOME": str(self.home), "PATH": f"{self.fake_bin}:{self.base_bin}", "FAKE_STATE": str(self.state),
             "STEALTHBOX_APPLICATIONS_DIR": str(self.applications), "STEALTHBOX_BIN_DIR": str(self.bin_dir),
-            "STEALTHBOX_DRM_DIR": str(self.drm), "STEALTHBOX_BREW_DIRS": str(self.root / "no-brew-here"), "STEALTHBOX_POLL_SECONDS": "0.1", "STEALTHBOX_TICK_SECONDS": "0.05",
+            "STEALTHBOX_DRM_DIR": str(self.drm), "STEALTHBOX_BREW_DIRS": str(self.root / "no-brew-here"), "STEALTHBOX_POLL_SECONDS": "0.05", "STEALTHBOX_TICK_SECONDS": "0.01",
             "STEALTHBOX_START_SECONDS": "20", "STEALTHBOX_COMMAND_SECONDS": "10", "LANG": "C",
         }
         self.scenario = {}
