@@ -116,10 +116,12 @@ done
 [ "$(json "$work/smoke.out" 'data["results"][0]["reached"]')" = True ] || fail "example.com was not reached"
 screenshot=$(json "$work/smoke.out" 'data["results"][0]["screenshot"]')
 [ -n "$screenshot" ] || fail "no screenshot was named"
+# Named where this computer has it, not inside the box.
+[ -f "$screenshot" ] || fail "the screenshot is not on this computer: $screenshot"
 
 if [ "$without_key" = no ]; then
   echo "--- using it: a goal, waited on until it stops"
-  run chat stealthbox chat "Open example.com and tell me the heading on the page." --wait 90 --json
+  run chat stealthbox chat "Open example.com and tell me the heading on the page." --json
   task=$(json "$work/chat.out" 'data["task"]["id"]')
   tries=0
   while [ "$(json "$work/chat.out" 'data["task"]["state"]')" = working ]; do

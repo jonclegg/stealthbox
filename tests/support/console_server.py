@@ -127,19 +127,22 @@ class ConsoleServer:
         # No new connections, then every open one drops at once, as when the process ends.
         for site in list(self.runner.sites):
             await site.stop()
+        # A connection the browser opened just as the listener closed is still accepted, by a
+        # callback already queued; it is let in now, so it is dropped with the others.
+        await asyncio.sleep(0.1)
         for connection in list(self.runner.server.connections):
             connection.force_close()
-        # A connection object the browser dropped and nothing holds is freed now, while its
-        # server can still hear it go; freed after the server closed, asyncio raises in __del__.
-        gc.collect()
-        await self.runner.cleanup()
         # Requests still waiting end now, as they would when the process ends.
         others = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
         for task in others:
             task.cancel()
         await asyncio.gather(*others, return_exceptions=True)
-        # The cancelled requests' connections finish closing before the loop goes.
+        # The dropped connections finish closing, and one the browser dropped that nothing holds
+        # is freed, while their server can still hear them go: a connection freed after the
+        # server closed makes asyncio raise in its __del__.
         await asyncio.sleep(0.1)
+        gc.collect()
+        await self.runner.cleanup()
 
     def share(self) -> str:
         """Start the share, as `stealthbox share` does; its address."""

@@ -174,3 +174,13 @@ async def test_a_question_for_the_user_links_from_where_the_owner_is_now(api, be
     assert after["entries"][-1]["url"] == "http://127.0.0.1:8423/console#task-one"
     listed = (await (await api.get("/v1/tasks", headers=device)).json())["tasks"][0]
     assert listed["waiting"]["url"] == f"{SHARE_ADDRESS}/console#task-one"
+
+
+async def test_before_a_password_the_key_link_opens_through_the_share(api, bearer, data):
+    """The owner away from the computer sets up everything through the share."""
+    data.console_password.unlink()
+    await api.post("/v1/share", headers=bearer)
+    link = await (await api.post("/v1/links", json={"kind": "key"}, headers=bearer)).json()
+    assert link["url"].startswith(f"{SHARE_ADDRESS}/link/")
+    page = await api.get(link["url"].removeprefix(SHARE_ADDRESS), headers={"Host": SHARE_ADDRESS.removeprefix("https://")})
+    assert page.status == 200

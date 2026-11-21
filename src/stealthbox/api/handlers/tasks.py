@@ -118,7 +118,8 @@ async def get_task(request: web.Request) -> web.Response:
 
 async def list_tasks(request: web.Request) -> web.Response:
     context = context_of(request)
-    return reply({"tasks": [task_view(context, task_id, state, steps) for task_id, state, steps in context.store.tasks()]})
+    return reply({"tasks": [task_view(context, task_id, state, steps)
+                            for task_id, state, steps in context.store.tasks()]})
 
 
 async def get_changes(request: web.Request) -> web.Response:

@@ -295,11 +295,22 @@ def test_i_the_caller_answered_first(console, server):
     waiting_for_user(server, text="Approve the payment in the browser, then press Done, carry on.")
     page = console.sign_in("task-sign-in")
     expect(page.get_by_role("button", name="Done, carry on")).to_be_visible()
-    # The caller's answer lands between the console's last look and its press.
+    # The caller's answer lands between the console's last look and its press: the task's
+    # long poll is held (the one under way returns first), so the console cannot see it.
+    held = []
+    polls = re.compile(r"/v1/tasks/task-sign-in\?.*&wait=")
+    page.route(polls, hold := lambda route: held.append(route))
+    for _ in range(100):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    assert held, "the console's poll came back"
     server.message("task-sign-in", "caller-answer", "I approved it myself.", CALLER, question_seq(server, "task-sign-in"))
     page.get_by_role("button", name="Done, carry on").dispatch_event("click")
     expect(page.locator("#task-note")).to_have_text(
         "This was already answered by the agent that asked: “I approved it myself.”.")
+    # Taking the route away lets the held polls go on.
+    page.unroute(polls, hold)
     expect(page.locator("#task-state")).to_have_text("Working")
 
 

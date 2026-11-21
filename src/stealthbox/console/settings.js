@@ -31,7 +31,8 @@ export class Settings {
   // What is set up, as rows; the share's address goes to the share card.
   setUp(status) {
     this.showShare(status.share_url);
-    const fact = (name, value) => element('li', { className: 'item' }, element('p', { className: 'item-name', text: name }),
+    const fact = (name, value) => element('li', { className: 'item' },
+                                          element('p', { className: 'item-name', text: name }),
                                           element('p', { className: 'item-detail', text: value }));
     return [
       fact('Browser', status.ready ? 'Ready' : 'Starting. Look again in a minute.'),
