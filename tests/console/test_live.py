@@ -113,8 +113,6 @@ def test_the_view_stays_in_sight_with_the_phone_keyboard_up(console, server, scr
     page.set_viewport_size({"width": 375, "height": 420})
     page.wait_for_function("document.getElementById('view').getBoundingClientRect().bottom <= 420")
     view = page.locator("#view").bounding_box()
-    DIAGNOSTIC = page.evaluate("[...document.querySelectorAll('body *')].filter(n=>n.getBoundingClientRect().height>0 && n.getBoundingClientRect().top<420).map(n=>n.tagName+'#'+n.id+' '+n.className+' '+Math.round(n.getBoundingClientRect().top)+'+'+Math.round(n.getBoundingClientRect().height)+' '+(n.children.length?'':n.textContent.slice(0,40))).slice(0,80)", isolated_context=False)
-    print("LAYOUT\n" + "\n".join(DIAGNOSTIC))
     assert view["y"] >= 0 and view["y"] + view["height"] <= 420 and view["height"] >= 200, view
     expect(page.locator("#task-message")).to_be_hidden()
     expect(page.locator("#banner")).to_be_hidden()
@@ -122,6 +120,21 @@ def test_the_view_stays_in_sight_with_the_phone_keyboard_up(console, server, scr
     page.keyboard.press("Enter")
     screen.wait_for(lambda: "ok" in screen.typed() and (True, 0xff0d) in screen.keys())
     console.assert_fits()
+
+
+@pytest.mark.parametrize("size", ["phone"])
+def test_a_wide_font_keeps_the_view_buttons_on_one_row_with_the_tag(console, server, screen):
+    """With the keyboard up every pixel counts: a font wider than the Mac's (Linux's) must not push Paste onto a row
+    of its own, which took 52 px from the view."""
+    working_task(server)
+    server.store.pause("task-live")
+    page = console.sign_in("task-live")
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    page.locator("#view-tag").evaluate("tag => { tag.textContent = 'You have control of the browser, all of it'; }")
+    bar = page.locator("#view-bar").bounding_box()
+    keyboard = page.locator("#keyboard-button").bounding_box()
+    paste = page.locator("#paste-button").bounding_box()
+    assert keyboard["y"] == paste["y"] and bar["height"] <= 52, (bar, keyboard, paste)
 
 
 @pytest.mark.parametrize("size", ["desktop"])

@@ -28,6 +28,8 @@ in Chromium against the real API (`pytest -m browser tests/console`).
 | A touch screen types through an invisible 16px field that always holds two characters | iOS shows a keyboard only for a field it can see, zooms for under 16px, and Android keyboards report most keys only as input events | `test_c_take_over_type_and_paste_then_hand_back`, `test_the_view_stays_in_sight_with_the_phone_keyboard_up` |
 | The console takes the visual viewport's height while the page is not zoomed | iOS Safari does not shrink the page for its keyboard | `test_the_view_stays_in_sight_with_the_phone_keyboard_up` (Chromium only; not run on iOS) |
 | Paste sets the remote clipboard and presses Ctrl+V there | The remote browser runs on Linux; noVNC alone would paste the remote clipboard's old text | `test_c_take_over_type_and_paste_then_hand_back`, `test_ctrl_v_on_the_view_pastes_what_this_computer_copied` |
+| The tag in the view's bar takes what the buttons leave and wraps its own words | A font wider than the Mac's (Linux's) pushed Paste onto a row of its own: 52 px less view with the keyboard up, and a tap measured before the bar settled landed elsewhere | `test_a_wide_font_keeps_the_view_buttons_on_one_row_with_the_tag` |
+| Chromium on Linux fires a real paste event for Control+V, carrying the real clipboard; on a Mac only Command does | The test put the text on the clipboard and sent the event itself only on a Mac; before, an earlier test's clipboard text arrived first | `test_ctrl_v_on_the_view_pastes_what_this_computer_copied` |
 | F6 leaves the view | noVNC sends Tab to the remote page, so the keyboard could never leave it | `test_the_main_flow_works_with_the_keyboard_alone` |
 
 ## The page

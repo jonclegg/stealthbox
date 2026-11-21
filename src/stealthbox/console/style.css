@@ -256,7 +256,8 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 .view-keys { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0;
              opacity: 0; font-size: 16px; }
 .view-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
-.view-tag { font-size: 14px; font-weight: 600; color: var(--muted); margin-right: auto; }
+/* The tag takes what the buttons leave and wraps its own words, so a wide font cannot push a button onto a row of its own. */
+.view-tag { flex: 1 1 0; min-width: 0; font-size: 14px; font-weight: 600; color: var(--muted); }
 .view-tag.control { color: var(--accent-ink); }
 .view-bar .error, .view-bar .done-note { flex-basis: 100%; }
 
