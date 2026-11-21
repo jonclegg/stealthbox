@@ -31,6 +31,7 @@ class Situation:
 
     message: str
     sender: str                         # CALLER or USER
+    today: str                          # the box's date, as words: "Saturday 21 November 2026"
     conversation: list[dict]            # the task's log entries before this message
     notebook: str                       # Notebook.context_for the site the page is on
     memory: list[str]                   # remembered on earlier messages, then this one's, then notices
@@ -81,7 +82,10 @@ def identity() -> str:
 
 def conversation(situation: Situation) -> str:
     who = "Caller" if situation.sender == CALLER else "User"
-    return (f"Conversation so far:\n{conversation_text(situation.conversation)}\n\n"
+    # A message may name a date by today ("one night two weeks from today"): without the date
+    # the model took a booking form's default (today) for two weeks out (2026-11-21).
+    return (f"Today is {situation.today}.\n\n"
+            f"Conversation so far:\n{conversation_text(situation.conversation)}\n\n"
             f"{who}'s latest message: {_filtered(situation.message, situation.sender)}")
 
 

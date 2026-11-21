@@ -53,6 +53,8 @@ REPEATED = (" (the same action at the same place as your last two steps, on the 
             "working, so do something different)")
 THINKING_CHARACTERS = 4000
 ERROR_CHARACTERS = 200
+# The date the prompt gives, in the box's own timezone.
+TODAY = "%A %d %B %Y"
 # Steps whose page navigated under a call: tried again, as a closed tab is replaced.
 NAVIGATED = ("Execution context was destroyed", "navigat")
 
@@ -223,7 +225,7 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     viewport = facts(run.page)
     run.platform = viewport["platform"]
     text = prompt.build(prompt.Situation(
-        message=job.message, sender=job.sender, conversation=job.conversation,
+        message=job.message, sender=job.sender, today=time.strftime(TODAY), conversation=job.conversation,
         notebook=job.notebook.context_for(site_of(url)), memory=[*job.remembered, *run.memory, *notices],
         step=len(run.history) + 1, stuck_steps=config.stuck_steps, recent=run.history[-config.recent_steps_shown:],
         last_read=run.last_read if run.history and run.history[-1].action == "read" else None,

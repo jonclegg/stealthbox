@@ -23,6 +23,8 @@ it. Browser tests are in `tests/browser/`, the rest in `tests/unit/`.
 | A cost cap a message (`Config.message_cost_limit_usd`), checked before each call, and no lessons call after it | No run had a budget; one spent $2.94 on escalated steps. | `test_the_cost_cap_ends_the_message_before_another_model_call` |
 | `read`'s prompt line: trust the screenshot for a button's state | Stripe's Pay button read "Pay Processing" in the text while the screenshot showed a plain Pay button; it stopped a purchase. | `test_the_action_list_is_the_table` |
 | The whole conversation with its speakers (caller, user, you, notices) | The model must tell the calling program from the person in the console, and a hand-off continues from earlier messages. | `test_the_conversation_names_each_speaker`, `test_the_conversation_is_shown_with_who_said_what` |
+| Today's date heads the conversation (the box's clock) | Asked for "one night two weeks from today", the model took a shop's default dates (today) for two weeks out and answered for the wrong night (2026-11-21, the first real run). | `test_the_model_is_told_the_date_for_a_message_that_counts_from_today` |
+| Only an http or https page is on a site | Runs that started on `chrome://newtab/` were logged under a site "newtab", and the first step of every later task was shown those runs as the site's recent runs (2026-11-21). | `test_a_page_that_is_not_the_web_is_on_no_site` |
 | After a message that hit trouble, one text-only call for lessons | The model writes notes as it goes, but under pressure it often does not. | `test_after_trouble_the_model_is_asked_for_lessons_and_they_are_kept`, `test_lessons_after_trouble_are_written_to_the_sites_they_name` |
 
 ## Progress
