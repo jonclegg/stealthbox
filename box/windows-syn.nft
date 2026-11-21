@@ -1,0 +1,16 @@
+# Windows' SYN option order, for the Windows persona on a Linux host
+# (the windows host kind in box/compose.yml; the supervisor loads this). With timestamps off and
+# window scale 8, Linux sends mss, nop, nop, sackOK, nop, wscale 8; Windows 10/11
+# send mss, nop, wscale 8, nop, nop, sackOK. The eight bytes after the MSS hold the
+# same four 16-bit words, reordered, so the TCP checksum stays right. The MSS
+# itself is left as the network sets it.
+# Replace the table if a restart kept the network namespace, rather than adding a
+# second rule to it.
+table ip windows_syn
+delete table ip windows_syn
+table ip windows_syn {
+  chain out {
+    type filter hook output priority mangle; policy accept;
+    tcp flags & (syn | ack) == syn @th,192,64 0x0101040201030308 counter @th,192,64 set 0x0103030801010402
+  }
+}

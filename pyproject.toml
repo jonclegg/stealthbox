@@ -16,8 +16,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-box = ["mss>=10", "geoip2>=5", "websockets>=14"]
-test = ["pytest>=8", "pytest-asyncio>=0.25", "pytest-aiohttp>=1.1"]
+box = ["mss>=10", "geoip2>=5", "httpx[socks]>=0.28"]
+test = ["pytest>=8", "pytest-asyncio>=0.25", "pytest-aiohttp>=1.1", "pyyaml>=6"]
 
 [project.scripts]
 stealthbox-client = "stealthbox.cli:main"
@@ -26,7 +26,7 @@ stealthbox-client = "stealthbox.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-stealthbox = ["console/*", "console/**/*", "agent/page_scripts/*.js", "agent/guidance/*.md"]
+stealthbox = ["console/*", "console/**/*", "agent/page_scripts/*.js", "agent/guidance/*.md", "box/personas/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit", "tests/api", "tests/cli"]

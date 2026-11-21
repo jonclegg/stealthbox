@@ -7,9 +7,12 @@ that cannot be read stops the program at startup with the name of the variable.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+from stealthbox.box.proxy_relay import proxy_needs_relay
 
 
 class ConfigError(Exception):
@@ -58,16 +61,7 @@ class Config:
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str] | None = None) -> Config:
-        environment = os.environ if environment is None else environment
-        values: dict[str, object] = {}
-        for field_name, (variable, convert) in _VARIABLES.items():
-            raw = environment.get(variable)
-            if raw is None or raw == "":
-                continue
-            try:
-                values[field_name] = convert(raw)
-            except ValueError as error:
-                raise ConfigError(f"{variable}={raw!r} cannot be used: {error}") from error
+        values = _read(_VARIABLES, os.environ if environment is None else environment)
         if "data_dir" not in values:
             raise ConfigError("STEALTHBOX_DATA is not set: it names the folder Stealthbox keeps its data in")
         config = cls(**values)  # type: ignore[arg-type]
@@ -82,6 +76,20 @@ class Config:
                 raise ConfigError(f"{name} must be at least 1")
         if self.longest_wait_seconds > 90:
             raise ConfigError("a wait longer than 90 seconds does not survive a Cloudflare tunnel")
+
+
+def _read(variables: Mapping[str, tuple[str, object]], environment: Mapping[str, str]) -> dict[str, object]:
+    """The fields the environment sets, each converted; an empty variable is unset."""
+    values: dict[str, object] = {}
+    for field_name, (variable, convert) in variables.items():
+        raw = environment.get(variable)
+        if raw is None or raw == "":
+            continue
+        try:
+            values[field_name] = convert(raw)  # type: ignore[operator]
+        except ValueError as error:
+            raise ConfigError(f"{variable}={raw!r} cannot be used: {error}") from error
+    return values
 
 
 def _positive_float(raw: str) -> float:
@@ -108,4 +116,128 @@ _VARIABLES = {
     "message_cost_limit_usd": ("STEALTHBOX_MESSAGE_COST_LIMIT", _positive_float),
     "task_browsers": ("STEALTHBOX_TASK_BROWSERS", int),
     "idle_seconds": ("STEALTHBOX_IDLE_SECONDS", _positive_float),
+}
+
+
+@dataclass(frozen=True)
+class BoxConfig:
+    """The box's settings (the control server and the supervisor, inside the image)."""
+
+    data_dir: Path
+    # How the browser presents: "windows", "macos" or "linux", on a display of this size.
+    # A macOS or Windows persona is a catalogue machine whose screen is that size.
+    persona: str = "windows"
+    display_size: str = "1920x1080"
+    fingerprint_seed: str | None = None      # None: made once and kept in the profile
+    proxy: str | None = None                 # the residential egress; None: direct only
+    task_browsers: int = 3
+    rest_seconds: float = 300.0              # an unused browser's front tabs freeze; 0: never
+    unattended_seconds: float = 300.0        # a task browser with no client closes; 0: never
+    geoip_timeout_seconds: float = 20.0
+    udp_answer: bool = False                 # WebRTC behind the proxy answered in the box
+    tcp_fingerprint: str | None = None       # "windows": Windows' SYN (needs the sysctls)
+    egress_table: Path | None = None         # None: <data>/egress-table.json
+    cache_dir: Path = Path("/cache")         # the GeoIP database
+    api_port: int = 8423
+    container_timezone: str | None = None    # TZ: the container's clock; the browser's is GeoIP's
+
+    # Where things are in the image
+    port: int = 9222
+    proxy_relay_port: int = 9230             # the local relay that adds the proxy's login
+    profile_dir: Path = Path("/profile/default")
+    browsers_dir: Path = Path("/tmp/stealthbox/browsers")   # task browsers' profile copies
+    run_dir: Path = Path("/run/stealthbox")                 # the browsers' record, readiness
+
+    # Limits
+    browser_start_seconds: float = 45.0      # several browsers starting at once took over 10 s
+    hang_check_seconds: float = 30.0
+    hang_check_timeout_seconds: float = 10.0
+    hung_seconds: float = 120.0
+    browser_close_seconds: float = 10.0
+    rest_check_seconds: float = 5.0
+    display_start_seconds: float = 10.0
+    widevine_seconds: float = 90.0
+    restart_delay_seconds: float = 2.0
+    geoip_refresh_seconds: float = 30 * 86400.0
+    stop_seconds: float = 50.0               # inside compose's 60 s stop grace
+
+    @classmethod
+    def from_environment(cls, environment: Mapping[str, str] | None = None) -> BoxConfig:
+        values = _read(_BOX_VARIABLES, os.environ if environment is None else environment)
+        if "data_dir" not in values:
+            raise ConfigError("STEALTHBOX_DATA is not set: it names the folder Stealthbox keeps its data in")
+        config = cls(**values)  # type: ignore[arg-type]
+        config.check()
+        return config
+
+    def check(self) -> None:
+        if self.persona not in ("windows", "macos", "linux"):
+            raise ConfigError(f"STEALTHBOX_PERSONA must be windows, macos or linux, not {self.persona!r}")
+        if self.tcp_fingerprint not in (None, "windows"):
+            raise ConfigError(f"STEALTHBOX_TCP_FINGERPRINT can only be windows, not {self.tcp_fingerprint!r}")
+        if self.task_browsers < 1:
+            raise ConfigError("task_browsers must be at least 1")
+        for name in ("rest_seconds", "unattended_seconds"):
+            if getattr(self, name) < 0:
+                raise ConfigError(f"{name} cannot be below 0")
+
+    @property
+    def display(self) -> tuple[int, int]:
+        width, height = self.display_size.split("x")
+        return int(width), int(height)
+
+    @property
+    def egress_table_path(self) -> Path:
+        return self.egress_table or self.data_dir / "egress-table.json"
+
+
+def _display_size(raw: str) -> str:
+    if not re.fullmatch(r"[1-9]\d{2,4}x[1-9]\d{2,4}", raw):
+        raise ValueError("must be WIDTHxHEIGHT in pixels, like 1920x1080")
+    return raw
+
+
+def _seed(raw: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", raw):
+        raise ValueError("must be 1 to 128 letters, digits, - or _")
+    return raw
+
+
+def _proxy(raw: str) -> str:
+    """A proxy URL, http:// when it names no scheme. A SOCKS proxy cannot take a login:
+    Chrome sends none and the relay that adds one speaks HTTP."""
+    proxy = raw if "://" in raw else f"http://{raw}"
+    proxy_needs_relay(proxy)
+    return proxy
+
+
+def _switch(raw: str) -> bool:
+    if raw not in ("0", "1"):
+        raise ValueError("must be 1 or 0")
+    return raw == "1"
+
+
+def _not_negative_float(raw: str) -> float:
+    value = float(raw)
+    if value < 0:
+        raise ValueError("cannot be below 0")
+    return value
+
+
+_BOX_VARIABLES = {
+    "data_dir": ("STEALTHBOX_DATA", Path),
+    "persona": ("STEALTHBOX_PERSONA", str),
+    "display_size": ("STEALTHBOX_DISPLAY_SIZE", _display_size),
+    "fingerprint_seed": ("STEALTHBOX_FINGERPRINT_SEED", _seed),
+    "proxy": ("STEALTHBOX_PROXY", _proxy),
+    "task_browsers": ("STEALTHBOX_TASK_BROWSERS", int),
+    "rest_seconds": ("STEALTHBOX_REST_SECONDS", _not_negative_float),
+    "unattended_seconds": ("STEALTHBOX_UNATTENDED_SECONDS", _not_negative_float),
+    "geoip_timeout_seconds": ("STEALTHBOX_GEOIP_TIMEOUT_SECONDS", _positive_float),
+    "udp_answer": ("STEALTHBOX_UDP_ANSWER", _switch),
+    "tcp_fingerprint": ("STEALTHBOX_TCP_FINGERPRINT", str),
+    "egress_table": ("STEALTHBOX_EGRESS_TABLE", Path),
+    "cache_dir": ("STEALTHBOX_CACHE_DIR", Path),
+    "api_port": ("STEALTHBOX_API_PORT", int),
+    "container_timezone": ("TZ", str),
 }

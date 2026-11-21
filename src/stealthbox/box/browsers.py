@@ -1,0 +1,567 @@
+"""The box's browsers: the main browser on the saved profile, and a browser per task.
+
+The main browser starts with the control server and is kept running. Its seed is kept
+in its profile, so whoever keeps the profile keeps the machine: a fresh seed on every
+launch would present a returning profile's cookies from a different device.
+
+A task browser (POST /sessions/<key>/open) runs on a display of its own, from a copy of
+the main profile with the main browser's seed: the same machine, signed in where the
+main browser is. The copy is deleted when it closes. Each browser has one egress for
+its life.
+
+Browsers run in sessions of their own and outlive the control server; the record in
+the run folder lets a restarted control server take them up again.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import random
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import aiohttp
+
+from stealthbox.box import cdp, chrome, displays, input as native_input, processes
+from stealthbox.box.displays import Display
+from stealthbox.box.egress import Egress
+from stealthbox.box.geoip import GeoError, GeoIP
+from stealthbox.box.persona import GPU, Catalogue, Host, PersonaError, Request, assemble, rendering_for
+from stealthbox.box.processes import AdoptedProcess, Process
+from stealthbox.box.proxy_relay import ProxyRelay, proxy_needs_relay
+from stealthbox.box.udp_answer import UdpAnswer
+from stealthbox.config import BoxConfig
+
+logger = logging.getLogger("stealthbox.box")
+
+MAIN = "main"
+TASK_KEY = re.compile(r"^s_[A-Za-z0-9_-]{1,120}$")
+SEED = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+SEED_FILE = ".stealthbox-seed"
+BASE_CDP_PORT = 5100
+RECORD = "browsers.json"
+# Left out of a task browser's profile copy: caches the browser rebuilds, the open tabs
+# (a task browser starts with a blank tab, not the main browser's), and the lock files
+# that would tell Chrome the profile is in use.
+PROFILE_COPY_SKIPS = shutil.ignore_patterns(
+    "Cache", "Code Cache", "GPUCache", "CacheStorage", "Sessions", "component_crx_cache",
+    "GrShaderCache", "GPUPersistentCache", "ShaderCache", "DawnWebGPUCache", "DawnGraphiteCache",
+    "BrowserMetrics*", "Singleton*",
+)
+OPENBOX_SYSTEM_CONFIG = Path("/etc/xdg/openbox/rc.xml")
+OPENBOX_CONFIG = Path("/root/.config/openbox/rc.xml")
+RENDER_NODE = Path("/dev/dri/renderD128")
+IMAGE_FONTS = Path("/usr/share/fonts")
+
+
+class BrowserError(Exception):
+    """A request the browsers cannot serve, with the HTTP status that says why."""
+
+    def __init__(self, message: str, status: int):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass
+class Browser:
+    key: str
+    process: Process
+    port: int
+    profile: Path
+    display: Display
+    seed: str
+    egress: str
+    exit_ip: str
+    timezone: str
+    locale: str
+    connections: int = 0
+    last_used: float = field(default_factory=time.monotonic)
+    # When a client last used it (a waking command, input), for resting.
+    last_active: float = field(default_factory=time.monotonic)
+    # Held awake by the API: it is working in it, or someone watches it.
+    kept_awake: bool = False
+    # The tabs frozen while it rests; empty while it is awake.
+    frozen: list[str] = field(default_factory=list)
+    rest_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    unattended: asyncio.Task | None = None
+
+    @property
+    def running(self) -> bool:
+        return self.process.poll() is None
+
+    @property
+    def is_task(self) -> bool:
+        return self.key != MAIN
+
+    def markers(self) -> list[str]:
+        """What the core's command line holds, to know it again after a restart."""
+        return [f"--remote-debugging-port={self.port}", f"--user-data-dir={self.profile}"]
+
+    def record(self) -> dict:
+        return {
+            "key": self.key, "pid": self.process.pid, "port": self.port, "profile": str(self.profile),
+            "display": self.display.number, "seed": self.seed, "egress": self.egress, "exit_ip": self.exit_ip,
+            "timezone": self.timezone, "locale": self.locale,
+            "display_processes": [{"pid": process.pid, "args": list(process.args)}
+                                  for process in self.display.processes] if self.is_task else [],
+        }
+
+    def status(self) -> dict:
+        return {
+            "pid": self.process.pid, "port": self.port, "seed": self.seed, "connections": self.connections,
+            "idle_cleanup_pending": self.unattended is not None, "timezone": self.timezone, "locale": self.locale,
+            "egress": self.egress, "exit_ip": self.exit_ip, "geoip": True, "display": self.display.name,
+            "rfb_port": self.display.rfb_port, "resting": bool(self.frozen), "kept_awake": self.kept_awake,
+            "idle_seconds": round(time.monotonic() - self.last_active),
+        }
+
+
+def persistent_seed(profile: Path) -> str:
+    """The main browser's seed from its profile, made once."""
+    path = profile / SEED_FILE
+    if path.exists():
+        seed = path.read_text().strip()
+        if not SEED.match(seed):
+            raise RuntimeError(f"invalid seed in {path}: {seed!r}")
+        return seed
+    seed = str(random.randint(10000, 99999))
+    path.write_text(seed + "\n")
+    logger.info("The main browser gets the seed %s (%s)", seed, path)
+    return seed
+
+
+def copy_profile(source: Path, destination: Path) -> None:
+    shutil.rmtree(destination, ignore_errors=True)
+    shutil.copytree(source, destination, symlinks=True, ignore=PROFILE_COPY_SKIPS)
+
+
+def established_ports() -> set[int]:
+    """Local ports with an established TCP connection: an RFB server someone watches."""
+    found = set()
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(path) as table:
+                next(table)
+                for line in table:
+                    fields = line.split()
+                    # 01 is ESTABLISHED; a listening socket is 0A.
+                    if fields[3] == "01":
+                        found.add(int(fields[1].rsplit(":", 1)[1], 16))
+        except FileNotFoundError:
+            continue
+    return found
+
+
+async def cdp_answers(port: int, timeout: float) -> bool:
+    try:
+        await cdp.fetch_json(port, "version", timeout=timeout)
+        return True
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+        return False
+
+
+class Launcher:
+    """Starts a browser's core for the persona, from the control server, as root."""
+
+    def __init__(self, config: BoxConfig, geoip: GeoIP, egress: Egress, host: Host, catalogue: Catalogue):
+        self.config = config
+        self.geoip = geoip
+        self.egress = egress
+        self.host = host
+        self.catalogue = catalogue
+        self.relay: ProxyRelay | None = None
+        self.udp_answer: UdpAnswer | None = None
+        self._next_port = BASE_CDP_PORT
+
+    async def start(self) -> None:
+        """The proxy's relay (when it needs a login) and WebRTC answer, on fixed ports, so
+        browsers an earlier control server started keep working."""
+        proxy = self.config.proxy
+        if proxy is None:
+            return
+        if proxy_needs_relay(proxy):
+            self.relay = ProxyRelay(proxy)
+            await self.relay.start(self.config.proxy_relay_port)
+        if self.config.udp_answer:
+            self.udp_answer = UdpAnswer(self.proxy_server(proxy))
+            await self.udp_answer.start()
+
+    async def close(self) -> None:
+        if self.relay is not None:
+            await self.relay.close()
+        if self.udp_answer is not None:
+            self.udp_answer.close()
+
+    def proxy_server(self, proxy: str) -> str:
+        """--proxy-server for a proxy: the local relay when it needs a login, which Chrome
+        cannot send itself; else the proxy, its login percent-encoded."""
+        return self.relay.url if self.relay is not None else proxy
+
+    def on_gpu(self) -> bool:
+        return rendering_for(self.config.persona, self.host) == GPU
+
+    def allocate_port(self) -> int:
+        for _ in range(100):
+            port = self._next_port
+            self._next_port += 1
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                try:
+                    probe.bind(("127.0.0.1", port))
+                    return port
+                except OSError:
+                    continue
+        raise BrowserError("no free port for Chrome's CDP", 503)
+
+    async def launch(self, key: str, seed: str, profile: Path, display: Display, egress: str) -> Browser:
+        proxy = self.egress.proxy_for(egress)
+        try:
+            place = await asyncio.to_thread(self.geoip.place, proxy)
+        except GeoError as error:
+            raise BrowserError(f"GeoIP resolution failed: {error}", 502) from error
+        group = None
+        if proxy is not None and self.udp_answer is not None:
+            try:
+                group = self.udp_answer.answer_with(place.exit_ip)
+            except RuntimeError as error:
+                raise BrowserError(f"WebRTC cannot be answered: {error}", 502) from error
+        try:
+            persona = assemble(Request(self.config.persona, seed, self.config.display, place.timezone, place.locale,
+                                       place.geolocation, proxied=proxy is not None,
+                                       udp_answered=group is not None), self.host, self.catalogue)
+            chrome.check_rendering(persona)
+        except (PersonaError, RuntimeError) as error:
+            raise BrowserError(str(error), 500) from error
+        launch = chrome.Launch(profile, self.allocate_port(), display.name, place.locale,
+                               self.proxy_server(proxy) if proxy else None)
+        await asyncio.to_thread(chrome.prepare_profile, profile, self.config.persona, persona)
+        await self.reserve_desktop(persona.desktop, display.name)
+        arguments = chrome.arguments(persona, self.config.persona, launch)
+        plan = {"core": chrome.CORE, "arguments": arguments, "config": persona.config,
+                "environment": chrome.environment(os.environ, launch, persona), "profile": str(profile),
+                "group": group}
+        logger.info("Launching %s: persona %s (%s), seed %s, port %d, %s via %s, %s, %s", key, persona.name,
+                    persona.rendering, seed, launch.port, egress, place.exit_ip, place.timezone, place.locale)
+        process = processes.start([sys.executable, "-m", "stealthbox.box.launcher"], stdin=subprocess.PIPE)
+        process.stdin.write(json.dumps(plan).encode())
+        process.stdin.close()
+        if not await self.wait_for_cdp(process, launch.port):
+            processes.stop(process)
+            raise BrowserError("Chrome failed to start", 502)
+        await cdp.focus_first_tab(launch.port)
+        self.egress.note_exit_ip(egress, place.exit_ip)
+        return Browser(key, process, launch.port, profile, display, seed, egress, place.exit_ip, place.timezone,
+                       place.locale)
+
+    async def reserve_desktop(self, desktop: dict, display: str) -> None:
+        """openbox's margins are the persona's menu bar and Dock (taskbar, panel), so the
+        maximized window fills the persona's available area."""
+        config = chrome.openbox_config(OPENBOX_SYSTEM_CONFIG.read_text(), desktop)
+        await asyncio.to_thread(chrome.write_atomically, OPENBOX_CONFIG, config)
+        # The openbox of this browser's display; the desktop count in rc.xml is read only
+        # when openbox starts, so it is set now too.
+        await native_input.run_xdotool(["set_num_desktops", "1"], display)
+        reconfigure = await asyncio.create_subprocess_exec("openbox", "--reconfigure",
+                                                           env={**os.environ, "DISPLAY": display})
+        if await reconfigure.wait() != 0:
+            raise BrowserError(f"openbox on {display} did not take its new desktop", 500)
+
+    async def wait_for_cdp(self, process: Process, port: int) -> bool:
+        deadline = time.monotonic() + self.config.browser_start_seconds
+        delay = 0.1
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                return False
+            if await cdp_answers(port, 1.0):
+                return True
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 1.0)
+        return False
+
+
+
+class Browsers:
+    def __init__(self, config: BoxConfig, launcher: Launcher, egress: Egress):
+        self.config = config
+        self.launcher = launcher
+        self.egress = egress
+        self.browsers: dict[str, Browser] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        # Display numbers of task browsers, taken from the moment one is chosen: two
+        # browsers opening at once both chose :100 while neither had started yet.
+        self._displays: set[int] = set()
+
+    def _lock(self, key: str) -> asyncio.Lock:
+        return self._locks.setdefault(key, asyncio.Lock())
+
+    @property
+    def record_path(self) -> Path:
+        return self.config.run_dir / RECORD
+
+    def running(self, key: str) -> Browser | None:
+        browser = self.browsers.get(key)
+        return browser if browser is not None and browser.running else None
+
+    # The main browser
+
+    async def main(self) -> Browser:
+        """The main browser, started if it is not running."""
+        async with self._lock(MAIN):
+            browser = self.browsers.get(MAIN)
+            if browser is not None and browser.running:
+                return browser
+            if browser is not None:
+                await self._discard(MAIN)
+            profile = self.config.profile_dir
+            profile.mkdir(parents=True, exist_ok=True)
+            seed = self.config.fingerprint_seed or persistent_seed(profile)
+            browser = await self.launcher.launch(MAIN, seed, profile, Display(displays.MAIN_DISPLAY),
+                                                 self.egress.default())
+            self.browsers[MAIN] = browser
+            self.save()
+            return browser
+
+    async def ready(self) -> dict:
+        """Whether the main browser is running and answers."""
+        browser = self.running(MAIN)
+        answering = browser is not None and await cdp_answers(browser.port, 5.0)
+        return {"ready": answering, "browser": "answering" if answering else "running" if browser else "starting",
+                "task_browsers": sum(1 for item in self.browsers.values() if item.is_task and item.running)}
+
+    # Task browsers
+
+    async def open_task(self, key: str, egress: str) -> Browser:
+        """A task's browser, started if it is not running, on this egress."""
+        if not TASK_KEY.match(key):
+            raise BrowserError("Invalid session key", 400)
+        # The copy is taken from the main profile, so it has to exist, seed included.
+        main = await self.main()
+        async with self._lock(key):
+            browser = self.browsers.get(key)
+            if browser is not None and browser.running:
+                if browser.egress != egress:
+                    raise BrowserError(f"Session {key} runs on {browser.egress}, not {egress}; "
+                                       f"close it to start it on {egress}", 409)
+                browser.last_used = time.monotonic()
+                return browser
+            if browser is not None:
+                await self._discard(key)
+            running = [item for item in self.browsers.values() if item.is_task and item.running]
+            if len(running) >= self.config.task_browsers:
+                raise BrowserError(f"{len(running)} task browsers are open, the most there may be; "
+                                   "close one with POST /sessions/<key>/close", 503)
+            profile = self.config.browsers_dir / key
+            await asyncio.to_thread(copy_profile, main.profile, profile)
+            number = displays.lowest_free(self._displays)
+            self._displays.add(number)
+            try:
+                display = await asyncio.to_thread(displays.start, number, self.config.display_size,
+                                                  self.launcher.on_gpu(), self.config.display_start_seconds)
+            except BaseException:
+                self._displays.discard(number)
+                await asyncio.to_thread(shutil.rmtree, profile, True)
+                raise
+            try:
+                # Launched as the main browser was, so both present the same machine.
+                browser = await self.launcher.launch(key, main.seed, profile, display, egress)
+            except BaseException:
+                await asyncio.to_thread(displays.stop, display)
+                self._displays.discard(number)
+                await asyncio.to_thread(shutil.rmtree, profile, True)
+                raise
+            self.browsers[key] = browser
+            self.save()
+            return browser
+
+    async def close(self, key: str) -> bool:
+        """Close a task's browser and delete its profile copy; whether one was open."""
+        if not TASK_KEY.match(key):
+            raise BrowserError("Invalid session key", 400)
+        async with self._lock(key):
+            if key not in self.browsers:
+                return False
+            await self._discard(key)
+            return True
+
+    def task(self, key: str) -> Browser:
+        """The task browser a /sessions/<key>/... request names; 404 unless it is open."""
+        browser = self.running(key) if TASK_KEY.match(key) else None
+        if browser is None:
+            raise BrowserError(f"no session browser {key}; POST /sessions/{key}/open", 404)
+        return browser
+
+    async def _discard(self, key: str) -> None:
+        """Close a browser (if it runs) and give back what it held."""
+        browser = self.browsers.pop(key)
+        if browser.unattended is not None:
+            browser.unattended.cancel()
+        if browser.running:
+            await self._close_browser(browser)
+        if browser.is_task:
+            await asyncio.to_thread(shutil.rmtree, browser.profile, True)
+            await asyncio.to_thread(displays.stop, browser.display)
+            self._displays.discard(browser.display.number)
+        self.save()
+
+    async def _close_browser(self, browser: Browser) -> None:
+        """Close Chrome the way closing its window does, so it writes its cookies and the
+        rest of the profile first; terminate it only if that fails. Ended by SIGTERM, it
+        lost the cookies of its last half minute or so (Chrome writes them to disk on a
+        timer): a site signed in to just before a stop was signed out after."""
+        try:
+            await cdp.request_close(browser.port)
+            await asyncio.to_thread(browser.process.wait, self.config.browser_close_seconds)
+            return
+        except (aiohttp.ClientError, OSError, KeyError, asyncio.TimeoutError, subprocess.TimeoutExpired) as error:
+            logger.warning("Browser %s did not close cleanly (%s); terminating it", browser.key, error)
+        await asyncio.to_thread(processes.stop, browser.process)
+
+    # Clients
+
+    def connect(self, browser: Browser) -> None:
+        if browser.unattended is not None:
+            browser.unattended.cancel()
+            browser.unattended = None
+        browser.connections += 1
+        browser.last_used = time.monotonic()
+
+    def disconnect(self, browser: Browser) -> None:
+        """A client left. A task browser no client is connected to closes after
+        unattended_seconds, so a caller that dies leaves nothing running."""
+        browser.connections = max(0, browser.connections - 1)
+        browser.last_used = time.monotonic()
+        if browser.connections or not browser.is_task or not self.config.unattended_seconds:
+            return
+        if browser.unattended is not None:
+            browser.unattended.cancel()
+        browser.unattended = asyncio.get_running_loop().create_task(self._close_unattended(browser))
+
+    async def _close_unattended(self, browser: Browser) -> None:
+        await asyncio.sleep(self.config.unattended_seconds)
+        browser.unattended = None
+        if browser.connections == 0 and self.browsers.get(browser.key) is browser:
+            logger.info("Closing task browser %s: no client for %d s", browser.key, self.config.unattended_seconds)
+            await self.close(browser.key)
+
+    async def browser_for_target(self, target: str) -> Browser:
+        """The running browser that has this page target (tab) open."""
+        for browser in list(self.browsers.values()):
+            if not browser.running:
+                continue
+            try:
+                targets = await cdp.fetch_json(browser.port, "list")
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+                continue  # closing or hung; it cannot be the one a caller is driving
+            if any(entry.get("id") == target for entry in targets):
+                browser.last_used = time.monotonic()
+                return browser
+        raise BrowserError(f"no open tab {target}", 404)
+
+    # Watching
+
+    async def keep_up(self) -> None:
+        """Keep the main browser running, and give back what dead task browsers held."""
+        while True:
+            for key, browser in list(self.browsers.items()):
+                if browser.is_task and not browser.running and not self._lock(key).locked():
+                    logger.warning("Task browser %s exited", key)
+                    async with self._lock(key):
+                        if self.browsers.get(key) is browser:
+                            await self._discard(key)
+            if self.running(MAIN) is None and not self._lock(MAIN).locked():
+                try:
+                    await self.main()
+                except BrowserError as error:
+                    logger.error("The main browser did not start: %s; trying again", error)
+            await asyncio.sleep(self.config.rest_check_seconds)
+
+    async def watch_for_hangs(self) -> None:
+        """Kill a Chrome that has answered nothing for hung_seconds, so it starts again
+        (the main browser keeps its profile). Chrome stopped answering under memory
+        pressure and stayed that way for three hours, every client getting 502, until
+        someone restarted the container."""
+        unanswered: dict[int, float] = {}
+        while True:
+            await asyncio.sleep(self.config.hang_check_seconds)
+            await self.check_for_hangs(unanswered)
+
+    async def check_for_hangs(self, unanswered: dict[int, float]) -> None:
+        """One pass. `unanswered` maps a Chrome's pid to when it first did not answer."""
+        running = {browser.process.pid: browser for browser in list(self.browsers.values()) if browser.running}
+        for pid in set(unanswered) - set(running):
+            del unanswered[pid]
+        for pid, browser in running.items():
+            if await cdp_answers(browser.port, self.config.hang_check_timeout_seconds):
+                unanswered.pop(pid, None)
+                continue
+            since = unanswered.setdefault(pid, time.monotonic())
+            if time.monotonic() - since >= self.config.hung_seconds:
+                logger.error("Browser %s (pid %d) has answered nothing for %d s; killing it",
+                             browser.key, pid, self.config.hung_seconds)
+                browser.process.kill()
+                del unanswered[pid]
+
+    # The record, for a restarted control server
+
+    def save(self) -> None:
+        self.config.run_dir.mkdir(parents=True, exist_ok=True)
+        records = [browser.record() for browser in self.browsers.values() if browser.running]
+        chrome.write_atomically(self.record_path, json.dumps(records))
+
+    async def adopt(self) -> None:
+        """Take up the browsers an earlier control server left running; stop what is left
+        of the rest."""
+        if not self.record_path.exists():
+            return
+        for record in json.loads(self.record_path.read_text()):
+            profile = Path(record["profile"])
+            markers = [f"--remote-debugging-port={record['port']}", f"--user-data-dir={profile}"]
+            core = AdoptedProcess.find(record["pid"], markers)
+            display_processes = [AdoptedProcess.find(item["pid"], item["args"]) for item in record["display_processes"]]
+            whole = core is not None and all(process is not None for process in display_processes)
+            if not whole:
+                logger.warning("Browser %s did not survive the control server's restart", record["key"])
+                for process in [core, *display_processes]:
+                    if process is not None:
+                        await asyncio.to_thread(processes.stop, process)
+                if record["key"] != MAIN:
+                    await asyncio.to_thread(shutil.rmtree, profile, True)
+                    displays.remove_stale_locks(record["display"])
+                continue
+            display = Display(record["display"], display_processes)
+            browser = Browser(record["key"], core, record["port"], profile, display, record["seed"],
+                              record["egress"], record["exit_ip"], record["timezone"], record["locale"])
+            self.browsers[browser.key] = browser
+            if browser.is_task:
+                self._displays.add(display.number)
+                # Nobody is connected yet: it closes unless a client comes back.
+                self.disconnect(browser)
+            if browser.egress == "proxy" and self.launcher.udp_answer is not None:
+                self.launcher.udp_answer.answer_with(browser.exit_ip)
+            self.egress.note_exit_ip(browser.egress, browser.exit_ip)
+            logger.info("Took up browser %s (pid %d, port %d)", browser.key, core.pid, browser.port)
+        self.save()
+
+    async def shutdown(self) -> None:
+        """Close every browser: task browsers together, then the main one, which holds the
+        profile that outlives this: one after another, several browsers could outlast
+        the container's stop grace."""
+        tasks = [key for key in self.browsers if key != MAIN]
+        await asyncio.gather(*(self._discard(key) for key in tasks))
+        if MAIN in self.browsers:
+            await self._discard(MAIN)
+        await self.launcher.close()
+
+    def status(self) -> dict:
+        browsers = {key: browser.status() for key, browser in self.browsers.items() if browser.running}
+        return {"status": "ok", "active": len(browsers), "max_processes": self.config.task_browsers + 1,
+                "idle_timeout": self.config.unattended_seconds, "rest_seconds": self.config.rest_seconds,
+                "processes": browsers}

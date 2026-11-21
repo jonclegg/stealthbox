@@ -1,0 +1,5 @@
+# Files that run or are read inside Linux containers; CRLF breaks them.
+*.py text eol=lf
+*.sh text eol=lf
+box/** text eol=lf
+box/intel-pci/** binary
