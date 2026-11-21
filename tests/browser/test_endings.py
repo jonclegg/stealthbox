@@ -13,7 +13,7 @@ from stealthbox.agent.types import (
 )
 from stealthbox.agent.loop import TAKEN_OVER, work
 from stealthbox.tasks.log import CALLER, COST_CAP, MODEL, REPORTED, STEALTHBOX, STEP_CAP, STUCK, SYSTEM, USER
-from tests.support.scripted_model import reply
+from tests.support.scripted_model import click, hint, reply
 
 BLANK = {"action": "click", "x": 900, "y": 600}
 
@@ -218,3 +218,24 @@ def test_after_trouble_the_model_is_asked_for_lessons_and_they_are_kept(harness)
     assert len(harness.model.reflections) == 1
     assert "Kettles are under Kitchen." in harness.notebook.notes_for("localhost")
     assert outcome.cost_usd == pytest.approx(0.002)
+
+
+def test_a_video_that_stops_itself_is_noticed_and_played_on_until_next_unlocks(harness):
+    page = harness.open("/video/")
+    seen_note = []
+
+    def lesson(request):
+        if "NOTE: nothing on the screen changed during your last" in request.text and not seen_note:
+            seen_note.append(len(harness.requests))
+            return click(hint(request, text="Play"))
+        if page.title() == "Lesson 2":
+            return reply("Lesson 1 done.")
+        if page.is_enabled("#next"):
+            return click(hint(request, text="Next"))
+        if len(harness.requests) == 1:
+            return click(hint(request, text="Play"))
+        page.wait_for_timeout(150)
+        return {"action": "wait"}
+    outcome = harness.run(script=lesson)
+    assert outcome.kind == DONE and page.title() == "Lesson 2"
+    assert seen_note, "three still waits on the stopped video were pointed out"

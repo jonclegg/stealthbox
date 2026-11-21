@@ -9,7 +9,7 @@ import pytest
 from stealthbox.agent import input as human_input
 from stealthbox.agent.loop import work
 from stealthbox.agent.types import DONE
-from tests.support.scripted_model import at, click, hint, reply, url_of
+from tests.support.scripted_model import at, click, hint, hints, reply, url_of
 
 HOVER_MENU = """<title>Account</title><style>#menu { display:none } #account:hover #menu { display:block }</style>
 <div id="account" style="width:200px"><span style="display:block; height:40px">Hello, Jonah</span>
@@ -204,3 +204,28 @@ def test_select_steps_a_native_list(harness):
     harness.run(lambda request: at(hint(request, tag="select"), "select", text="february"), reply())
     assert harness.did()[0] == "select 'February'"
     assert page.input_value("#month") == "February"
+
+
+def test_clicks_reach_buttons_in_frames_and_open_shadow_roots(harness):
+    page = harness.open("/frames/")
+    outcome = harness.run(lambda request: click(hint(request, text="Shadow button")),
+                          lambda request: click([found for found in hints(request) if found["text"] == "Today"][-1]),
+                          reply())
+    assert outcome.kind == DONE
+    assert page.frame(name="other").inner_text("#today") == "Today: sunny"
+
+
+OVERLAY = """<button id="open" style="width:120px; height:40px">Search</button>
+<div id="overlay" style="display:none"><input id="q" style="width:300px; height:30px"></div>
+<script>
+  // A header search button opens an overlay whose field takes focus a moment later.
+  document.getElementById('open').onclick = () => setTimeout(() => {
+    document.getElementById('overlay').style.display = 'block'; document.getElementById('q').focus(); }, 600);
+</script>"""
+
+
+def test_type_waits_for_a_field_that_takes_focus_a_moment_after_the_click(harness):
+    harness.page.set_content(OVERLAY)
+    harness.run(lambda request: at(hint(request, text="Search"), "type", text="kettle"), reply())
+    assert harness.did()[0] == "type 'kettle'"
+    assert harness.page.input_value("#q") == "kettle"
