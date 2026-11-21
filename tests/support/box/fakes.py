@@ -51,6 +51,7 @@ class FakeChrome:
         self.received: list[dict | bytes] = []
         self.closed_by_browser_close = asyncio.Event()
         self.silent = False
+        self._released = asyncio.Event()
         self.on_close = lambda: None
         self.port = 0
         self._runner: web.AppRunner | None = None
@@ -68,6 +69,7 @@ class FakeChrome:
         return self
 
     async def stop(self) -> None:
+        self._released.set()
         await self._runner.cleanup()
 
     def url(self, kind: str, target: str) -> str:
@@ -75,7 +77,7 @@ class FakeChrome:
 
     async def _version(self, request: web.Request) -> web.Response:
         if self.silent:
-            await asyncio.sleep(60)
+            await self._released.wait()
         return web.json_response({"Browser": "Chrome/156.0.8078.47",
                                   "webSocketDebuggerUrl": self.url("browser", "browser-guid")})
 
