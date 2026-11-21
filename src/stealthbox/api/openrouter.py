@@ -22,3 +22,7 @@ def check_key(key: str, timeout_seconds: float) -> None:
         raise KeyRejected(f"OpenRouter answered {error.code}; try again in a moment.") from error
     except urllib.error.URLError as error:
         raise KeyRejected(f"Could not reach OpenRouter to check the key: {error.reason}") from error
+    except TimeoutError as error:
+        # A connection made, then no answer in time: urllib raises this one bare.
+        raise KeyRejected(f"Could not reach OpenRouter to check the key: no answer in {timeout_seconds:g} "
+                          f"seconds") from error
