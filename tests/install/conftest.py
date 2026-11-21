@@ -23,6 +23,8 @@ REAL_TOOLS = ["sh", "awk", "sed", "grep", "cat", "tr", "date", "sleep", "mkdir",
               "env", "sort", "uniq", "tee", "ls", "find", "stat"]
 FAKED_TOOLS = ["docker", "curl", "uname", "id", "sudo", "sw_vers", "systemctl", "usermod", "setfacl", "brew", "open",
                "apt-get", "dnf", "service"]
+# Set STEALTHBOX_TEST_SHELL=/bin/dash (a full path) to run the scripts under another POSIX shell.
+TEST_SHELL = os.environ.get("STEALTHBOX_TEST_SHELL", "").split()
 RELEASE = "v2.0.0"
 RELEASE_TARBALL_URL = "https://github.com/jonclegg/stealthbox/archive/refs/tags/{release}.tar.gz"
 LATEST_URL = "https://github.com/jonclegg/stealthbox/releases/tag/{release}"
@@ -65,7 +67,7 @@ class Sandbox:
         for folder in (self.home, self.state, self.fake_bin, self.base_bin, self.applications):
             folder.mkdir(parents=True)
         for tool in REAL_TOOLS:
-            found = shutil.which(tool)
+            found = TEST_SHELL[0] if tool == "sh" and TEST_SHELL else shutil.which(tool)
             assert found, f"the tests need {tool} on this computer"
             (self.base_bin / tool).symlink_to(found)
         for tool in FAKED_TOOLS:
@@ -156,10 +158,10 @@ class Sandbox:
         return Outcome(finished.returncode, finished.stdout, finished.stderr, time.monotonic() - started)
 
     def launcher(self, *arguments: str, extra_environment: dict | None = None, **keywords) -> Outcome:
-        return self.run([str(self.app / "bin" / "stealthbox"), *arguments], extra_environment, **keywords)
+        return self.run([*TEST_SHELL, str(self.app / "bin" / "stealthbox"), *arguments], extra_environment, **keywords)
 
     def installer(self, *arguments: str, extra_environment: dict | None = None, **keywords) -> Outcome:
-        return self.run(["sh", str(REPOSITORY / "install.sh"), *arguments], extra_environment, **keywords)
+        return self.run([*(TEST_SHELL or ["sh"]), str(REPOSITORY / "install.sh"), *arguments], extra_environment, **keywords)
 
     def calls(self, tool: str | None = None, startswith: list[str] | None = None) -> list[dict]:
         path = self.state / "calls.jsonl"
