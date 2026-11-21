@@ -6,7 +6,7 @@ import statistics
 
 import pytest
 
-from box_support import main_status, send_input
+from box_support import in_page, main_status, send_input
 
 pytestmark = pytest.mark.box
 
@@ -15,7 +15,7 @@ SLACK_MS = 15
 
 
 def recorded(page, kind):
-    return [event for event in page.evaluate("recorded") if event["type"] == kind]
+    return [event for event in in_page(page, "recorded") if event["type"] == kind]
 
 
 def test_a_click_lands_on_its_element_held_like_a_finger(page):
@@ -33,10 +33,13 @@ def test_a_click_lands_on_its_element_held_like_a_finger(page):
 
 def test_typing_keeps_every_key_with_human_holds_and_overlaps(page):
     page.click("#field")
-    page.evaluate("recorded.length = 0")
+    in_page(page, "recorded.length = 0")
     text = "Hello, World! Typing 1234 quickly"
     send_input(page, [{"type": "type", "text": text, "delay_ms": 60}])
     page.wait_for_function(f"document.querySelector('#field').value.length === {len(text)}")
+    # The text is whole on the last key's down; its up (and Shift's) come after.
+    page.wait_for_function("recorded.filter((event) => event.type === 'keyup').length"
+                           " === recorded.filter((event) => event.type === 'keydown').length")
     assert page.input_value("#field") == text, "no key dropped (a key pressed while down is lost)"
     downs, ups = recorded(page, "keydown"), recorded(page, "keyup")
     assert all(event["trusted"] for event in downs + ups)
@@ -44,7 +47,9 @@ def test_typing_keeps_every_key_with_human_holds_and_overlaps(page):
     for down in downs:
         if down["key"] == "Shift":
             continue
-        up = next(event for event in ups if event["key"].lower() == down["key"].lower() and event["time"] >= down["time"])
+        # By the physical key: a key let go after Shift names itself unshifted ("!" goes
+        # down and "1" comes up).
+        up = next(event for event in ups if event["code"] == down["code"] and event["time"] >= down["time"])
         holds.append(up["time"] - down["time"])
     assert 70 - SLACK_MS <= min(holds) and max(holds) <= 170 + SLACK_MS
     gaps = [later["time"] - earlier["time"] for earlier, later in zip(downs, downs[1:]) if later["key"] != "Shift"]

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from box_support import box_get, main_status
+from box_support import box_get, in_page, main_status
 from stealthbox.box.browsers import IMAGE_FONTS, RENDER_NODE
 from stealthbox.box.persona import (
     CHROME_FULL_VERSION, GPU, Catalogue, Host, Request, assemble, languages_for,
@@ -24,7 +24,7 @@ def persona(box_config):
 
 
 def seen(page, expression):
-    return page.evaluate(expression)
+    return in_page(page, expression)
 
 
 def test_the_user_agent_and_client_hints_are_chrome_156(page, persona):
@@ -75,7 +75,7 @@ FONT_PRESENT = """(family) => {
 
 
 def font_present(page, family):
-    return page.evaluate(FONT_PRESENT, family)
+    return in_page(page, FONT_PRESENT, family)
 
 
 def test_the_image_fonts_are_hidden_and_the_personas_answer(page, box_config):

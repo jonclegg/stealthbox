@@ -24,7 +24,7 @@ EVENTS_PAGE = """<!doctype html><html><head><title>events</title><style>
   for (const type of ["mousedown", "mouseup", "click", "keydown", "keyup", "wheel", "mousemove"]) {
     addEventListener(type, (event) => recorded.push({
       type, trusted: event.isTrusted, time: event.timeStamp, target: event.target.id || event.target.tagName,
-      key: event.key || null, deltaY: event.deltaY || null, wheelDeltaY: event.wheelDeltaY || null,
+      key: event.key || null, code: event.code || null, deltaY: event.deltaY || null, wheelDeltaY: event.wheelDeltaY || null,
       x: event.clientX ?? null, y: event.clientY ?? null, screenY: event.screenY ?? null}), true);
   }
 </script></body></html>"""
@@ -40,6 +40,13 @@ def box_post(path: str, body: dict | None = None) -> dict:
                                      headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=120) as answer:
         return json.loads(answer.read())
+
+
+def in_page(page: Page, expression: str, argument=None):
+    """Evaluate in the page's own world, which is what a website observes and where the
+    events page keeps `recorded`. Patchright's evaluate runs in an isolated world unless
+    told otherwise: the page's globals are not there (`recorded is not defined`)."""
+    return page.evaluate(expression, argument, isolated_context=False)
 
 
 def target_id(page: Page) -> str:
