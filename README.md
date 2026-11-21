@@ -33,7 +33,7 @@ Then:
 ```bash
 stealthbox key        # a page to paste your OpenRouter key into
 stealthbox password   # a page to choose the console password
-stealthbox chat "Find the cheapest nonstop flight from Denver to Lisbon in May."
+stealthbox chat "Find a 12-cup coffee maker under \$50 with good reviews and put the best one in my cart."
 ```
 
 `stealthbox start` and `stealthbox stop` start and stop the box, and `stealthbox update` installs the latest release. Everything else goes into the box. Every command takes `--json`.
