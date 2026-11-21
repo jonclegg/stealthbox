@@ -67,25 +67,44 @@ def watch(context: Context, task_id: str, seconds: float) -> dict:
 
 
 def existing(api: Api, task_id: str) -> dict | None:
+    """The task with all its entries, or None when there is none."""
     try:
-        return api.get(f"/v1/tasks/{quoted(task_id)}")
+        return api.get(f"/v1/tasks/{quoted(task_id)}?after=0")
     except ClientError as error:
         if error.status == NOT_FOUND:
             return None
         raise
 
 
+def repeats_the_create(task: dict, text: str) -> bool:
+    """Whether `text`, sent with no message id, is the task's create run again: it is the
+    first message, which is still at work or waiting on its question. Once that message has
+    a result, or its question an answer, the same text is a new message (after a failure,
+    `next` says to send it again)."""
+    entries = task["entries"]
+    first = next(entry for entry in entries if entry["kind"] == "message")
+    if first["text"] != text:
+        return False
+    questions = {entry["seq"] for entry in entries if entry["kind"] == "question" and entry["message"] == first["seq"]}
+    ended = any(entry["kind"] == "result" and entry["message"] == first["seq"] for entry in entries)
+    answered = any(entry["kind"] == "message" and entry.get("answers") in questions for entry in entries)
+    return not ended and not answered
+
+
 def chat(context: Context, arguments: argparse.Namespace) -> Result:
-    """Safe to run again when the caller names the task (and, for a follow-up, the message):
-    the same create or message again is a repeat the API answers as before and runs nothing."""
+    """Safe to run again when the caller names the task and the message: the same message id
+    and text again is a repeat the API answers as before and runs nothing."""
     if not arguments.message.strip():
         raise UsageError("the message is empty")
     api = context.api
     task_id = arguments.task or str(uuid.uuid4())
     current = existing(api, task_id) if arguments.task is not None else None
-    if current is None or (arguments.message_id is None and current["message"] == arguments.message):
-        api.put(f"/v1/tasks/{quoted(task_id)}", {"message": arguments.message})
-    else:
+    if current is None:
+        body = {"message": arguments.message}
+        if arguments.message_id is not None:
+            body["message_id"] = arguments.message_id
+        api.put(f"/v1/tasks/{quoted(task_id)}", body)
+    elif arguments.message_id is not None or not repeats_the_create(current, arguments.message):
         body = {"id": arguments.message_id or str(uuid.uuid4()), "text": arguments.message}
         if current["state"] == "waiting":
             body["answers"] = current["waiting"]["seq"]

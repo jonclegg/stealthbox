@@ -68,21 +68,28 @@ class TaskStore:
 
     # What callers and the user do
 
-    def create(self, task_id: str, text: str, sender: str) -> Accepted:
-        """A new task with its first message. The same id and message again is a repeat."""
+    def create(self, task_id: str, text: str, sender: str, message_id: str | None = None) -> Accepted:
+        """A new task with its first message, whose id is `message_id` (the task's id when not
+        given). The same id and message again is a repeat."""
         if not TASK_ID.match(task_id):
             raise Refused("a task id is 6 to 64 letters, digits, - or _")
+        if message_id is not None and not TASK_ID.match(message_id):
+            raise Refused("a message id is 6 to 64 letters, digits, - or _")
         self._check_text(text)
         with self.changed:
             if task_id in self.logs:
-                state = self.logs[task_id].state()
+                log = self.logs[task_id]
+                state = log.state()
                 if state.message != text:
                     raise Refused(f"task {task_id} already exists with a different message")
+                first = next(entry for entry in log.entries if entry["kind"] == "message")
+                if message_id is not None and first["id"] != message_id:
+                    raise Refused(f"task {task_id} already exists; its first message's id is {first['id']}")
                 return Accepted(state=state, run=None, new=False)
             self.logs[task_id] = TaskLog(self.data.task(task_id) / "log.jsonl")
             self.steps[task_id] = 0
             self._append(task_id, "created", sender)
-            message = self._append(task_id, "message", sender, id=task_id, text=text, answers=None)
+            message = self._append(task_id, "message", sender, id=message_id or task_id, text=text, answers=None)
             return Accepted(state=self.logs[task_id].state(), run=message["seq"], new=True)
 
     def message(self, task_id: str, message_id: str, text: str, sender: str, answers: int | None = None) -> Accepted:

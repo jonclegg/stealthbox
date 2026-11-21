@@ -206,7 +206,7 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 |---|---|---|
 | `GET /v1/health` | none | `{"ok": true}` once the API can take tasks |
 | `GET /v1/status` | device | ready, browser, model key set, console password set, share url, console url, version; no secret, so Settings shows it |
-| `PUT /v1/tasks/{id}` | device | `{"message": "..."}`: create the task and send its first message; the sender is `caller` for the token and `user` for a device. `201`, or `200` if it already exists with that message. `412` while the model key is not set |
+| `PUT /v1/tasks/{id}` | device | `{"message": "...", "message_id": "..."}`: create the task and send its first message, whose id is `message_id` (optional; the task's id when not given); the sender is `caller` for the token and `user` for a device. `201`, or `200` if it already exists with that message (and that message id, when given). `412` while the model key is not set |
 | `POST /v1/tasks/{id}/messages` | device | `{"id": "...", "text": "...", "answers": 7}`. `412` while the model key is not set |
 | `GET /v1/tasks/{id}?after=12&steps_after=3&wait=25` | device | the task; waits up to `wait` seconds (at most 25) for an entry after `after` or, when `steps_after` is given, a step after that many |
 | `GET /v1/tasks` | device | every task not closed, newest first, without entries |
@@ -455,7 +455,7 @@ object: `{"ok": true, ...}` or `{"ok": false, "error": "...", "next": "..."}`.
 |---|---|
 | `start`, `stop`, `update` | the container (these run on the host) |
 | `status` | is it ready, what is set up, where the console is |
-| `chat "<message>" [--task <id>] [--message-id <id>] [--wait <seconds>]` | start a task (under `--task`'s id when it does not exist yet), or send a message to one; waits (75 seconds unless told) and prints the task. The same command again sends nothing twice when it names the task (and, for a follow-up, the message) |
+| `chat "<message>" [--task <id>] [--message-id <id>] [--wait <seconds>]` | start a task (under `--task`'s id when it does not exist yet, its first message under `--message-id`), or send a message to one; waits (75 seconds unless told) and prints the task. To make it safe to run twice, give it `--task` and `--message-id`: the same ids and text again send nothing. Without `--message-id`, the task's first message again is the create repeated while that message is at work or waits on its question, and a new message once it has a result or an answer |
 | `wait <task> [--seconds <n>]` | wait (75 seconds unless told) for the task to stop or ask |
 | `task <task>`, `tasks` | show one, list all |
 | `stop-task <task>`, `close <task>` | |

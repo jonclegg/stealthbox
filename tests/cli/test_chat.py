@@ -256,24 +256,55 @@ def test_a_repeated_answer_gets_a_409_and_the_apis_words(run, api):
 
 # Safe to run again: a bot's shell may kill the command and run it once more
 
-def test_chat_with_a_task_id_of_the_callers_creates_that_task_and_running_it_again_starts_nothing_more(run, api):
-    first = run("chat", "--task", "my-errand-1", "finish", "--json")
-    assert first.code == 0 and first.json["task"]["id"] == "my-errand-1", first.json
-    again = run("chat", "--task", "my-errand-1", "finish", "--json")
-    assert again.code == 0 and again.json["task"]["id"] == "my-errand-1"
-    assert [entry["kind"] for entry in api.store.entries("my-errand-1")] == ["created", "message", "started", "result"]
+def first_message_ids(api, task_id: str) -> list[tuple[str, str]]:
+    return [(entry["id"], entry["text"]) for entry in api.store.entries(task_id) if entry["kind"] == "message"]
+
+
+def test_the_same_command_with_both_ids_run_three_times_starts_one_run(run, api):
+    for _ in range(3):
+        result = run("chat", "--task", "my-errand-1", "--message-id", "goal-1", "finish", "--json")
+        assert result.code == 0 and result.json["task"]["id"] == "my-errand-1", result.json
+    assert first_message_ids(api, "my-errand-1") == [("goal-1", "finish")]
     assert api.pool.runs("my-errand-1") == [2]
 
 
 def test_a_follow_up_named_with_a_message_id_is_sent_once_however_often_it_is_run(run, api):
     run("chat", "--task", "my-errand-2", "finish", "--json")
-    for _ in range(2):
+    for _ in range(3):
         result = run("chat", "--task", "my-errand-2", "--message-id", "follow-up-1", "finish again", "--json")
         assert result.code == 0, result.json
-    messages = [entry for entry in api.store.entries("my-errand-2") if entry["kind"] == "message"]
-    assert [(entry["id"], entry["text"]) for entry in messages] == [("my-errand-2", "finish"),
-                                                                    ("follow-up-1", "finish again")]
+    assert first_message_ids(api, "my-errand-2") == [("my-errand-2", "finish"), ("follow-up-1", "finish again")]
     assert api.pool.runs("my-errand-2") == [2, 5]
+
+
+def test_the_create_run_again_while_its_message_works_or_waits_starts_nothing(run, api):
+    """A shell that cut the command off: the same goal again is that create, still at work."""
+    for words in ("work", "ask caller"):
+        task_id = f"errand-{words.replace(' ', '-')}"
+        run("chat", "--task", task_id, words, "--wait", "0.5", "--json")
+        again = run("chat", "--task", task_id, words, "--wait", "0", "--json")
+        assert again.code == 0, again.json
+        assert first_message_ids(api, task_id) == [(task_id, words)]
+        assert api.pool.runs(task_id) == [2]
+
+
+def test_the_message_sent_again_after_a_failed_run_runs_again(run, api):
+    """What `next` says after a failure: send the message again with chat --task."""
+    failed = run("chat", "--task", "errand-fails", "fail browser", "--json")
+    assert failed.code == 1 and "chat --task errand-fails" in failed.json["next"]
+    again = run("chat", "--task", "errand-fails", "fail browser", "--json")
+    assert again.code == 1 and again.json["task"]["result"]["why"] == "browser"
+    assert [text for _, text in first_message_ids(api, "errand-fails")] == ["fail browser", "fail browser"]
+    assert len(api.pool.runs("errand-fails")) == 2
+
+
+def test_a_first_message_whose_question_was_answered_sent_again_is_a_new_message(run, api):
+    run("chat", "--task", "errand-asks", "ask caller", "--json")
+    run("chat", "--task", "errand-asks", "finish: size 9", "--json")
+    run("chat", "--task", "errand-asks", "ask caller", "--wait", "0.5", "--json")
+    assert [text for _, text in first_message_ids(api, "errand-asks")] == ["ask caller", "finish: size 9",
+                                                                          "ask caller"]
+    assert len(api.pool.runs("errand-asks")) == 3
 
 
 def test_json_mode_is_one_object_in_a_real_process(run_process, api):
