@@ -1,0 +1,2 @@
+- Site search, from the 300-site runs on 2026-10-10: find the search field in the DOM hints (an input of type search, or a placeholder or label saying Search) and use one `type` with its coordinates and `submit: true`. If no field shows, the magnifier icon in the header opens it. Scrolling the page does not find it.
+- Sign-in, cookie and offer pop-ups cover the page: close them first (their ×, "No thanks", or `press` Escape). Do not fill in a sign-in form you were not asked to.

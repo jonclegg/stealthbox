@@ -17,6 +17,7 @@ class Outcome:
     files: tuple[str, ...] = ()     # paths under the task's files folder
     cost_usd: float = 0.0
     site: str | None = None         # the site the browser was on at the end
+    remembered: tuple[str, ...] = ()  # what the model kept with `remember`, for the task's next messages
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,9 @@ class ModelRequest:
     text: str
     image_jpeg: bytes | None
     max_tokens: int = 8000
+    # An answer of the model's to this same request that held no JSON object: it is sent
+    # back as the model's own turn, with a request to answer with the object alone.
+    rejected: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,14 +63,25 @@ class Cursor:
     y: float
 
 
+class SurfaceError(Exception):
+    """The screen could not be read, or input could not be delivered."""
+
+
 class Surface(Protocol):
     """What the agent sees and touches. Coordinates are CSS pixels of the page's viewport."""
 
-    def screenshot(self) -> Screenshot: ...
+    def use(self, page) -> None:
+        """Look at and touch this Patchright page's tab from now on: the agent calls it
+        whenever it moves to another tab (a new tab, a replaced one, a popup)."""
+        ...
+
+    def screenshot(self) -> Screenshot:
+        """The tab's viewport as the screen shows it. Raises SurfaceError."""
+        ...
 
     def send(self, actions: list[dict]) -> Cursor:
         """Deliver input actions (the box's /input shapes: move, path, down, up, click,
-        wheel, type, key, sleep) and say where the pointer ended."""
+        wheel, type, key, sleep) and say where the pointer ended. Raises SurfaceError."""
         ...
 
     def cursor(self) -> Cursor: ...
@@ -95,3 +110,8 @@ class Step:
     cost_usd: float
     seconds: dict = field(default_factory=dict)
     shot: str | None = None         # the screenshot's file name under the task's shots folder
+    message: int = 0                # the seq of the message whose run took the step
+    x: int | None = None
+    y: int | None = None
+    text: str | None = None         # what was typed, chosen, searched or opened; a placeholder, never a secret
+    thinking: str = ""              # the model's reasoning, cut short

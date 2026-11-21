@@ -1,0 +1,460 @@
+"""The page: what the agent reads from the tab, and keeping the tab usable.
+
+Every script that runs in the page is a file in page_scripts/, loaded once. A scan is one
+script per frame, not one CDP call per element: asking Patchright element by element costs
+hundreds of round trips a step, and its locator API sends some 25 CDP calls a lookup,
+which a bot-check vendor saw (a search box found that way was challenged at once, found by
+one evaluate it passed 3 of 3).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import functools
+import os
+import re
+import threading
+import time
+import weakref
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from importlib import resources
+from pathlib import Path
+from urllib.parse import urlparse
+
+import stealthbox_botcheck as botcheck
+from patchright.sync_api import BrowserContext, Dialog, Download, ElementHandle, Frame, Page
+from patchright.sync_api import Error as PlaywrightError
+
+from stealthbox.config import Config
+
+# Interactive elements the model is shown, plus challenge wrappers by id.
+HINT_SELECTOR = ("button, a[href], input:not([type=hidden]), select, textarea, "
+                 "[role=button], [role=link], [role=combobox], " + botcheck.HINT_SELECTOR)
+URL_SHOWN = 80
+
+_sessions: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_targets: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def site_of(url: str) -> str:
+    """The site a URL is on, for the notebook and for goto: its host without www."""
+    host = (urlparse(url or "").hostname or "").lower()
+    return host.removeprefix("www.")
+
+
+@functools.cache
+def script(name: str) -> str:
+    """A page script, by its file name in page_scripts/ without the .js."""
+    return resources.files("stealthbox.agent").joinpath("page_scripts", f"{name}.js").read_text()
+
+
+def cdp(page: Page, method: str, params: dict | None = None) -> dict:
+    """One CDP command to the page's tab, on a session kept for the tab: a step sends a dozen
+    of these, and opening and closing a session for each costs two more round trips. A
+    session that failed is dropped, so the next command opens a new one."""
+    session = _sessions.get(page)
+    if session is None:
+        session = _sessions[page] = page.context.new_cdp_session(page)
+    try:
+        return session.send(method, params)
+    except PlaywrightError:
+        _sessions.pop(page, None)
+        raise
+
+
+def target_id(page: Page) -> str:
+    if page not in _targets:
+        _targets[page] = cdp(page, "Target.getTargetInfo")["targetInfo"]["targetId"]
+    return _targets[page]
+
+
+def known_target_id(page: Page) -> str | None:
+    """The page's target id if it was ever asked for, without asking the browser."""
+    return _targets.get(page)
+
+
+def page_url(page: Page) -> str:
+    """The URL of the page's own tab, as the browser reports it. Patchright's page.url can be
+    an iframe's: a listings site's tab reported an ad frame's URL, so the agent refused to go
+    anywhere on the site."""
+    return cdp(page, "Target.getTargetInfo")["targetInfo"]["url"]
+
+
+def facts(page: Page) -> dict:
+    """{width, height, ratio, platform, visibility, now}: the viewport and what input needs."""
+    return page.evaluate(script("page_facts"))
+
+
+def zoom(page: Page) -> float:
+    """The page's zoom: Chrome remembers zoom per site, so one stray Ctrl+wheel keeps a site
+    zoomed for good, and CSS-scale screenshots of a zoomed page come out shrunken."""
+    return cdp(page, "Page.getLayoutMetrics")["cssVisualViewport"].get("zoom", 1)
+
+
+# ---------------------------------------------------------------- scanning
+
+def _address(url: str) -> str:
+    return url.split("#")[0]
+
+
+def hidden_frames(frames: list, elements: list[dict]) -> set:
+    """Of the page's own frames, those that only an <iframe> out of view can hold.
+
+    Each <iframe> holds one frame, found by its name or its address. A frame's name is the
+    one its window gives itself, which can differ from the tag's: weather.com's ad frames
+    call themselves "gptm-..." in tags named "google_ads_iframe_...". So an <iframe> in view
+    that no frame names keeps every frame at its address in play, and a frame matching no
+    <iframe> at all (one in a closed shadow root) is kept.
+    """
+    names = {frame.name for frame in frames}
+    shown = [element for element in elements if element["shown"]]
+    shown_names = {element["name"] for element in shown if element["name"]}
+    shown_addresses = {element["src"] for element in shown if not element["name"] or element["name"] not in names}
+    hidden_names = {element["name"] for element in elements if element["name"] and not element["shown"]}
+    hidden_addresses = {element["src"] for element in elements if not element["shown"]}
+    return {frame for frame in frames
+            if frame.name not in shown_names and _address(frame.url) not in shown_addresses
+            and (frame.name in hidden_names or _address(frame.url) in hidden_addresses)}
+
+
+def screen_frames(page: Page, deadline: float) -> list[tuple[Frame, tuple[float, float]]]:
+    """The page's main frame and each frame in view at a real size, with where it sits in
+    the page. Children of a frame out of view are skipped, and no frame is asked after
+    `deadline` (time.monotonic()).
+
+    A frame's box costs a call into its parent, which waits on that page's main thread: on
+    weather.com 2 of 131 frames were in view and asking each for its box took 48 s. A
+    challenge frame can be loaded hidden, tiny or off-screen while the real page shows:
+    press-and-hold wording on one site and human-verification wording on another sat in
+    such frames, and a run counted both homepages as blocked.
+    """
+    frames = [(page.main_frame, (0.0, 0.0))]
+    try:
+        width, height, elements = page.main_frame.evaluate(script("iframes"))
+    except PlaywrightError:  # the page navigated mid-evaluate; the next step looks again
+        return frames
+    skipped = hidden_frames(page.main_frame.child_frames, elements)
+
+    def visit(parent: Frame) -> None:
+        for frame in parent.child_frames:
+            if time.monotonic() > deadline:
+                return
+            if botcheck.skip_frame(frame) or frame in skipped:
+                continue
+            try:
+                box = frame.frame_element().bounding_box()
+            except PlaywrightError:  # the frame detached mid-scan
+                continue
+            if not (box and box["width"] >= 4 and box["height"] >= 4 and box["x"] < width and box["y"] < height
+                    and box["x"] + box["width"] > 0 and box["y"] + box["height"] > 0):
+                continue
+            frames.append((frame, (box["x"], box["y"])))
+            visit(frame)
+
+    visit(page.main_frame)
+    return frames
+
+
+@dataclass(frozen=True)
+class Scan:
+    blocks: list[str]       # bot checks the page shows, by the bot-check module's names
+    hints: list[dict]       # visible interactive elements: tag, text, label, x, y (page CSS pixels)
+
+
+def scan(page: Page, config: Config) -> Scan:
+    """The page's bot checks and its visible interactive elements, from the page and the
+    frames in view, one script per frame.
+
+    Blocks: challenge text and widgets usually live in a cross-origin iframe, and
+    Cloudflare's "Just a moment..." is in the <title>, not the body. Only a visible widget
+    in view counts: a listings site ships a hidden captcha frame on its normal homepage.
+    """
+    found = botcheck.url_blocks(page_url(page).lower())
+    arguments = [botcheck.WIDGETS, botcheck.PAGE_PATTERNS, HINT_SELECTOR, config.hints_shown]
+    hints = []
+    deadline = time.monotonic() + config.scan_seconds
+    for frame, (left, top) in screen_frames(page, deadline):
+        if frame is not page.main_frame and time.monotonic() > deadline:
+            break
+        try:
+            result = frame.evaluate(script("scan"), arguments)
+        except PlaywrightError:  # a frame detached or navigated mid-scan
+            continue
+        found.extend(result["found"])
+        for hint in result["hints"]:
+            hint["x"] = round(hint["x"] + left)
+            hint["y"] = round(hint["y"] + top)
+            box_left, box_top, box_right, box_bottom = hint["box"]
+            hint["box"] = (box_left + left, box_top + top, box_right + left, box_bottom + top)
+            hints.append(hint)
+    hints = botcheck.without_wrappers(hints)
+    for hint in hints:
+        del hint["box"]
+    seen, unique = set(), []
+    for hint in botcheck.challenge_hints(page, cdp) + hints:
+        key = (hint["x"], hint["y"], hint["text"])
+        if key not in seen:
+            seen.add(key)
+            unique.append(hint)
+    return Scan(blocks=botcheck.blocks(found), hints=unique[:config.hints_shown])
+
+
+def read_page(page: Page, config: Config) -> str:
+    """The page's visible text and links, for the model to read on its next step."""
+    content = page.evaluate(script("read"), [config.read_text_characters, config.read_links])
+    return content["text"] + "\n\nLinks:\n" + "\n".join(content["links"])
+
+
+# ---------------------------------------------------------------- fields
+
+def describe_field(element: ElementHandle) -> dict:
+    """{frame, typable, textField, password, labelledPassword, holds}: describe_field.js."""
+    return element.evaluate(script("describe_field"))
+
+
+def _into_frame(element: ElementHandle) -> tuple[Frame, float, float] | None:
+    """The frame an <iframe> element holds and where its viewport starts, or None for one
+    no script of ours may run in (Cloudflare's challenge notices code evaluated in it)."""
+    frame = element.content_frame()
+    if frame is None or botcheck.skip_frame(frame):
+        return None
+    left, top = element.evaluate(script("frame_offset"))
+    return frame, left, top
+
+
+def element_at(page: Page, x: float, y: float) -> ElementHandle | None:
+    """The element at a point, through open shadow roots and into frames, cross-origin ones too."""
+    frame = page.main_frame
+    while True:
+        element = frame.evaluate_handle(script("element_at"), [x, y]).as_element()
+        if element is None or not describe_field(element)["frame"]:
+            return element
+        inside = _into_frame(element)
+        if inside is None:
+            return element
+        frame, left, top = inside
+        x, y = x - left, y - top
+
+
+def focused_element(page: Page) -> ElementHandle | None:
+    """The element with focus, through open shadow roots and into frames; None when nothing
+    but the page itself has it."""
+    frame = page.main_frame
+    while True:
+        element = frame.evaluate_handle(script("active_element")).as_element()
+        if element is None or not describe_field(element)["frame"]:
+            return element
+        inside = _into_frame(element)
+        if inside is None:
+            return element
+        frame = inside[0]
+
+
+def focused_field(page: Page) -> tuple[ElementHandle, dict] | None:
+    """The focused element and its description, or None."""
+    element = focused_element(page)
+    return None if element is None else (element, describe_field(element))
+
+
+# ---------------------------------------------------------------- downloads and dialogs
+
+class Watcher:
+    """Collects what the pages of the contexts it watches start on their own: downloads, and
+    JavaScript dialogs (alert, confirm, prompt, beforeunload), which it answers at once so a
+    page never waits on one, and tells the model about."""
+
+    def __init__(self) -> None:
+        self.downloads: list[Download] = []
+        self.dialogs: list[str] = []
+        self.contexts: list[BrowserContext] = []
+        self.pages: list[Page] = []
+
+    def watch(self, context: BrowserContext) -> None:
+        if context in self.contexts:
+            return
+        for page in context.pages:
+            self._watch_page(page)
+        context.on("page", self._watch_page)
+        self.contexts.append(context)
+
+    def stop(self) -> None:
+        for context in self.contexts:
+            context.remove_listener("page", self._watch_page)
+        for page in self.pages:
+            page.remove_listener("download", self.downloads.append)
+            page.remove_listener("dialog", self._dialog)
+        self.contexts, self.pages = [], []
+
+    def _watch_page(self, page: Page) -> None:
+        page.on("download", self.downloads.append)
+        page.on("dialog", self._dialog)
+        self.pages.append(page)
+
+    def _dialog(self, dialog: Dialog) -> None:
+        message = " ".join(dialog.message.split())[:200]
+        if dialog.type == "alert":
+            line = f"the page showed an alert: {message!r}; Stealthbox closed it"
+        elif dialog.type == "confirm":
+            # The model clicked what asked: answering yes is what it meant.
+            line = f"the page asked {message!r} in a confirm dialog; Stealthbox answered OK"
+        elif dialog.type == "prompt":
+            line = (f"the page asked {message!r} in a prompt dialog; Stealthbox answered with its "
+                    f"suggested text {dialog.default_value!r}")
+        else:
+            line = "the page asked whether to leave it (changes may not be saved); Stealthbox left it"
+        try:
+            dialog.accept(dialog.default_value if dialog.type == "prompt" else None)
+        except PlaywrightError:  # another listener answered it, or the page closed
+            pass
+        self.dialogs.append(line)
+
+    def take_dialogs(self) -> list[str]:
+        lines, self.dialogs = self.dialogs, []
+        return lines
+
+
+def unique_file_name(folder: Path, name: str) -> str:
+    """`name` made safe as a file name, numbered when `folder` already has one."""
+    stem, extension = os.path.splitext(re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip(".-") or "download")
+    candidate, number = stem + extension, 1
+    while (folder / candidate).exists():
+        number += 1
+        candidate = f"{stem}-{number}{extension}"
+    return candidate
+
+
+def save_downloads(watcher: Watcher, folder: Path) -> tuple[list[str], list[str]]:
+    """Save what the browser downloaded into `folder`: (a line each for the step log, the
+    file names saved). Connected over CDP, Patchright takes over Chrome's downloads: each
+    lands under a random name in a temporary folder that goes when the connection closes.
+    Ten TurboSquid models came down that way unseen, and the model clicked Download again
+    on four; the step log line is how it learns it has the file."""
+    lines, names = [], []
+    while watcher.downloads:
+        download = watcher.downloads.pop(0)
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        name = unique_file_name(folder, download.suggested_filename)
+        try:
+            download.save_as(folder / name)
+        except PlaywrightError as error:
+            lines.append(f"download of {download.suggested_filename} failed: {str(error).splitlines()[0][:200]}")
+            continue
+        names.append(name)
+        lines.append(f"downloaded {name} ({(folder / name).stat().st_size:,} bytes)")
+    return lines, names
+
+
+# ---------------------------------------------------------------- the tab
+
+class Watchdog:
+    """Closes the tab when a browser call has hung, so the run can carry on.
+
+    A hung renderer blocks Patchright's calls with no timeout (one run lost three sites this
+    way until a site test killed them after ten minutes). Armed while the run works the
+    browser, paused during model calls. Closing the tab, from outside Patchright, makes the
+    blocked call fail; the next step replaces the tab. Patchright can hear of the close
+    only later, so the tabs it closed are kept in `closed`.
+    """
+
+    def __init__(self, close_tab: Callable[[str], None], seconds: float):
+        self.close_tab = close_tab
+        self.seconds = seconds
+        self.lock = threading.Lock()
+        self.target: str | None = None
+        self.since = 0.0
+        self.closed: set[str] = set()
+        self.notes: list[str] = []
+        self.stopping = threading.Event()
+        self.thread = threading.Thread(target=self._watch, name="watchdog", daemon=True)
+        self.thread.start()
+
+    def arm(self, target: str) -> None:
+        with self.lock:
+            self.target, self.since = target, time.monotonic()
+
+    def disarm(self) -> None:
+        with self.lock:
+            self.target = None
+
+    @contextlib.contextmanager
+    def paused(self) -> Iterator[None]:
+        with self.lock:
+            saved, self.target = self.target, None
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.target, self.since = saved, time.monotonic()
+
+    def stop(self) -> None:
+        self.stopping.set()
+        self.thread.join()
+
+    def _watch(self) -> None:
+        while not self.stopping.wait(min(5.0, self.seconds / 4)):
+            with self.lock:
+                target = self.target if self.target and time.monotonic() - self.since > self.seconds else None
+                if target:
+                    self.target = None
+            if target is None:
+                continue
+            try:
+                self.close_tab(target)
+            except Exception as error:  # noqa: BLE001 - the watchdog thread must outlive one failure
+                self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s and could not be closed: {error}")
+                continue
+            self.closed.add(target)
+            self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s, so Stealthbox closed it")
+
+    def take_notes(self) -> list[str]:
+        notes, self.notes = self.notes, []
+        return notes
+
+
+class Tabs:
+    """Which tab the run drives, repaired between steps.
+
+    A closed tab is replaced: by the tab that opened it (a sign-in popup that closed), else
+    the newest tab on the same site, else a new one. A window the page opened since the last
+    step (a course player, a sign-in popup), maybe a moment after the click, is followed:
+    bringing the opener back to the front instead hid a course player behind it.
+    """
+
+    def __init__(self, page: Page, watchdog: Watchdog):
+        self.watchdog = watchdog
+        self.seen: set[Page] = set(page.context.pages)
+        self.openers: dict[Page, Page] = {}
+
+    def closed(self, page: Page) -> bool:
+        return page.is_closed() or known_target_id(page) in self.watchdog.closed
+
+    def opened(self, page: Page, new: Page) -> None:
+        """A tab the run's own action opened from `page`."""
+        self.seen.add(new)
+        self.openers[new] = page
+
+    def usable(self, page: Page, last_url: str) -> tuple[Page, list[str]]:
+        """The page to drive this step, and what was repaired."""
+        repairs = []
+        opener = self.openers.get(page)
+        if self.closed(page) and opener is not None and not self.closed(opener):
+            page = opener
+            repairs.append(f"the window closed; back on {page_url(page)[:URL_SHOWN]}")
+        if self.closed(page):
+            site = site_of(last_url)
+            same_site = [item for item in page.context.pages
+                         if site and site_of(item.url) == site and not self.closed(item)]
+            page = same_site[-1] if same_site else page.context.new_page()
+            repairs.append(f"the tab was closed; now on {page_url(page)[:URL_SHOWN]}")
+        popups = [item for item in page.context.pages
+                  if item not in self.seen and not self.closed(item) and item.opener() == page]
+        self.seen.update(page.context.pages)
+        if popups:
+            self.openers[popups[-1]] = page
+            page = popups[-1]
+            page.wait_for_load_state("domcontentloaded")
+            repairs.append(f"followed the window the page opened: {page_url(page)[:URL_SHOWN]}")
+        # Screenshots and real input go to whatever tab is in front.
+        page.bring_to_front()
+        return page, repairs

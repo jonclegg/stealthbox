@@ -1,0 +1,375 @@
+"""Working one message: look, decide, act, until the model replies or a limit ends it.
+
+Each step: repair the tab, wait out a check page that clears by itself, take a screenshot,
+check the run is getting anywhere (before paying for a model call), scan the page, ask the
+model (one message, no history), act, record the step.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import stealthbox_botcheck as botcheck
+from patchright.sync_api import Error as PlaywrightError
+from patchright.sync_api import Page
+
+from stealthbox.agent import input, progress, prompt, secrets
+from stealthbox.agent.actions import BY_NAME, KEPT_ASIDE, REPLY, Decision, Run, check, outside
+from stealthbox.agent.model import parse_answer
+from stealthbox.agent.notebook import Notebook, note_site, reflect
+from stealthbox.agent.page import (
+    Scan, Tabs, Watchdog, Watcher, cdp, facts, page_url, save_downloads, scan, script, site_of, target_id, zoom,
+)
+from stealthbox.agent.progress import Screens, Taken
+from stealthbox.agent.types import (
+    ASK_CALLER, ASK_USER, CANCELLED, DONE, FAILED, Controls, Model, ModelAccountError, ModelError, ModelRequest,
+    Outcome, Screenshot, Step, Surface, SurfaceError,
+)
+from stealthbox.config import Config
+from stealthbox.data import append_private_line
+from stealthbox.logins import Logins
+from stealthbox.tasks.log import BROWSER, COST_CAP, MODEL, REPORTED, STEP_CAP, STUCK
+
+# How a reply's status ends the message.
+ENDINGS = {"done": (DONE, None), "needs_user": (ASK_USER, None), "needs_input": (ASK_CALLER, None),
+           "failed": (FAILED, REPORTED)}
+# Waits before each retry of a screenshot that failed. A challenge mid-navigation destroys
+# the page's context, and a press-and-hold overlay can navigate as it arms: one retry was
+# not enough, the hold never ran and a beatable check was recorded as a failure. The first
+# retry comes soon, for a navigation that ends quickly: a screenshot phase over 2 s was 9%
+# of steps and half of all screenshot time (06.11.2026).
+SCREENSHOT_RETRY_WAITS = (0.8, 2.5, 4.0, 6.0, 8.0)
+SCREENSHOT_RETRY_SPREAD = 1.5
+PAUSED_POLL_SECONDS = 0.25
+TAKEN_OVER = ("The user took over the browser for a while: the page may have changed, so look at it again "
+              "before acting.")
+REPEATED = (" (the same action at the same place as your last two steps, on the same page; it is not "
+            "working, so do something different)")
+THINKING_CHARACTERS = 4000
+ERROR_CHARACTERS = 200
+# Steps whose page navigated under a call: tried again, as a closed tab is replaced.
+NAVIGATED = ("Execution context was destroyed", "navigat")
+
+
+@dataclass
+class Job:
+    """Everything one message's work needs. The pool builds it, on the thread that owns the
+    task's browser (Patchright's sync objects belong to one thread), and calls work(job)
+    there."""
+
+    task_id: str
+    message: str                        # the message's text
+    sender: str                         # who sent it: tasks.log CALLER or USER
+    message_seq: int                    # its seq in the task's log; recorded on each step
+    # The task's log entries before this message. Kinds message, question, result and note
+    # are shown to the model with who said them; the rest are skipped.
+    conversation: list[dict]
+    remembered: list[str]               # what the model kept with `remember` on earlier messages
+    page: Page                          # the tab to start in (Patchright, sync API)
+    surface: Surface
+    model: Model
+    config: Config
+    controls: Controls                  # set from other threads; read between steps
+    folder: Path                        # the task's folder: steps.jsonl, shots/, files/
+    logins: Logins
+    login_link: Callable[[str], str]    # a one-time link where the user saves a login for a site
+    notebook: Notebook
+    # Closes a tab by its CDP target id without Patchright (the browser's /json/close/<id>).
+    # Called from the watchdog's thread while the job's thread is stuck in a hung call.
+    close_tab: Callable[[str], None]
+    on_step: Callable[[Step], None]     # each step, once it is on disk; called on the job's thread
+    # Called with the site `open` is about to enter and the page, before loading it; returns
+    # the page to enter it from (in another browser when the site needs another way out)
+    # and a note for the step's log line. None: every site is entered from the page.
+    enter_site: Callable[[str, Page], tuple[Page, str]] | None = None
+
+
+def work(job: Job) -> Outcome:
+    """Work the message until an outcome."""
+    for name in ("shots", "files"):
+        (job.folder / name).mkdir(mode=0o700, parents=True, exist_ok=True)
+    watcher = Watcher()
+    watcher.watch(job.page.context)
+    watchdog = Watchdog(job.close_tab, job.config.watchdog_seconds)
+    run = Run(job=job, page=job.page, watcher=watcher, watchdog=watchdog, tabs=Tabs(job.page, watchdog))
+    try:
+        outcome = _steps(run)
+    finally:
+        watchdog.stop()
+        watcher.stop()
+    return _finish(run, outcome)
+
+
+def _outcome(run: Run, kind: str, text: str, why: str | None = None) -> Outcome:
+    url = run.history[-1].url if run.history else ""
+    return Outcome(kind=kind, text=text, why=why, files=tuple(run.files), cost_usd=run.cost_usd,
+                   site=site_of(url) or None, remembered=tuple(run.memory))
+
+
+def _steps(run: Run) -> Outcome:
+    job = run.job
+    screens = Screens()
+    notices: list[str] = []
+    first = _steps_on_disk(job.folder) + 1
+    troubles = 0
+    for index in range(job.config.step_cap):
+        if job.controls.paused:
+            # The user is driving the browser. Hold here, then look again.
+            while job.controls.paused and not job.controls.cancelled:
+                time.sleep(PAUSED_POLL_SECONDS)
+            notices.append(TAKEN_OVER)
+        if job.controls.cancelled:
+            return _outcome(run, CANCELLED, "Stopped before it was done.")
+        try:
+            ending = _step(run, screens, first + index, notices)
+        except PlaywrightError as error:
+            if not run.tabs.closed(run.page) and not any(words in str(error) for words in NAVIGATED):
+                raise
+            # The tab closed (the watchdog closed a hung one, or someone did), or the page
+            # navigated under a call: the next step replaces the tab or looks again. When even
+            # that keeps failing the browser itself is gone: a run went round this 400 times
+            # in 3 minutes (16.11.2026).
+            run.watchdog.disarm()
+            troubles += 1
+            if troubles >= job.config.dead_tabs_in_a_row:
+                return _outcome(run, FAILED, f"The browser stopped answering: {_first_line(error)}", BROWSER)
+            continue
+        troubles = 0
+        if ending is not None:
+            return ending
+    return _outcome(run, FAILED, f"I stopped after {job.config.step_cap} steps, the most one message gets.", STEP_CAP)
+
+
+def _steps_on_disk(folder: Path) -> int:
+    path = folder / "steps.jsonl"
+    return len(path.read_text().splitlines()) if path.exists() else 0
+
+
+def _first_line(error: Exception) -> str:
+    return (str(error).splitlines() or [""])[0][:ERROR_CHARACTERS]
+
+
+def _screenshot(run: Run) -> Screenshot | None:
+    """The screenshot, retried while a navigation settles; None when it kept failing or the tab closed."""
+    for wait in (None, *SCREENSHOT_RETRY_WAITS[:run.job.config.screenshot_tries]):
+        if wait is not None:
+            if run.tabs.closed(run.page):
+                return None
+            run.pause((wait, wait + SCREENSHOT_RETRY_SPREAD))
+        try:
+            return run.job.surface.screenshot()
+        except SurfaceError:
+            continue
+    return None
+
+
+def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcome | None:
+    """One step; its outcome when it ends the message."""
+    job, config = run.job, run.job.config
+    if not run.tabs.closed(run.page):
+        run.watchdog.arm(target_id(run.page))
+    run.page, repairs = run.tabs.usable(run.page, run.history[-1].url if run.history else "")
+    run.watcher.watch(run.page.context)
+    job.surface.use(run.page)
+    run.watchdog.arm(target_id(run.page))
+    if zoom(run.page) != 1:
+        run.send(input.key("Control+0"))
+        run.pause(input.AFTER_ZOOM_RESET)
+        repairs.append("the page was zoomed; reset it to 100%")
+    check_waited = botcheck.wait_out_check(run.page, cdp, lambda: job.controls.cancelled)
+    started = time.time()
+    shot = _screenshot(run)
+    if shot is None:
+        if run.tabs.closed(run.page):
+            return None
+        return _outcome(run, FAILED, "I could not take a screenshot of the page.", BROWSER)
+    screen = screens.record(shot.jpeg)
+    shot_name = f"{number:05d}.jpg"
+    (job.folder / "shots" / shot_name).write_bytes(shot.jpeg)
+    shot_done = time.time()
+
+    # Before paying for a model call.
+    if progress.without_progress(run.history, screen) >= config.stuck_steps:
+        return _outcome(run, FAILED, f"I stopped: {config.stuck_steps} steps in a row changed nothing on the page.",
+                        STUCK)
+    if run.cost_usd >= config.message_cost_limit_usd:
+        return _outcome(run, FAILED, f"I stopped: this message has cost ${run.cost_usd:.2f}, the most one message "
+                                     f"may spend (${config.message_cost_limit_usd:.2f}).", COST_CAP)
+
+    try:
+        run.scan = scan(run.page, config)
+    except PlaywrightError:
+        if run.tabs.closed(run.page):
+            raise
+        run.scan = Scan(blocks=[], hints=[])  # the page navigated mid-scan; the next step scans again
+    url = page_url(run.page)
+    scan_done = time.time()
+    still = progress.still_waits(run.history, screen)
+    escalated = progress.escalates(run.history, still, config.still_waits, run.escalations, config.escalation_steps)
+    model_name = config.escalation_model if escalated else config.model
+    run.escalations += int(escalated)
+    viewport = facts(run.page)
+    run.platform = viewport["platform"]
+    text = prompt.build(prompt.Situation(
+        message=job.message, sender=job.sender, conversation=job.conversation,
+        notebook=job.notebook.context_for(site_of(url)), memory=[*job.remembered, *run.memory, *notices],
+        step=len(run.history) + 1, stuck_steps=config.stuck_steps, recent=run.history[-config.recent_steps_shown:],
+        last_read=run.last_read if run.history and run.history[-1].action == "read" else None,
+        still=still, still_limit=config.still_waits, stuck=progress.stuck(run.history), url=url,
+        screenshot_size=(shot.width, shot.height), viewport=viewport, hints=run.scan.hints, blocks=run.scan.blocks))
+    taken = Taken(number=number, url=url, screen=screen, escalated=escalated, blocks=run.scan.blocks)
+    seconds = {"screenshot": round(shot_done - started, 1), "scan": round(scan_done - shot_done, 1)}
+    if check_waited >= 1:
+        seconds["check_wait"] = round(check_waited, 1)
+
+    def record(decision: Decision | None, did: str, cost: float, thinking: str = "") -> None:
+        if repairs or run.watchdog.notes:
+            did = "(" + "; ".join([*repairs, *run.watchdog.take_notes()]) + ") " + did
+        taken.did = did
+        run.history.append(taken)
+        step = Step(number=number, time=round(started, 3), url=url, observation=decision.observation if decision else "",
+                    action=taken.action or "", did=did, reason=decision.reason if decision else "",
+                    model=model_name, cost_usd=cost, seconds=seconds, shot=shot_name, message=job.message_seq,
+                    x=taken.x, y=taken.y, text=taken.text, thinking=thinking[:THINKING_CHARACTERS])
+        append_private_line(job.folder / "steps.jsonl", json.dumps(dataclasses.asdict(step), ensure_ascii=False))
+        job.on_step(step)
+
+    model_started = time.time()
+    try:
+        with run.watchdog.paused():
+            answer, cost, thinking = _decide(run, model_name, text, shot.jpeg)
+    except ModelAccountError as error:
+        record(None, f"the model call failed: {error}", 0.0)
+        return _outcome(run, FAILED, str(error), MODEL)
+    except ModelError as error:
+        run.model_failures += 1
+        record(None, f"the model call failed: {str(error)[:ERROR_CHARACTERS]}", 0.0)
+        if run.model_failures >= config.model_failures_in_a_row:
+            return _outcome(run, FAILED, f"The model call kept failing: {str(error)[:ERROR_CHARACTERS]}", MODEL)
+        run.pause(input.AFTER_MODEL_FAILURE)
+        return None
+    run.model_failures = 0
+    seconds["model"] = round(time.time() - model_started, 1)
+    decision = check(answer) if answer is not None else "the answer held no JSON object, twice"
+    if isinstance(decision, str):
+        taken.action = answer.get("action") if isinstance(answer, dict) and isinstance(answer.get("action"), str) else None
+        record(None, f"answer not acted on: {decision}", cost, thinking)
+        return None
+    if decision.remember:
+        run.memory.append(decision.remember)
+    if decision.note:
+        job.notebook.add_note(note_site(decision.note.get("site"), url), decision.note["text"].strip(), job.task_id)
+    taken.action, taken.x, taken.y, taken.text = decision.action, decision.x, decision.y, decision.text
+    if decision.action in KEPT_ASIDE:
+        record(decision, f"{decision.action}: kept", cost, thinking)
+        return None
+    action_started = time.time()
+    try:
+        decision = secrets.settle(run, decision)
+    except PlaywrightError as error:
+        if run.tabs.closed(run.page):
+            raise
+        record(decision, f"action failed: {_first_line(error)}", cost, thinking)
+        return None
+    taken.action, taken.text = decision.action, decision.text
+    if decision.action == "hold":
+        refusal = botcheck.hold_refusal([{"action": earlier.action, "dom_blocks": earlier.blocks}
+                                         for earlier in run.history], run.scan.blocks, site_of(url) or url)
+        if refusal:
+            decision = dataclasses.replace(decision, action=REPLY, status="failed", text=refusal,
+                                           reason="the check keeps rejecting holds")
+            taken.action, taken.text = REPLY, refusal
+
+    if decision.action == REPLY:
+        lines = _after_action(run, decision)
+        record(decision, "; ".join([f"reply ({decision.status})", *lines]), cost, thinking)
+        kind, why = ENDINGS[decision.status]
+        return _outcome(run, kind, decision.text, why)
+
+    taken.target = _target(run, decision)
+    refused = outside(run, decision)
+    if refused:
+        did = refused
+    else:
+        try:
+            did = BY_NAME[decision.action].handler(run, decision)
+        except (PlaywrightError, SurfaceError) as error:
+            # One bad action does not end the run; the next step looks again.
+            did = f"action failed: {_first_line(error)}"
+    if progress.repeats(run.history, taken):
+        # Two sites were lost this way: the same click 20 times over.
+        did += REPEATED
+    seconds["action"] = round(time.time() - action_started, 1)
+    run.watchdog.disarm()
+    downloads_started = time.time()
+    lines = _after_action(run, decision)
+    seconds["downloads"] = round(time.time() - downloads_started, 1)
+    record(decision, "; ".join([did, *lines]), cost, thinking)
+    return None
+
+
+def _decide(run: Run, model_name: str, text: str, jpeg: bytes) -> tuple[dict | None, float, str]:
+    """The model's answer as JSON (or None), its cost and its reasoning. An answer that is
+    not the JSON object is asked for once more, cost cap allowing."""
+    config = run.job.config
+    request = ModelRequest(model=model_name, text=text, image_jpeg=jpeg, max_tokens=config.model_max_tokens)
+    answer = run.job.model.complete(request)
+    run.cost_usd += answer.cost_usd
+    cost, parsed, reasoning = answer.cost_usd, parse_answer(answer.content), answer.reasoning
+    if parsed is None and run.cost_usd < config.message_cost_limit_usd:
+        again = run.job.model.complete(dataclasses.replace(request, rejected=answer.content))
+        run.cost_usd += again.cost_usd
+        cost, parsed, reasoning = cost + again.cost_usd, parse_answer(again.content), again.reasoning
+    return parsed, cost, reasoning
+
+
+def _target(run: Run, decision: Decision) -> str | None:
+    """The element a click, hover, type or hold at x,y lands on."""
+    if decision.action not in ("click", "hover", "type", "hold") or decision.x is None or decision.y is None:
+        return None
+    try:
+        return run.page.evaluate(script("click_target"), [decision.x, decision.y])
+    except PlaywrightError:  # the page navigated mid-evaluate
+        return None
+
+
+def _after_action(run: Run, decision: Decision) -> list[str]:
+    """What the pages did besides: downloads saved and dialogs answered, as log lines."""
+    page, config = run.page, run.job.config
+    can_download = decision.action != REPLY and (BY_NAME[decision.action].downloads
+                                                 and (decision.action != "type" or decision.submit))
+    if not run.tabs.closed(page):
+        # Patchright hands over a download only during a later call of its own, and clicks go
+        # through the box: waiting on the page delivers the events, and gives a download the
+        # action asked for time to start.
+        page.wait_for_timeout(config.download_start_seconds * 1000 if can_download else 0)
+    lines, names = save_downloads(run.watcher, run.job.folder / "files" / "downloads")
+    run.files.extend(f"downloads/{name}" for name in names)
+    return lines + run.watcher.take_dialogs()
+
+
+def _finish(run: Run, outcome: Outcome) -> Outcome:
+    """Log the message on each site it touched and, after trouble, ask the model for lessons."""
+    job = run.job
+    sites = list(dict.fromkeys(site for site in (site_of(taken.url) for taken in run.history) if site))
+    blocks = sorted({block for taken in run.history for block in taken.blocks})
+    entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "task": job.task_id, "message": job.message[:300],
+             "outcome": outcome.kind if outcome.why is None else f"{outcome.kind} ({outcome.why})",
+             "reply": outcome.text[:300], "steps": len(run.history), "cost_usd": round(outcome.cost_usd, 4),
+             "blocks": blocks}
+    for site in sites:
+        job.notebook.log_run(site, entry)
+    trouble = outcome.kind != DONE or blocks or any("failed" in taken.did or "refused" in taken.did
+                                                    for taken in run.history)
+    if not trouble or not sites or outcome.kind == CANCELLED or outcome.why == MODEL:
+        return outcome
+    steps = [{"step": taken.number, "url": taken.url, "action": taken.action, "did": taken.did,
+              "blocks": taken.blocks} for taken in run.history]
+    cost = reflect(job.notebook, job.model, job.config.model, job.task_id, job.message,
+                   f"{entry['outcome']}: {outcome.text}", steps, sites)
+    return dataclasses.replace(outcome, cost_usd=outcome.cost_usd + cost)
