@@ -34,7 +34,7 @@ from stealthbox.data import Data, append_private_line
 NOTES_SHOWN = 30
 GENERAL_SHOWN = 15
 RUNS_SHOWN = 5
-SITE_NAME = re.compile(r"[a-z0-9.-]+")
+SITE_NAME = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*")
 REFLECT_MAX_TOKENS = 4000
 
 
