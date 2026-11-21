@@ -15,7 +15,7 @@ from stealthbox.api.openrouter import KeyRejected
 from stealthbox.api.pages import Markup, page, problem
 from stealthbox.data import write_private
 
-GO_BACK = "You can close this tab. Go back to the console and press “Done, carry on”."
+GO_BACK = "You can close this tab. If a task is waiting on you, go back to the console and press “Done, carry on”."
 
 
 async def make_link(request: web.Request) -> web.Response:

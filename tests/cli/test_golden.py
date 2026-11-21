@@ -45,7 +45,7 @@ GOLDEN = {
         '  Sign in to the shop, then press Done.',
         'Link: http://127.0.0.1:8423/console#golden-wait',
         '',
-        'Next: Send the owner task.waiting.text and task.waiting.url in the same message, now; when they press Done in the console the task carries on by itself; then run `stealthbox wait golden-wait`. The link opens only on the computer running Stealthbox; if the owner is elsewhere run `stealthbox share` first and do what its `next` says, then `stealthbox task golden-wait` for a link that works anywhere.',
+        'Next: Send the owner task.waiting.text and task.waiting.url in the same message, now; when they press Done in the console the task carries on by itself; then run `stealthbox wait golden-wait`. The console cannot be opened without the console password, even on this computer: if `stealthbox status` shows `console_password_set` false, run `stealthbox password` and have the owner choose one first. The link opens only on the computer running Stealthbox; if the owner is elsewhere run `stealthbox share` first and do what its `next` says, then `stealthbox task golden-wait` for a link that works anywhere.',
     ),
     ('task', 'golden-ask'): (
         'Task golden-ask',
@@ -157,7 +157,7 @@ GOLDEN = {
         '',
         'Run on the host, not here: start, stop, update.',
         'Every command takes --json: it then prints exactly one JSON object on stdout.',
-        'Exit codes: 0 it did what was asked (a task that is done, waiting or still working is 0), 1 it failed, 2 wrong usage, 3 this computer needs a container engine (from the launcher), 4 the owner must do something first.',
+        'Exit codes: 0 it did what was asked (a task that is done, cancelled, waiting or still working is 0), 1 it failed, 2 wrong usage, 3 this computer needs a container engine (from the launcher), 4 the owner must do something first.',
         'Run `stealthbox <command> --help` for one command.',
     ),
     ('chat', '--help'): (

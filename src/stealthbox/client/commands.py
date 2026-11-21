@@ -129,9 +129,10 @@ def status(context: Context, arguments: argparse.Namespace) -> Result:
                       render.render_status(current, next_step))
     next_step = None
     if not current["console_password_set"]:
-        next_step = ("The owner has no console password yet: run `stealthbox password` for a link to choose one; if "
-                     "the owner is away from this computer run `stealthbox share`, which gives a link through the "
-                     "share to choose it.")
+        next_step = ("The owner has no console password yet, and the console cannot be opened without one, even on "
+                     "this computer; every hand-off to the owner happens there. Get one set before you need it: run "
+                     "`stealthbox password` for a link to choose one; if the owner is away from this computer run "
+                     "`stealthbox share`, which gives a link through the share to choose it.")
     return Result(EXIT_OK, {**current, "next": next_step}, render.render_status(current, next_step))
 
 

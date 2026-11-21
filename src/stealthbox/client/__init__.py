@@ -19,7 +19,7 @@ from stealthbox.client.result import EXIT_FAILED, EXIT_OK, EXIT_USAGE, ClientErr
 from stealthbox.config import Config, ConfigError
 
 LAUNCHER_COMMANDS = ["start", "stop", "update"]
-EXIT_CODES = ("Exit codes: 0 it did what was asked (a task that is done, waiting or still working is 0), "
+EXIT_CODES = ("Exit codes: 0 it did what was asked (a task that is done, cancelled, waiting or still working is 0), "
               "1 it failed, 2 wrong usage, 3 this computer needs a container engine (from the launcher), "
               "4 the owner must do something first.")
 

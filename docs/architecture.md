@@ -452,13 +452,13 @@ object: `{"ok": true, ...}` or `{"ok": false, "error": "...", "next": "..."}`.
 | `wait <task> [--seconds <n>]` | wait (75 seconds unless told) for the task to stop or ask |
 | `task <task>`, `tasks` | show one, list all |
 | `stop-task <task>`, `close <task>` | |
-| `share`, `unshare` | the console link for other devices; with no console password yet, a one-time link through it to choose one |
+| `share`, `unshare` | the console link for other devices; with no console password yet, a one-time link through it to choose one. `unshare --json` answers `{"shared": false}` (the API's own answer is `{"stopped": ...}`, above) |
 | `key`, `password` | one-time pages for the model key and the console password |
 | `logins`, `login-link <site>`, `forget-login <site>` | |
 | `smoke <site> ... [--seconds <n>]`, `smoke --run <id>` | prove it reaches the sites named; waits 75 seconds unless told, then says how to keep waiting |
 | `help [<command>]` | usage; `help --json` is the command list |
 
-Exit codes: 0 done, waiting or still working, 1 failed, 2 wrong usage, 3 the computer needs
+Exit codes: 0 done, cancelled, waiting or still working, 1 failed, 2 wrong usage, 3 the computer needs
 a container engine (from the launcher), 4 the user must do something. A failure always says
 what to do next, and `next` is the client's own sentence for the state the bot is in. No
 command waits without a limit, and every one returns inside a shell's 90 to 120 seconds.

@@ -94,13 +94,20 @@ async def test_the_pages_cannot_be_framed_or_cached(api, bearer):
     assert response.headers["Referrer-Policy"] == "same-origin"
 
 
+async def test_the_key_page_says_what_is_true_on_every_host_about_where_the_key_is_kept(api, bearer):
+    page = await (await api.get(path_of(await make(api, bearer, KEY)))).text()
+    assert "It keeps the key on this computer and does not show it again." in page
+    assert "only you can read" not in page
+
+
 async def test_a_good_key_is_checked_saved_privately_and_the_page_says_go_back_to_the_console(
         api, bearer, data, key_checks):
     path = path_of(await make(api, bearer, KEY))
     response = await api.post(path, data={"key": "sk-or-v1-good"})
     page = await response.text()
     assert response.status == 200 and "OpenRouter accepted the key." in page
-    assert "Done, carry on" in page and "tell your agent" not in page.lower() and "tell the agent" not in page.lower()
+    assert "If a task is waiting on you, go back to the console and press “Done, carry on”." in page
+    assert "tell your agent" not in page.lower() and "tell the agent" not in page.lower()
     assert key_checks.asked == ["sk-or-v1-good"]
     assert data.model_key.read_text() == "sk-or-v1-good\n"
     assert stat.S_IMODE(data.model_key.stat().st_mode) == 0o600
@@ -165,7 +172,7 @@ async def test_the_login_page_names_the_site_and_never_echoes_a_password(api, be
     saved = await api.post(path, data={"username": "me@example.com", "password": "hunter2 and more"})
     assert saved.status == 200
     page = await saved.text()
-    assert "Stealthbox will sign in to example.com with this login." in page and "Done, carry on" in page
+    assert "Stealthbox will sign in to example.com with this login." in page and "If a task is waiting on you" in page
     assert "hunter2" not in page
     assert logins.get("example.com") == ("me@example.com", "hunter2 and more")
 

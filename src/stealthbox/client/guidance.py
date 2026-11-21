@@ -11,6 +11,17 @@ REMOTE_LINK_NOTE = (
     "`stealthbox share` first and do what its `next` says, then `stealthbox task {id}` for a link that works "
     "anywhere.")
 
+# Nobody can sign in to the console without a password, on this computer as anywhere, and a hand-off
+# to the owner happens in the console.
+PASSWORD_FIRST = (
+    " The console cannot be opened without the console password, even on this computer: if `stealthbox status` "
+    "shows `console_password_set` false, run `stealthbox password` and have the owner choose one first.")
+
+# A saved-login link in a question is good for `link_seconds`, and the question stays open longer.
+FRESH_LOGIN_LINK = (
+    " The save-login link in the text expires after 15 minutes: if it has, run `stealthbox login-link {site}` "
+    "for a new one and send that.")
+
 FAILURE_ADVICE = {
     "reported": "Stealthbox itself reported that it could not do this: tell the owner task.result.text, and do not "
                 "send the same request again.",
@@ -60,11 +71,16 @@ def waiting(task: dict) -> str:
     if question["for"] != "user":
         raise ClientError(f"the Stealthbox API sent a question for someone this client does not know: "
                           f"{question['for']}")
+    fresh = ""
+    text = question["text"].lower()
+    if "login" in text and "save" in text:
+        fresh = FRESH_LOGIN_LINK.format(site=task["site"] or "<site>")
     if question["url"] is None:
         return (f"Send the owner task.waiting.text now, then run `stealthbox wait {identifier}`; when they have "
-                f"done it in the console the task carries on by itself.")
+                f"done it in the console the task carries on by itself.{fresh}{PASSWORD_FIRST}")
     sentence = (f"Send the owner task.waiting.text and task.waiting.url in the same message, now; when they press "
-                f"Done in the console the task carries on by itself; then run `stealthbox wait {identifier}`.")
+                f"Done in the console the task carries on by itself; then run `stealthbox wait {identifier}`."
+                f"{fresh}{PASSWORD_FIRST}")
     if question["url"].startswith(LOCAL_LINK_PREFIX):
         sentence += REMOTE_LINK_NOTE.format(id=identifier)
     return sentence

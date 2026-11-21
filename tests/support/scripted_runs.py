@@ -4,6 +4,7 @@ real API and still get every kind of task:
     finish            done, with an answer and a file
     ask user          a question for the owner with a link to this console
     ask user nolink   ... with no link
+    ask user login   ... asking to save a login for shop.example.com
     ask caller        a question for the caller
     fail <why>        failed with that why
     cancel            cancelled
@@ -47,7 +48,11 @@ class ScriptedRuns:
             self.pool.finish(task_id, "The answer is 42.", files=["report.txt"])
         elif text.startswith("ask user"):
             url = None if text == "ask user nolink" else self.console_link(task_id)
-            self.pool.ask(task_id, USER, "Please sign in to the shop.", url=url)
+            if text == "ask user login":
+                self.pool.ask(task_id, USER, "No login for shop.example.com is saved in Stealthbox. Save it at "
+                              "http://127.0.0.1:8423/link/abc.", url=url, site="shop.example.com")
+            else:
+                self.pool.ask(task_id, USER, "Please sign in to the shop.", url=url)
         elif text.startswith("ask caller"):
             self.pool.ask(task_id, CALLER, "Which size do you want?")
         elif text.startswith("fail "):

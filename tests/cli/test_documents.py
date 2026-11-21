@@ -21,7 +21,8 @@ DOCUMENTS = ["AGENTS.md", "README.md"]
 MAXIMUM_AGENT_DOCUMENT_LINES = 120
 
 # Code spans in the documents that look like field names and are not.
-NOT_FIELDS = {"stealthbox", "page.mouse", "page.keyboard", "fill", "app", "app.previous", "data", "stealthbox_botcheck"}
+NOT_FIELDS = {"stealthbox", "page.mouse", "page.keyboard", "fill", "app", "app.previous", "data", "stealthbox_botcheck",
+              "install.sh", "install.ps1"}
 # Words that are values, not fields: the states and outcomes of a task, who a question is for, the
 # states and kinds of stop that the launcher and installer report.
 VALUES = {"working", "waiting", "stopped", "done", "failed", "cancelled", "user", "caller", "docker",
@@ -298,6 +299,8 @@ def test_the_documents_exit_codes_are_the_clients_and_the_launchers(installed_la
     line = re.search(r"Exit codes: (.*?)\. Your shell", text).group(1)
     documented = dict(re.findall(r"(\d) ([^;]+)", line))
     assert set(documented) == {"0", "1", "2", "3", "4"}
+    # A task stopped with `stop-task` ends cancelled and the client exits 0 (test_chat: a cancelled task exits 0).
+    assert "cancelled" in documented["0"] and "cancelled" in EXIT_CODES
     for code in documented:
         assert f"{code} " in EXIT_CODES and f"{code} " in installed_launcher_help, code
     assert "3 this computer needs a container engine" in EXIT_CODES
@@ -352,3 +355,19 @@ def test_ci_runs_exactly_the_documented_test_commands():
     configured = re.search(r"testpaths = \[(.*?)\]", read("pyproject.toml")).group(1)
     assert configured == '"tests/unit", "tests/api", "tests/cli"'
     assert "`pytest` runs the first three (the configured test paths)" in architecture
+
+
+def test_what_unshare_answers_is_what_the_architecture_says_at_each_layer(run, api):
+    """The API answers `stopped` (tests/api/test_share.py); the client prints `shared: false`."""
+    architecture = read("docs/architecture.md")
+    assert 'DELETE /v1/share     {"stopped": true}' in architecture
+    assert '`unshare --json` answers `{"shared": false}`' in architecture
+    assert run("unshare", "--json").json == {"ok": True, "shared": False}
+
+
+def test_the_hand_off_lines_name_the_password_first_and_the_fresh_login_link():
+    text = read("AGENTS.md")
+    assert "The console cannot be opened without one, even on this computer" in text
+    assert "needed only to reach the console" not in text
+    assert "`stealthbox login-link <site>` for a new one" in text
+    assert "When the owner names another address" in text and "`install.sh`" in text

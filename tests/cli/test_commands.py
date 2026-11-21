@@ -59,6 +59,7 @@ def test_status_without_a_console_password_still_exits_0_and_says_what_to_do(run
     result = run("status", "--json")
     assert result.code == 0
     assert "stealthbox password" in result.json["next"]
+    assert "cannot be opened without one, even on this computer" in result.json["next"]
 
 
 # tasks, stop, close ------------------------------------------------------------------------------------
@@ -131,6 +132,7 @@ def test_a_login_link_says_how_to_get_one_through_the_share(run, api):
 
 
 def test_unshare(run, api):
+    """The client answers `shared: false` whatever the API said; the API's own `stopped` is in tests/api/test_share.py."""
     result = run("unshare", "--json")
     assert (result.code, result.json) == (0, {"ok": True, "shared": False})
     assert (api.requests[-1]["method"], api.requests[-1]["path"]) == ("DELETE", "/v1/share")
