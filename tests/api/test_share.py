@@ -158,3 +158,19 @@ async def test_sharing_without_a_console_password_gives_a_link_through_the_share
     assert chosen.status == 200 and data.console_password.exists()
     again = await (await api.post("/v1/share", headers=bearer)).json()
     assert again == {"url": SHARE_ADDRESS, "console_url": f"{SHARE_ADDRESS}/console", "password_url": None}
+
+
+async def test_a_question_for_the_user_links_from_where_the_owner_is_now(api, bearer, device, pool):
+    """Asked before the share started, the link was this computer's; read after, it is the share's."""
+    await api.put("/v1/tasks/task-one", json={"message": "Buy the shoes"}, headers=bearer)
+    pool.started("task-one")
+    pool.ask("task-one", "user", "Sign in, please.", url="http://127.0.0.1:8423/console#task-one")
+    before = await (await api.get("/v1/tasks/task-one", headers=bearer)).json()
+    assert before["waiting"]["url"] == "http://127.0.0.1:8423/console#task-one"
+    await api.post("/v1/share", headers=bearer)
+    after = await (await api.get("/v1/tasks/task-one?after=0", headers=bearer)).json()
+    assert after["waiting"]["url"] == f"{SHARE_ADDRESS}/console#task-one"
+    # The log keeps what was said when it was asked.
+    assert after["entries"][-1]["url"] == "http://127.0.0.1:8423/console#task-one"
+    listed = (await (await api.get("/v1/tasks", headers=device)).json())["tasks"][0]
+    assert listed["waiting"]["url"] == f"{SHARE_ADDRESS}/console#task-one"

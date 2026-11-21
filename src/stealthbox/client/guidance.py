@@ -8,7 +8,8 @@ LOCAL_LINK_PREFIX = "http://127.0.0.1"
 
 REMOTE_LINK_NOTE = (
     " The link opens only on the computer running Stealthbox; if the owner is elsewhere run "
-    "`stealthbox share` first, then `stealthbox task {id}` for a link that works anywhere.")
+    "`stealthbox share` first and do what its `next` says, then `stealthbox task {id}` for a link that works "
+    "anywhere.")
 
 FAILURE_ADVICE = {
     "reported": "Stealthbox itself reported that it could not do this: tell the owner task.result.text, and do not "

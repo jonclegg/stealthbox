@@ -179,7 +179,7 @@ def test_a_question_for_the_caller(store):
     store.create("task-one", "Sign me in", CALLER)
     ask(store, "task-one", 2, who=CALLER, text="What is the code they texted you?")
     assert store.state("task-one").waiting.who == CALLER
-    assert view("task-one", store.state("task-one"), 0, "/files")["waiting"]["for"] == CALLER
+    assert view("task-one", store.state("task-one"), 0)["waiting"]["for"] == CALLER
 
 
 # Stopping, taking over, closing
@@ -414,15 +414,15 @@ def test_a_task_with_no_message_yet_is_stopped_without_a_result():
 def test_the_view_is_the_documented_shape(store):
     store.create("task-one", "Find the price", CALLER)
     finish(store, "task-one", 2, "It is $39.")
-    task = view("task-one", store.state("task-one"), 4, "/files", store.entries("task-one", after=3))
+    task = view("task-one", store.state("task-one"), 4, store.entries("task-one", after=3))
     assert set(task) == {"id", "state", "paused", "closed", "site", "message", "created", "updated", "seq", "steps",
-                         "files_folder", "waiting", "result", "entries"}
+                         "waiting", "result", "entries"}
     assert task["state"] == "stopped" and task["waiting"] is None and task["closed"] is False and task["steps"] == 4
     assert task["result"] == {"outcome": "done", "why": None, "text": "It is $39.", "files": [], "cost_usd": 0.01}
     assert [entry["kind"] for entry in task["entries"]] == ["result"]
-    assert "entries" not in view("task-one", store.state("task-one"), 4, "/files")
+    assert "entries" not in view("task-one", store.state("task-one"), 4)
     store.close("task-one", CALLER)
-    assert view("task-one", store.state("task-one"), 4, "/files")["closed"] is True
+    assert view("task-one", store.state("task-one"), 4)["closed"] is True
 
 
 def test_a_run_cannot_start_for_a_message_that_was_stopped_first(tmp_path):

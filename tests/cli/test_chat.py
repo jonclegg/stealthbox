@@ -11,7 +11,8 @@ from stealthbox.tasks.log import USER
 
 TASK_ID = "00000000-0000-4000-8000-000000000001"
 LOCAL_NOTE = ("The link opens only on the computer running Stealthbox; if the owner is elsewhere run "
-              "`stealthbox share` first, then `stealthbox task {id}` for a link that works anywhere.")
+              "`stealthbox share` first and do what its `next` says, then `stealthbox task {id}` for a link that "
+              "works anywhere.")
 
 
 def test_done_json(run, api, fixed_ids):
@@ -63,7 +64,11 @@ def test_waiting_for_the_user_with_a_local_link(run, api, fixed_ids):
 
 
 def test_waiting_for_the_user_with_a_link_that_works_anywhere(run, api, fixed_ids):
-    body = run("chat", "ask user remote", "--json").json
+    """Asked while the console was this computer's only, the link is the share's once it is shared."""
+    run("chat", "ask user", "--json")
+    run("share")
+    body = run("task", TASK_ID, "--json").json
+    assert body["task"]["waiting"]["url"] == f"https://example.trycloudflare.com/console#{TASK_ID}"
     assert body["next"] == (
         "Send the owner task.waiting.text and task.waiting.url in the same message, now; when they press Done in "
         f"the console the task carries on by itself; then run `stealthbox wait {TASK_ID}`.")

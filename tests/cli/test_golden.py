@@ -45,7 +45,7 @@ GOLDEN = {
         '  Sign in to the shop, then press Done.',
         'Link: http://127.0.0.1:8423/console#golden-wait',
         '',
-        'Next: Send the owner task.waiting.text and task.waiting.url in the same message, now; when they press Done in the console the task carries on by itself; then run `stealthbox wait golden-wait`. The link opens only on the computer running Stealthbox; if the owner is elsewhere run `stealthbox share` first, then `stealthbox task golden-wait` for a link that works anywhere.',
+        'Next: Send the owner task.waiting.text and task.waiting.url in the same message, now; when they press Done in the console the task carries on by itself; then run `stealthbox wait golden-wait`. The link opens only on the computer running Stealthbox; if the owner is elsewhere run `stealthbox share` first and do what its `next` says, then `stealthbox task golden-wait` for a link that works anywhere.',
     ),
     ('task', 'golden-ask'): (
         'Task golden-ask',

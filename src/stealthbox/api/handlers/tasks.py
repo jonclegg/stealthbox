@@ -22,7 +22,7 @@ from stealthbox.api.http import (
     reply,
     text_field,
 )
-from stealthbox.tasks.log import CALLER, TASK_ID, USER, view
+from stealthbox.tasks.log import CALLER, TASK_ID, USER, State, view
 from stealthbox.tasks.store import STEPS_FILE, Accepted
 
 
@@ -31,11 +31,23 @@ def sender_of(request: web.Request) -> str:
     return CALLER if request[CALLER_KEY].kind == TOKEN else USER
 
 
+def task_view(context: Context, task_id: str, state: State, steps: int, entries: list[dict] | None = None) -> dict:
+    """The task as the API gives it: its view, with where things are for whoever reads it.
+    Its files are in `files_folder` on the caller's computer. A question for the user links
+    to the console at the task from the address that works now (the share's while the
+    console is shared), whatever address there was when it was asked."""
+    task = {**view(task_id, state, steps, entries), "files_folder": context.files_folder(task_id)}
+    waiting = task["waiting"]
+    if waiting is not None and waiting["for"] == USER and waiting["url"] is not None:
+        task["waiting"] = {**waiting, "url": context.share.console_link(task_id)}
+    return task
+
+
 def accepted_reply(context: Context, task_id: str, accepted: Accepted) -> web.Response:
     """Answer a create or a message, and hand the run it needs to the pool."""
     if accepted.run is not None:
         context.pool.run(task_id, accepted.run)
-    return reply(view(task_id, accepted.state, context.store.steps_of(task_id), context.files_folder(task_id)),
+    return reply(task_view(context, task_id, accepted.state, context.store.steps_of(task_id)),
                  201 if accepted.new else 200)
 
 
@@ -89,7 +101,7 @@ def current(context: Context, task_id: str, entries_after: int | None = None) ->
     store = context.store
     with store.changed:
         entries = store.entries(task_id, entries_after) if entries_after is not None else None
-        return view(task_id, store.state(task_id), store.steps_of(task_id), context.files_folder(task_id), entries)
+        return task_view(context, task_id, store.state(task_id), store.steps_of(task_id), entries)
 
 
 async def get_task(request: web.Request) -> web.Response:
@@ -106,8 +118,7 @@ async def get_task(request: web.Request) -> web.Response:
 
 async def list_tasks(request: web.Request) -> web.Response:
     context = context_of(request)
-    return reply({"tasks": [view(task_id, state, steps, context.files_folder(task_id))
-                            for task_id, state, steps in context.store.tasks()]})
+    return reply({"tasks": [task_view(context, task_id, state, steps) for task_id, state, steps in context.store.tasks()]})
 
 
 async def get_changes(request: web.Request) -> web.Response:

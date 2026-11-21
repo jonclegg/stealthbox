@@ -3,7 +3,6 @@ real API and still get every kind of task:
 
     finish            done, with an answer and a file
     ask user          a question for the owner with a link to this console
-    ask user remote   ... with a link that works anywhere
     ask user nolink   ... with no link
     ask caller        a question for the caller
     fail <why>        failed with that why
@@ -22,7 +21,6 @@ from stealthbox.tasks.store import TaskStore
 from tests.support.fake_pool import FakePool
 
 STEP_SECONDS = 0.05
-REMOTE_CONSOLE = "https://example.trycloudflare.com/console"
 
 
 class ScriptedRuns:
@@ -48,8 +46,7 @@ class ScriptedRuns:
         if text.startswith("finish"):
             self.pool.finish(task_id, "The answer is 42.", files=["report.txt"])
         elif text.startswith("ask user"):
-            url = {"ask user remote": f"{REMOTE_CONSOLE}#{task_id}",
-                   "ask user nolink": None}.get(text, self.console_link(task_id))
+            url = None if text == "ask user nolink" else self.console_link(task_id)
             self.pool.ask(task_id, USER, "Please sign in to the shop.", url=url)
         elif text.startswith("ask caller"):
             self.pool.ask(task_id, CALLER, "Which size do you want?")
