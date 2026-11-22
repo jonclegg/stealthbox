@@ -4,6 +4,8 @@ computed for the same windows (its arithmetic, run line for line on these cases)
 
 from __future__ import annotations
 
+import base64
+import io
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +15,7 @@ from stealthbox.agent.types import SurfaceError
 from stealthbox.box.geometry import GeometryError
 from stealthbox.config import Config
 from stealthbox.pool import surface
-from stealthbox.pool.surface import LAID_OUT, ScreenSurface, crop, flat, to_css_pixels
+from stealthbox.pool.surface import ScreenSurface, crop, flat, to_css_pixels
 
 
 def metrics(device_width, device_height, css_width, css_height, zoom=1):
@@ -81,7 +83,7 @@ class ShrunkWindow:
 
     def evaluate(self, expression):
         return {"document.visibilityState": "visible", "innerWidth": self.inner()[0],
-                "[innerWidth, innerHeight]": list(self.inner()), LAID_OUT: True}[expression]
+                "[innerWidth, innerHeight]": list(self.inner())}[expression]
 
     def send(self, method, params=None):
         if method == "Browser.setWindowBounds":
@@ -179,27 +181,48 @@ def test_only_an_image_of_essentially_one_colour_is_flat():
     assert not flat(page, 1.0)
 
 
-class BlankPage(ShrunkWindow):
-    """A maximized tab whose page lays out elements, or none."""
+class RenderedPage(ShrunkWindow):
+    """A maximized tab that Chrome renders (Page.captureScreenshot) with content, or as one
+    colour."""
 
-    def __init__(self, laid_out: bool):
+    def __init__(self, has_content: bool):
         super().__init__()
-        self.maximized, self.laid_out = True, laid_out
+        self.maximized, self.has_content, self.rendered = True, has_content, []
 
-    def evaluate(self, expression):
-        return self.laid_out if expression == LAID_OUT else super().evaluate(expression)
+    def send(self, method, params=None):
+        if method != "Page.captureScreenshot":
+            return super().send(method, params)
+        self.rendered.append(params)
+        width, height = round(params["clip"]["width"] * params["clip"]["scale"]), \
+            round(params["clip"]["height"] * params["clip"]["scale"])
+        image = Image.new("RGB", (width, height), (255, 255, 255))
+        if self.has_content:
+            image.paste((0, 0, 0), (width // 3, height // 3, width // 2, height // 2))
+        out = io.BytesIO()
+        image.save(out, "PNG")
+        return {"data": base64.b64encode(out.getvalue()).decode()}
 
 
-def test_a_flat_grab_of_a_page_with_elements_is_refused(grabbed, display):
-    # The window stayed a light grey on a Mac host while the page had laid out: six such
+def test_a_flat_grab_of_a_page_with_content_is_refused(grabbed, display):
+    # The window stayed a light grey on a Mac host while the page had content: six such
     # screenshots went to the model as the page (22.11.2026). A new tab not drawn yet
     # looked the same.
     display["flat"] = (242, 244, 245, 255)
+    page = RenderedPage(has_content=True)
     with pytest.raises(SurfaceError, match="flat colour"):
-        ScreenSurface(None, lambda: ":100", BlankPage(laid_out=True), Config(data_dir="/data")).screenshot()
+        ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data")).screenshot()
+    assert page.rendered[0]["clip"] == {"x": 0, "y": 0, "width": 1920, "height": 968, "scale": surface.RENDER_SCALE}
 
 
-def test_a_flat_grab_of_an_empty_page_is_the_page(grabbed, display):
+def test_a_flat_grab_of_a_page_of_one_colour_is_the_page(grabbed, display):
+    # An empty page, or a white page of invisible controls: refusing every page that laid
+    # out elements failed the in-image screen tests, whose pages are just that (22.11.2026).
     display["flat"] = (255, 255, 255, 255)
-    shot = ScreenSurface(None, lambda: ":100", BlankPage(laid_out=False), Config(data_dir="/data")).screenshot()
+    shot = ScreenSurface(None, lambda: ":100", RenderedPage(has_content=False), Config(data_dir="/data")).screenshot()
     assert (shot.width, shot.height) == (1920, 968)
+
+
+def test_a_grab_with_content_is_not_rendered_again(grabbed, display):
+    page = RenderedPage(has_content=True)
+    ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data")).screenshot()
+    assert page.rendered == []

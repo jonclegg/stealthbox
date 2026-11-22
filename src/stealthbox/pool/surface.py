@@ -11,6 +11,7 @@ page's viewport, placed from the window's real bounds as the box places input
 
 from __future__ import annotations
 
+import base64
 import io
 import random
 from collections.abc import Callable
@@ -29,9 +30,9 @@ from stealthbox.config import Config
 from stealthbox.pool.box import Box, BoxError
 
 JPEG_QUALITY = 85
-# Whether the page lays out anything: one flat colour is then a window not drawing (or not
-# drawn yet). Element boxes, not innerText: the new tab page's content is in shadow roots.
-LAID_OUT = "!!document.body && [...document.body.children].some(element => element.getClientRects().length > 0)"
+# How small Chrome's own render of the page is taken when the display is one flat colour:
+# enough to see whether the page has anything on it.
+RENDER_SCALE = 0.25
 
 
 class TabSurface(Surface, Protocol):
@@ -107,24 +108,28 @@ class ScreenSurface:
             raise SurfaceError(f"the display could not be read at {region}: {error}") from error
         image = to_css_pixels(Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), size)
         if flat(image, self.config.flat_screenshot_stddev):
-            self._refuse_flat(image, region)
+            self._refuse_flat(image, region, size)
         out = io.BytesIO()
         image.save(out, "JPEG", quality=JPEG_QUALITY)
         return Screenshot(jpeg=out.getvalue(), width=image.width, height=image.height)
 
-    def _refuse_flat(self, image: Image.Image, region: dict) -> None:
-        """A grab of one flat colour where the page lays out elements is not the page: the
-        window is not drawing on the display (SwiftShader's Vulkan swapchain left it a light
-        grey, and the model was handed six of those as the page, 22.11.2026), or has not
-        drawn yet (a task browser's first new tab). An empty page is one flat colour and is
-        let through."""
+    def _refuse_flat(self, image: Image.Image, region: dict, size: tuple[int, int]) -> None:
+        """A grab of one flat colour where Chrome's own render of the page is not flat is not
+        the page: the window is not drawing on the display (SwiftShader's Vulkan swapchain
+        left it a light grey, and the model was handed six of those as the page, 22.11.2026),
+        or has not drawn yet (a task browser's first new tab). A page that is one colour, such
+        as a white page of invisible controls, renders flat too and is let through: asking
+        whether the page laid out elements refused those (22.11.2026). Chrome renders the
+        page itself for this, not through the window, so it shows what the window should."""
+        clip = {"x": 0, "y": 0, "width": size[0], "height": size[1], "scale": RENDER_SCALE}
         try:
-            laid_out = self.page.evaluate(LAID_OUT)
+            render = cdp(self.page, "Page.captureScreenshot", {"format": "png", "clip": clip})
         except PlaywrightError as error:
-            raise SurfaceError(f"the window could not be read: {str(error).splitlines()[0][:200]}") from error
-        if laid_out:
+            raise SurfaceError(f"the page could not be rendered: {str(error).splitlines()[0][:200]}") from error
+        rendered = Image.open(io.BytesIO(base64.b64decode(render["data"]))).convert("RGB")
+        if not flat(rendered, self.config.flat_screenshot_stddev):
             raise SurfaceError(f"the display shows one flat colour {image.getpixel((0, 0))} at {region} "
-                               "where the page lays out elements: the window is not drawing")
+                               "where the page has content: the window is not drawing")
 
     def send(self, actions: list[dict]) -> Cursor:
         try:
