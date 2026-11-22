@@ -400,9 +400,15 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
 - CDP on 9222: `/json/*` and `/devtools/*`, byte for byte, with the socket address rewritten.
   It answers only a request that names this computer (a loopback `Host`), as Chrome's own
   CDP server does, and a POST or socket only from no page or the same loopback origin.
-- `POST /input`: `{"target": "<tab id>", "actions": [...]}` with `move`, `path`, `down`,
-  `up`, `click`, `wheel`, `type`, `key`, `sleep`, delivered as X11 events; answers with the
-  real cursor position.
+- `POST /input`: `{"target": "<tab id>", "actions": [...]}`, in the page's CSS pixels,
+  delivered as X11 events; answers with the real cursor position and takes as long as the
+  hand does. `click` (at `x`, `y`, or where the pointer is), `move`, `hold` (`ms`) and
+  `drag` (to `x2`, `y2`) move as a hand does, from where the pointer really is, with the
+  agent's own `agent/input.py` at the persona's mouse rate (`steady` for one near-straight
+  stroke). `type` (`delay_ms`, the agent's typist's pace by default), `key`, `wheel`
+  (`clicks` of the persona's notch), `down`, `up` and `sleep` as named. `path` (`points`
+  `[[x, y, ms], ...]`) is sent exactly as given, for callers that make their own human
+  paths; it is the only way to place the pointer exactly.
 - `POST /sessions/{key}/open`, `/close`, `/awake`: a task's browser on its own display. The
   open answer names the display's RFB server as `rfb_socket`, a unix socket in a folder only
   root may enter (`/run/stealthbox/screens`): it has no password, so it listens on no TCP

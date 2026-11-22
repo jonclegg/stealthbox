@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import statistics
 from types import SimpleNamespace
 
 import aiohttp
@@ -302,14 +303,14 @@ async def test_the_status_names_each_browser(box):
                          "exit_ip", "geoip", "display", "rfb_socket", "resting", "kept_awake", "idle_seconds"}
 
 
-def page_answers(chrome, bounds, metrics, inner_width):
+def page_answers(chrome, bounds, metrics, inner_width, platform="Win32"):
     chrome.answers.update({
         "Browser.getWindowForTarget": {"windowId": 1, "bounds": bounds},
         "Page.getLayoutMetrics": metrics,
         "Page.getFrameTree": {"frameTree": {"frame": {"id": "FRAME"}}},
         "Page.createIsolatedWorld": {"executionContextId": 9},
-        "Runtime.evaluate": lambda params: {"result": {"value": inner_width}} if params.get("contextId") == 9
-        else RuntimeError("read in the page's own world"),
+        "Runtime.evaluate": lambda params: {"result": {"value": {"innerWidth": inner_width, "platform": platform}}}
+        if params.get("contextId") == 9 else RuntimeError("read in the page's own world"),
     })
 
 
@@ -338,14 +339,26 @@ def xdotool(monkeypatch):
 async def test_input_lands_on_the_tabs_display_and_answers_the_real_cursor(box, xdotool):
     page_answers(box.main_chrome, MAXIMIZED, FLAT, 1920)
     answer = await box.client.post("/input", json={"target": "AAAA1111", "actions": [
-        {"type": "click", "x": 5, "y": 6}, {"type": "path", "points": [[10, 20, 0], [15, 22, 16]]}]})
+        {"type": "click", "x": 505, "y": 306}, {"type": "path", "points": [[10, 20, 0], [15, 22, 16]]}]})
     assert await answer.json() == {"ok": True, "origin": [0, 173], "zoom": 1.0, "actions": 2, "cursor": [105.0, 10.0]}
-    commands = [argv for _, argv in xdotool.scripts[0]]
-    assert commands == [["mousemove", "5", "179"], ["mousedown", "1"], ["mouseup", "1"],
-                        ["mousemove", "10", "193"], ["mousemove", "15", "195"]]
+    commands = [argv for _, argv in xdotool.scripts[0] if argv]
+    # The click reaches from where the pointer really is (105, 10) along a hand's path,
+    # then presses; the path after it is sent exactly as given.
+    reach = commands[:-4]
+    assert len(reach) > 10 and all(argv[0] == "mousemove" for argv in reach)
+    assert abs(int(reach[0][1]) - 105) < 30 and abs(int(reach[0][2]) - 183) < 30
+    assert reach[-1] == ["mousemove", "505", "479"]
+    assert commands[-4:] == [["mousedown", "1"], ["mouseup", "1"], ["mousemove", "10", "193"], ["mousemove", "15", "195"]]
     assert xdotool.displays == [":99"]
     # The tab is brought to the front before anything is measured.
     assert box.main_chrome.methods()[0] == "Page.bringToFront"
+
+
+async def test_a_reach_moves_at_the_personas_mouse_rate(box, xdotool):
+    page_answers(box.main_chrome, MAXIMIZED, FLAT, 1920, platform="MacIntel")
+    await box.client.post("/input", json={"target": "AAAA1111", "actions": [{"type": "move", "x": 700, "y": 500}]})
+    gaps = [delay for delay, argv in xdotool.scripts[0] if argv[0] == "mousemove"]
+    assert statistics.median(gaps) == pytest.approx(0.0167, abs=0.0003)
 
 
 async def test_no_actions_just_reads_the_cursor(box, xdotool):
@@ -376,6 +389,7 @@ async def test_input_refuses_a_pinch_zoomed_page_and_a_pane_beside_it(box, xdoto
     ({"target": "not-a-tab", "actions": []}, 400),
     ({"target": "AAAA1111", "actions": [{"type": "teleport"}]}, 400),
     ({"target": "AAAA1111", "actions": {"type": "move"}}, 400),
+    ({"target": "AAAA1111", "actions": [{"type": "move", "x": 1}]}, 400),
     ({"target": "CCCC3333", "actions": []}, 404),
 ])
 async def test_input_refuses_what_it_cannot_send(box, xdotool, body, status):

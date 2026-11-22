@@ -31,7 +31,7 @@ def test_the_example_searches_a_front_page_with_real_input_through_the_box(tmp_p
         assert re.fullmatch(r"[0-9A-F]{32}", sent["target"])
         click, typed, enter = sent["actions"]
         assert click["type"] == "click" and 8 <= click["x"] <= 250 and click["y"] > 60
-        assert typed == {"type": "type", "text": "blue kettle", "delay_ms": 110}
+        assert typed == {"type": "type", "text": "blue kettle"}
         assert enter == {"type": "key", "keys": "Return"}
         # It worked in the saved browser and left it open, with only its own tab closed.
         assert box.browsers["main"].running and box.opened == []

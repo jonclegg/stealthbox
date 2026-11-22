@@ -4,7 +4,7 @@
     GET  /ready                                200 once the main browser answers, else 503
     GET  /json/version, /json/list, /json      the main browser's, socket addresses rewritten
     GET  /devtools/<path>                      the main browser's CDP sockets, frame for frame
-    POST /input {"target", "actions"}          native input to a tab (input.py)
+    POST /input {"target", "actions"}          native input to a tab, moved as a hand moves (input.py)
     POST /awake {"awake": bool}                the API holds the main browser awake, or lets it rest
     POST /sessions/<key>/open [{"egress"} | {"site"}]   a task's browser on its own display
     POST /sessions/<key>/close                 close it and delete its profile copy
@@ -27,6 +27,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from stealthbox.agent.types import Cursor
 from stealthbox.box import cdp, egress as egress_module, geometry, input as native_input, resting
 from stealthbox.box.browsers import IMAGE_FONTS, RENDER_NODE, Browser, BrowserError, Browsers, Launcher
 from stealthbox.box.egress import Egress, EgressError
@@ -212,9 +213,12 @@ async def handle_input(request: web.Request) -> web.Response:
         await session.send("Page.bringToFront")
         window = await session.send("Browser.getWindowForTarget")
         metrics = await session.send("Page.getLayoutMetrics")
-        inner_width = await cdp.isolated_inner_width(session)
+        inner_width, platform = await cdp.isolated_page_values(session)
     viewport = geometry.viewport(window["bounds"], metrics, inner_width)
-    steps = [step for action in actions for step in native_input.xdotool_steps(action, viewport.origin, viewport.zoom)]
+    # A reach starts where the pointer really is, as the hand's last one left it.
+    start = Cursor(*await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name))
+    steps = [step for action in native_input.by_hand(actions, start, platform)
+             for step in native_input.xdotool_steps(action, viewport.origin, viewport.zoom)]
     await native_input.run_script(steps, browser.display.name)
     cursor = await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name)
     return web.json_response({"ok": True, "origin": list(viewport.origin), "zoom": viewport.zoom,

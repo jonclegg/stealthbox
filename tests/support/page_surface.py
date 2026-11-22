@@ -66,9 +66,6 @@ class PageSurface:
                 self._wait(ms)
                 mouse.move(x, y)
                 self.position = Cursor(x, y)
-        elif kind == "move":
-            mouse.move(action["x"], action["y"])
-            self.position = Cursor(action["x"], action["y"])
         elif kind == "sleep":
             self._wait(action["ms"])
         elif kind == "click":

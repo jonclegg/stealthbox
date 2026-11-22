@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import math
 import random
 import statistics
 
 import pytest
 
+from stealthbox.agent import input as human
+from stealthbox.agent.types import Cursor
 from stealthbox.box import geometry
 from stealthbox.box.input import (
-    BUTTON_HOLD_SECONDS, KEY_HOLD_SECONDS, InputError, check_actions, pointer_from_shell, script, typing,
+    BUTTON_HOLD_SECONDS, KEY_HOLD_SECONDS, InputError, by_hand, check_actions, pointer_from_shell, script, typing,
     wheel_notches, xdotool_steps,
 )
+
+ORIGIN = (0, 0)
 
 
 def timeline(steps):
@@ -29,14 +34,109 @@ def test_a_path_offsets_its_points_and_keeps_their_delays():
 
 
 def test_page_zoom_scales_css_pixels():
-    assert xdotool_steps({"type": "move", "x": 100, "y": 40}, (217, 287), zoom=1.5) == [(0.0, ["mousemove", "367", "347"])]
+    assert xdotool_steps({"type": "path", "points": [[100, 40, 0]]}, (217, 287), zoom=1.5) == [
+        (0.0, ["mousemove", "367", "347"])]
 
 
-def test_a_click_moves_first_and_holds_the_button():
-    steps = xdotool_steps({"type": "click", "x": 5, "y": 6}, (0, 173))
-    assert [argv for _, argv in steps] == [["mousemove", "5", "179"], ["mousedown", "1"], ["mouseup", "1"]]
-    assert steps[1][0] == 0.0
-    assert BUTTON_HOLD_SECONDS[0] <= steps[2][0] <= BUTTON_HOLD_SECONDS[1]
+def steps_by_hand(actions, start=Cursor(0, 0), platform="Win32"):
+    return timeline([step for action in by_hand(check_actions(actions), start, platform)
+                     for step in xdotool_steps(action, ORIGIN)])
+
+
+def moves_of(events):
+    return [(when, int(argv[1]), int(argv[2])) for when, argv in events if argv and argv[0] == "mousemove"]
+
+
+def test_a_click_at_a_point_reaches_it_along_a_hands_path_then_presses():
+    random.seed(2)
+    for _ in range(50):
+        events = steps_by_hand([{"type": "click", "x": 500, "y": 300}])
+        moves = moves_of(events)
+        assert len(moves) > 10, "a path, not one jump"
+        assert max(math.dist(a[1:], b[1:]) for a, b in zip(moves, moves[1:])) < 100
+        assert math.dist(moves[-1][1:], (500, 300)) <= 3
+        commands = [argv[0] for _, argv in events if argv]
+        assert commands[-2:] == ["mousedown", "mouseup"] and "mousedown" not in commands[:-2]
+        down, up = (when for when, argv in events if argv and argv[0] in ("mousedown", "mouseup"))
+        assert down - moves[-1][0] >= human.CLICK_SETTLE_MS[0] / 1000 - 1e-9
+        assert BUTTON_HOLD_SECONDS[0] <= up - down <= BUTTON_HOLD_SECONDS[1]
+        # A person's time, not an instant (test_agent_input.py pins the reach's timing).
+        assert 0.15 <= moves[-1][0] <= 2.0
+
+
+def test_a_reach_starts_where_the_pointer_really_is():
+    random.seed(4)
+    moves = moves_of(steps_by_hand([{"type": "move", "x": 900, "y": 500}], start=Cursor(800, 450)))
+    assert math.dist(moves[0][1:], (800, 450)) < 30
+    assert math.dist(moves[-1][1:], (900, 500)) <= 1
+
+
+def test_the_next_reach_starts_where_the_last_one_ended():
+    random.seed(6)
+    actions = by_hand(check_actions([{"type": "click", "x": 500, "y": 300}, {"type": "move", "x": 520, "y": 310}]),
+                      Cursor(0, 0), "Win32")
+    second = [action for action in actions if action["type"] == "path"][-1]["points"]
+    assert math.dist(second[0][:2], (500, 300)) < 25
+
+
+@pytest.mark.parametrize("platform, poll_ms", [("MacIntel", 16.7), ("Win32", 8.0), ("Linux x86_64", 8.0)])
+def test_a_reach_reports_at_the_platforms_mouse_rate(platform, poll_ms):
+    random.seed(8)
+    gaps = [ms for action in by_hand([{"type": "move", "x": 600, "y": 400}], Cursor(0, 0), platform)
+            if action["type"] == "path" for _x, _y, ms in action["points"]]
+    at_rate = [gap for gap in gaps if abs(gap - poll_ms) <= human.POLL_JITTER_MS + 1e-9]
+    assert len(at_rate) / len(gaps) > 0.6
+    assert statistics.median(gaps) == pytest.approx(poll_ms, abs=0.3)
+
+
+def test_a_steady_click_has_no_corrections():
+    random.seed(10)
+    for _ in range(30):
+        actions = by_hand(check_actions([{"type": "click", "x": 700, "y": 100, "steady": True}]), Cursor(0, 0), "Win32")
+        points = [point for action in actions if action["type"] == "path" for point in action["points"]]
+        assert all(ms < 30 for _x, _y, ms in points), "no near-stop before a correction"
+
+
+def test_a_path_is_passed_through_untouched():
+    path = {"type": "path", "points": [[10, 20, 0], [15.4, 22.6, 16], [400, 300, 1]]}
+    assert by_hand([path], Cursor(0, 0), "Win32") == [path]
+
+
+def test_a_click_names_its_button():
+    random.seed(12)
+    commands = [argv for _, argv in steps_by_hand([{"type": "click", "x": 30, "y": 30, "button": 3}]) if argv]
+    assert commands[-2:] == [["mousedown", "3"], ["mouseup", "3"]]
+
+
+def test_a_hold_presses_where_it_reached_and_drifts_for_its_time():
+    random.seed(14)
+    events = steps_by_hand([{"type": "hold", "x": 300, "y": 200, "ms": 2000}])
+    down = next(index for index, (_, argv) in enumerate(events) if argv and argv[0] == "mousedown")
+    up = next(index for index, (_, argv) in enumerate(events) if argv and argv[0] == "mouseup")
+    reach, held = moves_of(events[:down]), moves_of(events[down:up])
+    assert len(reach) > 10 and math.dist(reach[-1][1:], (300, 200)) <= 1
+    assert len(held) > 5 and all(math.dist(move[1:], (300, 200)) <= 4 for move in held)
+    assert 2.0 <= events[up][0] - events[down][0] <= 2.2
+
+
+def test_a_drag_presses_at_its_start_and_lets_go_at_its_end():
+    random.seed(16)
+    events = steps_by_hand([{"type": "drag", "x": 100, "y": 200, "x2": 400, "y2": 210}])
+    down = next(index for index, (_, argv) in enumerate(events) if argv and argv[0] == "mousedown")
+    up = next(index for index, (_, argv) in enumerate(events) if argv and argv[0] == "mouseup")
+    assert math.dist(moves_of(events[:down])[-1][1:], (100, 200)) <= 1
+    dragged = moves_of(events[down:up])
+    assert len(dragged) >= 28 and math.dist(dragged[-1][1:], (400, 210)) <= 3
+
+
+@pytest.mark.parametrize("action", [
+    {"type": "move", "x": 1}, {"type": "click", "x": 1, "y": "2"}, {"type": "hold", "x": 1, "y": 2},
+    {"type": "hold", "x": 1, "y": 2, "ms": -5}, {"type": "drag", "x": 1, "y": 2, "x2": 3},
+    {"type": "move", "x": 1, "y": 2, "steady": "yes"}, {"type": "path", "points": [[1, 2]]},
+])
+def test_an_action_missing_what_it_needs_is_refused(action):
+    with pytest.raises(InputError):
+        check_actions([action])
 
 
 def test_a_click_without_a_point_clicks_where_the_pointer_is():
@@ -70,6 +170,15 @@ def test_typing_holds_each_key_and_shift_around_the_shifted_one():
     for key in ("0x2d", "0x61", "Return"):
         held = times[("keyup", "--", key)] - times[("keydown", "--", key)]
         assert KEY_HOLD_SECONDS[0] <= held <= KEY_HOLD_SECONDS[1]
+
+
+def test_typing_with_no_pace_named_takes_the_typists():
+    random.seed(18)
+    for _ in range(40):
+        downs = [when for when, argv in timeline(xdotool_steps({"type": "type", "text": "ab"}, ORIGIN))
+                 if argv[0] == "keydown"]
+        # Log-normal around the pace (sigma 0.35): far outside 95-160 ms only rarely.
+        assert 0.035 <= downs[1] - downs[0] <= 0.5
 
 
 def test_typing_off_the_keymap_uses_xdotool_type():
@@ -151,6 +260,8 @@ def test_sleep_is_a_pause():
 def test_an_unknown_action_fails():
     with pytest.raises(InputError):
         xdotool_steps({"type": "teleport"}, (0, 0))
+    with pytest.raises(InputError, match="by_hand"):
+        xdotool_steps({"type": "move", "x": 1, "y": 1}, (0, 0))
     with pytest.raises(InputError):
         check_actions([{"type": "move", "x": 1, "y": 1}, {"type": "teleport"}])
     assert check_actions([]) == []

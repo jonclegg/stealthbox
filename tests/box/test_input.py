@@ -26,6 +26,8 @@ def recorded(page, kind):
 def test_a_click_lands_on_its_element_held_like_a_finger(page):
     box = page.locator("#target").bounding_box()
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    send_input(page, [{"type": "path", "points": [[20, 20, 0]]}])
+    in_page(page, "recorded.length = 0")
     answer = send_input(page, [{"type": "click", "x": x, "y": y}])
     assert answer["ok"] and answer["actions"] == 1
     assert abs(answer["cursor"][0] - x) <= 1 and abs(answer["cursor"][1] - y) <= 1
@@ -34,6 +36,23 @@ def test_a_click_lands_on_its_element_held_like_a_finger(page):
     assert down["trusted"] and up["trusted"] and recorded(page, "click")[-1]["target"] == "target"
     assert abs(down["x"] - x) <= 1 and abs(down["y"] - y) <= 1
     assert 60 - SLACK_MS <= up["time"] - down["time"] <= 140 + SLACK_MS
+    # It reached the target from (20, 20) as a hand does, not in one jump, and pressed after arriving.
+    moves = [event for event in recorded(page, "mousemove") if event["time"] < down["time"]]
+    assert len(moves) > 10 and all(event["trusted"] for event in moves)
+    assert max(abs(later["x"] - earlier["x"]) + abs(later["y"] - earlier["y"])
+               for earlier, later in zip(moves, moves[1:])) < 100
+    assert down["time"] - moves[-1]["time"] >= 80 - SLACK_MS
+
+
+def test_a_hold_presses_and_drifts_where_it_was_aimed(page):
+    box = page.locator("#target").bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    send_input(page, [{"type": "hold", "x": x, "y": y, "ms": 1500}])
+    page.wait_for_function("recorded.some((event) => event.type === 'mouseup')")
+    down, up = recorded(page, "mousedown")[-1], recorded(page, "mouseup")[-1]
+    assert down["target"] == "target" and 1500 - SLACK_MS <= up["time"] - down["time"] <= 1500 + 200
+    held = [event for event in recorded(page, "mousemove") if down["time"] < event["time"] < up["time"]]
+    assert held and all(abs(event["x"] - x) <= 4 and abs(event["y"] - y) <= 4 for event in held)
 
 
 def test_typing_keeps_every_key_with_human_holds_and_overlaps(page):

@@ -90,17 +90,20 @@ def page_url(port: int, target: str) -> str:
     return f"ws://127.0.0.1:{port}/devtools/page/{target}"
 
 
-async def isolated_inner_width(cdp: CdpSession) -> float:
-    """The page's innerWidth, read in a world of the box's own. The page's own world
-    would let it see the read (a getter of its own on innerWidth) or change the value
-    (window.innerWidth = 0), so input would land where the page says."""
+async def isolated_page_values(cdp: CdpSession) -> tuple[float, str]:
+    """The page's innerWidth and navigator.platform (the persona's, which sets how a hand's
+    input moves), read in a world of the box's own. The page's own world would let it see
+    the read (a getter of its own on innerWidth) or change the value (window.innerWidth =
+    0), so input would land where the page says."""
     frame_id = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]["id"]
     context = await cdp.send("Page.createIsolatedWorld", {"frameId": frame_id, "worldName": ISOLATED_WORLD})
     async with asyncio.timeout(5):
         result = await cdp.send("Runtime.evaluate", {
-            "expression": "innerWidth", "contextId": context["executionContextId"], "returnByValue": True,
+            "expression": "({innerWidth, platform: navigator.platform})",
+            "contextId": context["executionContextId"], "returnByValue": True,
         })
-    return result["result"]["value"]
+    values = result["result"]["value"]
+    return values["innerWidth"], values["platform"]
 
 
 async def focus_first_tab(port: int) -> None:
