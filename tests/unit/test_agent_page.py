@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from stealthbox.agent.page import hidden_frames, site_of, unique_file_name
+import pytest
+
+from stealthbox.agent.page import TabLost, Tabs, hidden_frames, site_of, unique_file_name
 
 
 class Frame:
@@ -49,3 +51,37 @@ def test_a_download_name_is_made_safe_and_numbered(tmp_path):
     (tmp_path / "report.csv").write_text("x")
     assert unique_file_name(tmp_path, "report.csv") == "report-2.csv"
     assert unique_file_name(tmp_path, "...") == "download"
+
+
+class Context:
+    def __init__(self):
+        self.pages = []
+        self.made = 0
+
+    def new_page(self):
+        self.made += 1
+        raise AssertionError("a run in the caller's tab opened a tab")
+
+
+class TabPage:
+    def __init__(self, context, url, closed=False):
+        self.context, self.url, self.closed = context, url, closed
+        context.pages.append(self)
+
+    def is_closed(self):
+        return self.closed
+
+
+class Watchdog:
+    closed: set = set()
+
+
+def test_once_the_callers_tab_is_closed_no_other_tab_is_taken_and_the_run_is_told():
+    context = Context()
+    callers = TabPage(context, "https://shop.example/checkout")
+    TabPage(context, "https://shop.example/cart")
+    tabs = Tabs(callers, Watchdog(), callers)
+    callers.closed = True
+    with pytest.raises(TabLost):
+        tabs.usable(callers, "https://shop.example/checkout")
+    assert context.made == 0

@@ -100,6 +100,9 @@ def chat(context: Context, arguments: argparse.Namespace) -> Result:
     task_id = arguments.task or str(uuid.uuid4())
     current = existing(api, task_id) if arguments.task is not None else None
     tab = {"tab": arguments.tab} if arguments.tab is not None else {}
+    if current is not None and arguments.tab is not None and current["tab"] != arguments.tab:
+        where = f"in tab {current['tab']}" if current["tab"] is not None else "in a browser of its own"
+        raise ClientError(f"task {task_id} works {where}, not in tab {arguments.tab}")
     if current is None:
         body = {"message": arguments.message}
         if arguments.message_id is not None:

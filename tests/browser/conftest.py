@@ -24,6 +24,7 @@ from stealthbox.agent.page import Watcher
 from stealthbox.agent.types import Controls, Outcome, Step
 from stealthbox.config import Config
 from stealthbox.data import Data
+from stealthbox.pool.box import Box
 from stealthbox.logins import Logins
 from stealthbox.tasks.log import CALLER
 from tests.support.page_surface import PageSurface
@@ -114,6 +115,8 @@ class Harness:
         self.steps: list[Step] = []
         self.surface = PageSurface(page)
         self.model: ScriptedModel | None = None
+        # The box's browser commands, sent straight to this Chromium as to the main browser.
+        self.box = Box(browser.cdp_url, self.data.root / "api-token", Config(data_dir=self.data.root))
         self.config = Config(data_dir=self.data.root, pause_scale=0, download_start_seconds=0.3, load_seconds=10,
                              search_url=f"{sites.base}/bing/", message_cost_limit_usd=1.0, allow_local_sites=True)
 
@@ -132,7 +135,8 @@ class Harness:
                    surface=self.surface, model=self.model, config=self.config, controls=self.controls,
                    folder=self.folder, logins=self.logins,
                    login_link=lambda site: f"https://box.example/link/c0de?site={site}",
-                   notebook=self.notebook, close_tab=close_tab(self.browser.cdp_url), on_step=step, tab=tab)
+                   notebook=self.notebook, close_tab=close_tab(self.browser.cdp_url), on_step=step, tab=tab,
+                   stop_scripts=self.box.hold_tab(None, tab).stop_scripts if tab is not None else None)
 
     def run(self, *answers, **options) -> Outcome:
         return work(self.job(*answers, **options))

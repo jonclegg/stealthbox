@@ -391,10 +391,26 @@ window the tab opens is followed and left as usual, but no other of the caller's
 taken and no new one opened; and once the caller's tab is closed (or the main browser has
 gone) the run ends `failed` / `browser`, saying so. Its `Watcher` watches that tab and the
 windows it opens only: the caller's other tabs, their dialogs and downloads are the
-caller's. A result (not a question) ends with where the tab was left, and the client's
-`next` tells the caller to keep off the tab while the task works or waits and to carry on in
-it once it stops. One task works or waits in a tab at a time. The caller must not drive the
-tab meanwhile; the box does not enforce it.
+caller's. A dialog already open in the tab when the agent takes it is not dismissed: it may
+be what the caller is stuck on, so the model is asked (its kind and text, no screenshot,
+since it blocks the page) and it is answered OK or Cancel as the model says. A hung call
+never closes the caller's tab: the watchdog stops the page's running script through the box
+(`Runtime.terminateExecution`, on a socket the run holds on the tab from its start: a new
+one cannot attach to a hung renderer) so the call returns, and the run ends `failed` / `browser`
+saying the page stopped answering. The tab is found from one listing of the main browser's
+targets (its address), not a CDP session on each of the caller's tabs. Patchright's connect
+points the browser's downloads at a folder of its own; the connection sets them back to
+Chrome's default at once. When a run ends in a result the connection to the main browser is
+dropped (a question keeps it, for the person in the console), so nothing of Stealthbox's
+holds the caller's dialogs or pages afterwards. A result (not a question) ends with where the
+tab was left, and the client's `next` tells the caller to keep off the tab, and to send no
+input to any tab of the main browser, while the task works or waits, and to carry on in it
+once it stops. One task works or waits in a tab at a time, and one task in a tab works in the
+main browser at a time, whichever its tab (`409` otherwise): the main browser has one display
+and the box sends input to whatever tab is in front, so two runs would type into each
+other's tabs. A second is refused rather than queued: the caller is stuck either way, and the
+refusal names the task to wait for. The caller must not drive the browser meanwhile; the box
+does not enforce it.
 
 ```python
 class Pool(Protocol):

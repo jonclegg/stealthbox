@@ -97,10 +97,10 @@ class Box:
             raise BoxError("the main browser is not running")
         return Opened(display=main["display"], rfb_socket=main["rfb_socket"], egress=main["egress"])
 
-    def tabs(self) -> list[str]:
-        """The target ids of the main browser's open tabs."""
+    def tabs(self) -> dict[str, str]:
+        """The main browser's open tabs: each one's target id and address, from one listing."""
         targets = self._request("GET", "/json/list", None, self.call_seconds)
-        return [target["id"] for target in targets if target["type"] == "page"]
+        return {target["id"]: target["url"] for target in targets if target["type"] == "page"}
 
     def sessions(self) -> dict[str, str]:
         """The task browsers the box has running: each key's egress."""
@@ -139,6 +139,15 @@ class Box:
         """Close a tab from the browser's side, which works when its renderer is hung and
         Patchright's own call on it is stuck."""
         self._run(self._commands(key, [("Target.closeTarget", {"targetId": target})]))
+
+    def hold_tab(self, key: str | None, target: str) -> TabHold:
+        """A CDP socket of its own on a tab, opened before the tab can hang, to stop the script
+        it runs later (`TabHold.stop_scripts`): for the caller's own tab, which is never
+        closed. Chrome answers Runtime.terminateExecution on a session attached before the
+        renderer hung, but attaching a new one to a hung renderer never completes (22.11.2026)."""
+        prefix = f"/sessions/{key}" if key else ""
+        address = f"{self.url.replace('http', 'ws', 1)}{prefix}/devtools/page/{target}"
+        return TabHold(self, self._run(TabHold.open(address)))
 
     def close_idle_service_workers(self, key: str) -> list[str]:
         """Stop the sites' service workers no open tab or frame of their site uses; their URLs.
@@ -256,6 +265,36 @@ class Box:
                         await asyncio.sleep(0.25)
                         going &= {target["targetId"] for target in (await browser.send("Target.getTargets"))["targetInfos"]}
                 return [target["url"] for target in closing]
+
+
+class TabHold:
+    """A tab's own CDP socket, held from the box client's loop."""
+
+    def __init__(self, box: Box, connected: tuple[aiohttp.ClientSession, aiohttp.ClientWebSocketResponse]):
+        self.box = box
+        self.http, self.socket = connected
+        self.commands = BrowserSocket(self.socket)
+
+    @staticmethod
+    async def open(address: str) -> tuple[aiohttp.ClientSession, aiohttp.ClientWebSocketResponse]:
+        http = aiohttp.ClientSession()
+        try:
+            return http, await http.ws_connect(address, max_msg_size=0)
+        except BaseException:
+            await http.close()
+            raise
+
+    def stop_scripts(self) -> None:
+        """Stop the script the tab is running; a Patchright call that hung behind it returns.
+        The page sees only its script end."""
+        self.box._run(self.commands.send("Runtime.terminateExecution"))
+
+    def close(self) -> None:
+        self.box._run(self._close())
+
+    async def _close(self) -> None:
+        await self.socket.close()
+        await self.http.close()
 
 
 class CommandFailed(Exception):

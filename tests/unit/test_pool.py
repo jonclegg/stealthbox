@@ -458,8 +458,7 @@ def test_a_task_in_a_tab_works_in_the_main_browser_at_once_and_takes_no_place(wo
     assert world.pool.status()["browsers"] == 2 and world.pool.status()["waiting"] == 0
     world.task("task-four", state="queued")
     assert "s_task-four" not in world.pool.browsers, "the helper took no task browser's place"
-    world.store.create("task-five", "Find five", CALLER, tab="0123456789ABCDEF")
-    assert world.pool.can_open("task-five")
+    assert world.pool.can_open("task-three")
 
 
 def test_a_task_in_a_tab_opens_in_the_main_browser_above_the_no_new_browser_mark(tmp_path):

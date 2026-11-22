@@ -289,12 +289,21 @@ class TaskStore:
 
     def _check_tab_free(self, tab: str, task_id: str) -> None:
         """One task at a time works in a tab: two agents driving one page undo each other. A
-        task waiting on someone keeps its tab too; the person is working in it."""
+        task waiting on someone keeps its tab too; the person is working in it. And one task
+        in a tab works in the main browser at a time, whichever its tab: the main browser has
+        one display, and the box brings a tab to the front before it sends input to whatever
+        is in front, so two runs would type into each other's tabs. Refused, not queued: the
+        caller is stuck either way, and the refusal names the task to wait for."""
         for other, log in self.logs.items():
             state = log.state()
-            if other != task_id and state.tab == tab and state.state in (WORKING, WAITING):
+            if other == task_id or state.tab is None:
+                continue
+            if state.tab == tab and state.state in (WORKING, WAITING):
                 raise Refused(f"task {other} is already working in tab {tab}; wait for it to stop (stealthbox wait "
                               f"{other}) or stop it (stealthbox stop-task {other})")
+            if state.state == WORKING:
+                raise Refused(f"task {other} is working in the main browser, in tab {state.tab}, and one task at a "
+                              f"time works there; wait for it to stop (stealthbox wait {other}), then send this again")
 
     def _log(self, task_id: str) -> TaskLog:
         if task_id not in self.logs:

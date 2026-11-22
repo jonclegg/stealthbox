@@ -5,7 +5,8 @@ ends the run, saying so."""
 
 from __future__ import annotations
 
-from stealthbox.agent.loop import IN_CALLERS_TAB, TAB_CLOSED
+from stealthbox.agent.loop import IN_CALLERS_TAB, TAB_CLOSED, TAB_HUNG
+from stealthbox.agent.prompt import DIALOG_QUESTION
 from stealthbox.agent.page import Watcher, target_id
 from stealthbox.agent.types import DONE, FAILED
 from stealthbox.tasks.log import BROWSER
@@ -16,6 +17,8 @@ def in_the_callers_tab(harness):
     """The harness's page as the caller's tab: the watcher a task in that tab has, and its id."""
     tab = target_id(harness.page)
     harness.watcher = Watcher(tab)
+    # Watching from the connect on, as the pool's browser does: a dialog nobody listens for is dismissed.
+    harness.watcher.watch(harness.page.context)
     return tab
 
 
@@ -71,3 +74,33 @@ def test_a_dialog_in_the_callers_window_is_answered_and_one_in_another_tab_is_le
                                      "closed it")
     assert "Leave this page?" not in " ".join(harness.did()) and seen == ["Leave this page?"]
     assert url_of(harness.requests[1]).endswith("/dialogs/")
+
+
+def test_a_hung_page_in_the_callers_tab_ends_the_run_and_the_tab_stays_open(harness):
+    harness.open("/hang.html")
+    tab = in_the_callers_tab(harness)
+    outcome = harness.run(lambda request: click(hint(request, text="Load more")), {"action": "wait"}, reply(),
+                          tab=tab, watchdog_seconds=2)
+    assert (outcome.kind, outcome.why) == (FAILED, BROWSER)
+    assert outcome.text == TAB_HUNG.format(seconds=2)
+    assert not harness.page.is_closed() and harness.page.evaluate("1 + 1") == 2, "stopped, not closed"
+
+
+def test_a_dialog_open_in_the_callers_tab_is_shown_to_the_model_and_answered_as_it_says(harness):
+    """It may be the very thing the caller is stuck on: never dismissed unasked."""
+    page = harness.open("/dialogs/")
+    tab = in_the_callers_tab(harness)
+    page.evaluate("setTimeout(() => { document.getElementById('result').textContent = "
+                  "confirm('Delete this draft?') ? 'Draft deleted' : 'Draft kept'; }, 0)")
+    page.wait_for_timeout(300)   # the dialog opens, and the watcher holds it for whoever acts next
+    asked = []
+
+    def answer(request):
+        asked.append(request.text)
+        return {"answer": "ok", "reason": "the caller wants the draft deleted"}
+    outcome = harness.run(answer, reply("Deleted the draft."), tab=tab,
+                          message="Answer the dialog so the draft is deleted")
+    assert outcome.kind == DONE, outcome
+    assert DIALOG_QUESTION in asked[0] and "confirm" in asked[0] and "Delete this draft?" in asked[0]
+    assert page.inner_text("#result") == "Draft deleted"
+    assert "you answered it OK" in harness.requests[-1].text

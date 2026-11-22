@@ -517,3 +517,15 @@ def test_a_message_naming_a_tab_goes_only_to_the_task_in_that_tab(store):
     finish(store, "task-two", 2)
     with pytest.raises(Refused, match="task task-two works in a browser of its own, not in tab"):
         store.message("task-two", "message-2", "Again", CALLER, tab=TAB)
+
+
+def test_one_task_in_a_tab_works_in_the_main_browser_at_a_time(store):
+    """Input goes to whichever tab is in front of the main browser's one display."""
+    store.create("task-one", "Press and hold the button", CALLER, tab=TAB)
+    with pytest.raises(Refused, match="task task-one is working in the main browser, in tab"):
+        store.create("task-two", "Tick the box", CALLER, tab="0123456789ABCDEF")
+    store.create("task-three", "Find the price", CALLER)   # a browser of its own is no matter
+    finish(store, "task-one", 2)
+    assert store.create("task-two", "Tick the box", CALLER, tab="0123456789ABCDEF").new
+    with pytest.raises(Refused, match="task task-two is working in the main browser"):
+        store.message("task-one", "message-2", "Once more", CALLER)

@@ -376,8 +376,10 @@ def test_chat_tab_starts_the_task_in_the_callers_tab_and_says_to_carry_on_in_it(
 def test_while_a_task_works_or_waits_in_the_callers_tab_the_caller_is_told_to_leave_it_alone(run, api):
     api.pool.tabs.add(TAB)
     working = run("chat", "--tab", TAB, "--task", "help-one", "work", "--wait", "0", "--json").json
-    assert working["next"] == (f"Do not touch your tab {TAB} until the task stops: Stealthbox's agent is working in "
-                               f"it. The task is still working: run `stealthbox wait help-one` to keep waiting.")
+    assert working["next"] == (f"Do not touch your tab {TAB} until the task stops, and send no input to any tab of "
+                               f"the main browser meanwhile: Stealthbox's agent is working in it, and input goes to "
+                               f"whichever tab is in front. The task is still working: run `stealthbox wait help-one` "
+                               f"to keep waiting.")
     asked = run("chat", "--tab", TAB, "--task", "help-two", "ask caller", "--json")
     assert asked.json["ok"] is False and "task help-one is already working in tab" in asked.json["error"]
 
@@ -393,3 +395,11 @@ def test_a_follow_up_with_tab_names_the_tab_so_the_api_can_refuse_another(run, a
 def test_a_tab_the_main_browser_does_not_have_is_a_failure_that_says_so(run, api):
     result = run("chat", "--tab", TAB, "finish", "--json")
     assert result.code == 1 and result.json["error"].startswith(f"the main browser has no tab {TAB} open")
+
+
+def test_chat_naming_another_tab_than_the_tasks_is_refused_not_ignored(run, api):
+    api.pool.tabs.add(TAB)
+    run("chat", "--tab", TAB, "--task", "help-one", "work", "--wait", "0", "--json")
+    result = run("chat", "--tab", "0123456789ABCDEF", "--task", "help-one", "work", "--wait", "0", "--json")
+    assert result.code == 1
+    assert result.json["error"] == f"task help-one works in tab {TAB}, not in tab 0123456789ABCDEF"

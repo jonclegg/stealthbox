@@ -43,7 +43,8 @@ FAILURE_ADVICE = {
 
 # A task in the caller's own tab of the main browser: the tab is Stealthbox's while the task
 # works or waits, and the caller's again once it stops.
-LEAVE_THE_TAB = "Do not touch your tab {tab} until the task stops: Stealthbox's agent is working in it."
+LEAVE_THE_TAB = ("Do not touch your tab {tab} until the task stops, and send no input to any tab of the main browser "
+                 "meanwhile: Stealthbox's agent is working in it, and input goes to whichever tab is in front.")
 TAB_HANDED_BACK = "Your tab {tab} is yours again: carry on in it from where task.result.text says it was left."
 TAB_MAYBE_GONE = "Stealthbox has stopped working in your tab {tab}; task.result.text says whether it is still open."
 

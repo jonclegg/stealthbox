@@ -443,12 +443,21 @@ class Watcher:
     def take_back(self, page: Page, controls: Controls) -> list[str]:
         """The agent takes the browser (a run starts, or a takeover ends): a line for the model
         on each dialog that opened while it did not have it and was dismissed now. The round
-        trip first hands over the events of dialogs that opened while the person had it."""
+        trip first hands over the events of dialogs that opened while the person had it.
+
+        In the caller's tab none is dismissed: a dialog open there may be the very thing the
+        caller is stuck on, so it stays held for the model to answer (`open_dialogs`)."""
         deliver_events(page.context.browser)
-        held, self.held = self.held, []
-        lines = [self._dismiss(dialog) for dialog in held]
         self.controls = controls
-        return lines
+        if self.tab is not None:
+            return []
+        held, self.held = self.held, []
+        return [self._dismiss(dialog) for dialog in held]
+
+    def open_dialogs(self) -> list[Dialog]:
+        """The dialogs held open for the model to answer, handed over once."""
+        held, self.held = self.held, []
+        return held
 
     def let_go(self) -> None:
         """The run ends or the user takes over. What the run was told is its own: a line left
@@ -535,10 +544,15 @@ class Watchdog:
     browser, paused during model calls. Closing the tab, from outside Patchright, makes the
     blocked call fail; the next step replaces the tab. Patchright can hear of the close
     only later, so the tabs it closed are kept in `closed`.
+
+    `on_hang` frees the hung tab and says whether it closed it. The caller's own tab is never
+    closed: its page's running script is stopped instead, which lets the blocked call
+    return, and `hung` ends the run.
     """
 
-    def __init__(self, close_tab: Callable[[str], None], seconds: float):
-        self.close_tab = close_tab
+    def __init__(self, on_hang: Callable[[str], bool], seconds: float):
+        self.on_hang = on_hang
+        self.hung = False
         self.seconds = seconds
         self.lock = threading.Lock()
         self.target: str | None = None
@@ -580,16 +594,25 @@ class Watchdog:
             if target is None:
                 continue
             try:
-                self.close_tab(target)
+                closed = self.on_hang(target)
             except Exception as error:  # noqa: BLE001 - the watchdog thread must outlive one failure
-                self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s and could not be closed: {error}")
+                self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s and could not be freed: {error}")
                 continue
-            self.closed.add(target)
-            self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s, so Stealthbox closed it")
+            if closed:
+                self.closed.add(target)
+                self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s, so Stealthbox closed it")
+            else:
+                self.hung = True
+                self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s, so Stealthbox stopped the "
+                                  f"page's running script")
 
     def take_notes(self) -> list[str]:
         notes, self.notes = self.notes, []
         return notes
+
+
+class TabLost(Exception):
+    """The caller's tab a run works in has closed, or its browser has gone."""
 
 
 class Tabs:
@@ -630,6 +653,8 @@ class Tabs:
         if self.closed(page) and opener is not None and not self.closed(opener):
             page = opener
             repairs.append(f"the window closed; back on {page_url(page)[:URL_SHOWN]}")
+        if self.lost():
+            raise TabLost("the caller's tab was closed")
         if self.closed(page) and self.callers is not None:
             page = self.callers
             repairs.append(f"the window closed; back in the caller's tab, on {page_url(page)[:URL_SHOWN]}")

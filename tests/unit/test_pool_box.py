@@ -122,9 +122,10 @@ def test_the_main_browser_its_tabs_and_holding_it_awake(server, box):
     server.answers["/"] = (200, {"processes": {"main": {"egress": "direct", "display": ":99",
                                                         "rfb_socket": "/run/stealthbox/screens/99"}}})
     assert box.main_browser() == Opened(display=":99", rfb_socket="/run/stealthbox/screens/99", egress="direct")
-    server.answers["/json/list"] = (200, [{"id": "ABCDEF0123", "type": "page"}, {"id": "0123ABCDEF", "type": "iframe"},
-                                          {"id": "FEDCBA9876", "type": "page"}])
-    assert box.tabs() == ["ABCDEF0123", "FEDCBA9876"]
+    server.answers["/json/list"] = (200, [{"id": "ABCDEF0123", "type": "page", "url": "https://a.example/"},
+                                          {"id": "0123ABCDEF", "type": "iframe", "url": "https://b.example/"},
+                                          {"id": "FEDCBA9876", "type": "page", "url": "about:blank"}])
+    assert box.tabs() == {"ABCDEF0123": "https://a.example/", "FEDCBA9876": "about:blank"}
     server.answers["/awake"] = (200, {"awake": False})
     box.awake(None, False)
     assert server.requests[-1]["path"] == "/awake" and server.requests[-1]["body"] == {"awake": False}

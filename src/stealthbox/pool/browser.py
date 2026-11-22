@@ -312,15 +312,26 @@ class TaskBrowser:
         if self.page is None or self.page.is_closed():
             pages = [page for page in context.pages if not page.is_closed()]
             if self.tab is not None:
-                self.page = next((page for page in pages if target_id(page) == self.tab), None)
-                if self.page is None:
-                    raise TabGone(f"the main browser has no tab {self.tab} open any more")
+                self.page = self._callers_tab(pages)
             else:
                 self.page = next((page for page in pages if page.url not in BLANK), pages[0] if pages else None)
                 if self.page is None:
                     self.page = context.new_page()
             self.surface.use(self.page)
         return self.page
+
+    def _callers_tab(self, pages: list[Page]) -> Page:
+        """The caller's tab among the main browser's pages. Patchright knows a page by its
+        object and the box by its target id: one listing gives the tab's address, so the page
+        at that address is asked its id first, and the caller's other tabs only if that is
+        not it (a page mid-navigation)."""
+        address = self.services.box.tabs().get(self.tab)
+        if address is None:
+            raise TabGone(f"the main browser has no tab {self.tab} open any more")
+        for page in sorted(pages, key=lambda page: page.url != address):
+            if target_id(page) == self.tab:
+                return page
+        raise TabGone(f"the main browser's tab {self.tab} was not found among its pages")
 
     def _open(self, site: str | None) -> None:
         box = self.services.box
@@ -337,7 +348,13 @@ class TaskBrowser:
         self.connection = self.playwright.chromium.connect_over_cdp(box.cdp_url(self.box_key))
         context: BrowserContext = self.connection.contexts[0]
         self.watcher.watch(context)
-        if self.tab is None:
+        if self.tab is not None:
+            # Patchright's connect points every download of the browser at a folder of its own,
+            # which goes when the connection does: the caller's downloads go back to Chrome's way.
+            session = self.connection.new_browser_cdp_session()
+            session.send("Browser.setDownloadBehavior", {"behavior": "default"})
+            session.detach()
+        else:
             fresh = all(page.url in BLANK for page in context.pages)
             if fresh:
                 # Its profile is a copy of the main browser's, which Chrome writes to disk on a
@@ -445,8 +462,12 @@ class TaskBrowser:
                 return  # stopped before it started
             controls.paused = store.state(task_id).paused
             entries = store.entries(task_id)
+            hold = None
             try:
                 page = self.connect(site)
+                if self.tab is not None:
+                    # Held from before the tab can hang: the watchdog stops its script through it.
+                    hold = services.box.hold_tab(self.box_key, self.tab)
             except TabGone as error:
                 logger.warning("Task %s: %s", task_id, error)
                 report(store, task_id, message, Outcome(kind=FAILED, why=BROWSER, text=TAB_UNREACHED.format(
@@ -473,8 +494,13 @@ class TaskBrowser:
                       # Each step is in the steps file already; the store wakes whoever waits on the task.
                       on_step=lambda step: store.step_recorded(task_id),
                       # The main browser never moves to another way out under its caller.
-                      enter_site=self.enter_site if self.tab is None else None, tab=self.tab)
-            outcome = self.work_message(job)
+                      enter_site=self.enter_site if self.tab is None else None, tab=self.tab,
+                      stop_scripts=hold.stop_scripts if hold is not None else None)
+            try:
+                outcome = self.work_message(job)
+            finally:
+                if hold is not None:
+                    hold.close()
             if self.shutting_down and outcome.kind == CANCELLED:
                 return  # the API is stopping: at its next start the run reads as interrupted
             outcome = self._hand_back(outcome, page)
@@ -484,6 +510,8 @@ class TaskBrowser:
             report(store, task_id, message, outcome, services.console_link)
             if self.tab is None:
                 self.page = self.surface.page  # a task's next run starts where this one ended
+            elif outcome.kind in (DONE, FAILED, CANCELLED):
+                self._let_go_of_the_main_browser()
             self._report_egress(outcome)
             try:
                 self.save_cookies()
@@ -524,6 +552,15 @@ class TaskBrowser:
                         first_line(error))
             return outcome  # the tab went as the run ended: the run's own words stand
         return dataclasses.replace(outcome, text=f"{outcome.text} {left}")
+
+    def _let_go_of_the_main_browser(self) -> None:
+        """A help run that stopped hands the main browser back whole: connected, its watcher
+        would hold every dialog the caller meets afterwards, and Patchright would keep its
+        pages. A question keeps it, for the person who answers in the console."""
+        if self.connection is not None:
+            self._drop_connection()
+        self.page = None
+        self.watcher = Watcher(self.tab)
 
     def close_tab(self, target: str) -> None:
         """For the watchdog, on its own thread: a tab closed through the box, without

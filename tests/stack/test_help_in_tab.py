@@ -14,16 +14,26 @@ import pytest
 from tests.stack.conftest import nonce
 
 
+def target_of(page) -> str:
+    return page.context.new_cdp_session(page).send("Target.getTargetInfo")["targetInfo"]["targetId"]
+
+
 @pytest.fixture
-def callers_tab(stack, sites, playwright):
-    """A tab of the main browser that the test, as the calling bot, opened and drove to a page;
-    with its target id as `tab.target`."""
+def caller(stack, playwright):
+    """The test as the calling bot: connected to the main browser over CDP."""
     browser = playwright.chromium.connect_over_cdp(stack.box.url)
-    page = browser.contexts[0].new_page()
-    page.goto(sites.base + "/dialogs/")
-    page.target = page.context.new_cdp_session(page).send("Target.getTargetInfo")["targetInfo"]["targetId"]
-    yield page
+    yield browser
     browser.close()
+
+
+@pytest.fixture
+def callers_tab(caller, sites):
+    """A tab of the main browser that the calling bot opened and drove to a page; with its
+    target id as `tab.target`."""
+    page = caller.contexts[0].new_page()
+    page.goto(sites.base + "/dialogs/")
+    page.target = target_of(page)
+    return page
 
 
 def test_the_run_works_in_the_callers_tab_and_leaves_it_open_where_it_stopped(stack, sites, callers_tab):
@@ -45,7 +55,7 @@ def test_one_run_per_tab_and_a_closed_tab_ends_the_run_saying_so(stack, callers_
     release = tmp_path / "release"
     first = stack.client("chat", "--tab", callers_tab.target, "--task", "help-two",
                          f"help-until {release} {nonce()}", "--wait", "0")
-    assert first.code == 0 and "Do not touch your tab" in first.json["next"], first.out
+    assert first.code == 0 and "send no input to any tab of the main browser" in first.json["next"], first.out
     second = stack.client("chat", "--tab", callers_tab.target, f"help {nonce()}", "--wait", "0")
     assert second.code == 1 and "task help-two is already working in tab" in second.json["error"], second.out
     stack.wait_for("help-two", lambda task: task["steps"] >= 1)
@@ -67,3 +77,37 @@ def test_one_run_per_tab_and_a_closed_tab_ends_the_run_saying_so(stack, callers_
     assert (task["result"]["outcome"], task["result"]["why"]) == ("failed", "browser")
     assert task["result"]["text"].startswith("Your tab was closed"), task["result"]["text"]
     assert stack.box.opened == [] and stack.box.browsers["main"].running
+
+
+def test_the_help_touches_only_the_callers_tab_and_lets_go_of_the_main_browser(stack, sites, caller, callers_tab):
+    """It leaves the caller's downloads as Chrome has them, and is gone from the main browser
+    once done, with the caller's other tabs open beside it."""
+    others = [caller.contexts[0].new_page() for _ in range(3)]
+    for page in others:
+        page.goto(sites.base + "/shop/")
+    main = stack.box.browsers["main"]
+    connected_before = main.connections
+    commands_before = len(main.commands)
+    result = stack.client("chat", "--tab", callers_tab.target, f"help {nonce()}", "--wait", "60")
+    assert result.code == 0, result.out + stack.logs()[-3000:]
+    helpers = main.commands[commands_before:]
+    downloads = [command["params"] for command in helpers if command["method"] == "Browser.setDownloadBehavior"]
+    assert downloads and downloads[-1] == {"behavior": "default"}, downloads
+    assert main.connections == connected_before, "still connected to the main browser after the help"
+
+
+def test_one_task_in_a_tab_works_in_the_main_browser_at_a_time(stack, sites, caller, callers_tab, tmp_path):
+    other = caller.contexts[0].new_page()
+    other.goto(sites.base + "/dialogs/")
+    release = tmp_path / "release"
+    first = stack.client("chat", "--tab", callers_tab.target, "--task", "help-three",
+                         f"help-until {release} {nonce()}", "--wait", "0")
+    assert first.code == 0 and "send no input to any tab of the main browser" in first.json["next"], first.out
+    second = stack.client("chat", "--tab", target_of(other), f"help {nonce()}", "--wait", "0")
+    assert second.code == 1, second.out
+    assert second.json["error"].startswith(f"task help-three is working in the main browser, in tab "
+                                           f"{callers_tab.target}"), second.json["error"]
+    release.touch()
+    stack.wait_for("help-three", lambda task: task["state"] == "stopped")
+    third = stack.client("chat", "--tab", target_of(other), f"help {nonce()}", "--wait", "60")
+    assert third.code == 0, third.out
