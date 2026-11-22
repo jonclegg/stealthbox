@@ -5,6 +5,8 @@ test started. The environment is the product's (STEALTHBOX_*), plus:
     STACK_SITES          the local test sites' address, for the model's scripts
     STACK_STEP_SECONDS   how long a script's waiting step takes
     STACK_CHECK_SECONDS  how often the pool checks idle browsers and memory
+    STACK_WATCHDOG_SECONDS   how long a browser call may hang, and how long after the watchdog it may stay stuck
+    STACK_CONNECT_SECONDS    how long connecting to the main browser may take
 
     python -m tests.stack.serve
 """
@@ -38,7 +40,10 @@ def main() -> None:
     config = dataclasses.replace(
         Config.from_environment(), pause_scale=0, load_seconds=10, download_start_seconds=0.3,
         pool_check_seconds=float(os.environ["STACK_CHECK_SECONDS"]), browser_check_seconds=0.5,
-        browser_open_seconds=30, password_scrypt_n=2 ** 10)
+        browser_open_seconds=30, password_scrypt_n=2 ** 10,
+        watchdog_seconds=float(os.environ["STACK_WATCHDOG_SECONDS"]),
+        hung_call_grace_seconds=float(os.environ["STACK_WATCHDOG_SECONDS"]),
+        main_connect_seconds=float(os.environ["STACK_CONNECT_SECONDS"]))
     model = StackModel(os.environ["STACK_SITES"], float(os.environ["STACK_STEP_SECONDS"]))
     serve(assemble(config, Data(config.data_dir), model=model, surfaces=page_surfaces, box_url=config.box_url), config)
 

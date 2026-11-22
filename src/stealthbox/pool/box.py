@@ -287,7 +287,7 @@ class TabHold:
     def stop_scripts(self) -> None:
         """Stop the script the tab is running; a Patchright call that hung behind it returns.
         The page sees only its script end."""
-        self.box._run(self.commands.send("Runtime.terminateExecution"))
+        self.box._run(self.commands.send("Runtime.terminateExecution"), self.box.config.tab_answer_seconds)
 
     def close(self) -> None:
         self.box._run(self._close())

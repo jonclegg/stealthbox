@@ -393,11 +393,19 @@ gone) the run ends `failed` / `browser`, saying so. Its `Watcher` watches that t
 windows it opens only: the caller's other tabs, their dialogs and downloads are the
 caller's. A dialog already open in the tab when the agent takes it is not dismissed: it may
 be what the caller is stuck on, so the model is asked (its kind and text, no screenshot,
-since it blocks the page) and it is answered OK or Cancel as the model says. A hung call
+since it blocks the page) and it is answered OK or Cancel as the model says. That holds for a
+dialog that opened while Stealthbox was connected (a task waiting on someone, a takeover): a
+dialog already open when a run connects cannot be seen or answered by a new CDP client, and
+Patchright's connect waits for ever while any tab has one, so the connect is bounded
+(`main_connect_seconds`) and the run ends `failed` / `browser` telling the caller to answer
+it itself. A hung call
 never closes the caller's tab: the watchdog stops the page's running script through the box
 (`Runtime.terminateExecution`, on a socket the run holds on the tab from its start: a new
 one cannot attach to a hung renderer) so the call returns, and the run ends `failed` / `browser`
-saying the page stopped answering. The tab is found from one listing of the main browser's
+saying the page stopped answering. Stopping the script does not free every hang (a
+synchronous request, another renderer, the compositor): a call still stuck
+`hung_call_grace_seconds` later has the run's Patchright driver killed, which fails the call
+without touching the tab, and the worker starts a new driver. The tab is found from one listing of the main browser's
 targets (its address), not a CDP session on each of the caller's tabs. Patchright's connect
 points the browser's downloads at a folder of its own; the connection sets them back to
 Chrome's default at once. When a run ends in a result the connection to the main browser is

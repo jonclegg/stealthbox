@@ -20,7 +20,8 @@ from stealthbox.config import Config
 from stealthbox.data import Data
 from stealthbox.logins import Logins
 from stealthbox.pool import browser as browser_module
-from stealthbox.pool.browser import NEW_TAB, Services, TabGone, TaskBrowser, report, site_in_message
+from stealthbox.pool.box import BoxError
+from stealthbox.pool.browser import NEW_TAB, Services, TabUnreachable, TaskBrowser, report, site_in_message
 from stealthbox.tasks.log import (
     BROWSER, CALLER, COST_CAP, ERROR, INTERRUPTED, MODEL, REPORTED, STEP_CAP, STUCK, USER,
 )
@@ -433,7 +434,7 @@ def test_a_tab_gone_before_the_run_starts_ends_it_failed_saying_so(helper, store
     plays(monkeypatch, helper)
 
     def gone(site):
-        raise TabGone(f"the main browser has no tab {TAB} open any more")
+        raise TabUnreachable(f"the main browser has no tab {TAB} open any more")
     monkeypatch.setattr(helper, "connect", gone)
     store.create("task-one", "Press and hold the button", CALLER, tab=TAB)
     helper._run(2)
@@ -472,5 +473,32 @@ def test_the_callers_tab_is_found_from_one_listing_without_asking_each_of_the_ca
                                    TAB: "https://shop.example/checkout"}
     assert helper._callers_tab(pages) is pages[2] and asked == [TAB]
     helper.services.box.listing = {}
-    with pytest.raises(TabGone, match=f"no tab {TAB} open any more"):
+    with pytest.raises(TabUnreachable, match=f"no tab {TAB} open any more"):
         helper._callers_tab(pages)
+
+
+def test_a_tab_run_that_cannot_hold_its_tab_lets_go_of_the_main_browser(helper, store, monkeypatch):
+    plays(monkeypatch, helper)
+    let_go = []
+    monkeypatch.setattr(helper, "_let_go_of_the_main_browser", lambda: let_go.append(True))
+
+    def refused(key, target):
+        raise BoxError("a browser command through the box failed: TimeoutError")
+    monkeypatch.setattr(helper.services.box, "hold_tab", refused)
+    store.create("task-one", "Press and hold the button", CALLER, tab=TAB)
+    helper._run(2)
+    result = store.state("task-one").result
+    assert (result.outcome, result.why) == (FAILED, BROWSER) and let_go == [True]
+
+
+def test_a_tab_gone_after_connecting_lets_go_of_the_main_browser(helper, store, monkeypatch):
+    plays(monkeypatch, helper)
+    let_go = []
+    monkeypatch.setattr(helper, "_let_go_of_the_main_browser", lambda: let_go.append(True))
+
+    def gone(site):
+        raise TabUnreachable(f"the main browser has no tab {TAB} open any more")
+    monkeypatch.setattr(helper, "connect", gone)
+    store.create("task-one", "Press and hold the button", CALLER, tab=TAB)
+    helper._run(2)
+    assert let_go == [True]

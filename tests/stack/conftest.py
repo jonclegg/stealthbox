@@ -70,7 +70,7 @@ class Run:
 class Stack:
     def __init__(self, folder: Path, sites: Sites, tls_sites: Sites, task_browsers: int = 3,
                  idle_seconds: float = 1800.0, step_seconds: float = 0.2, box_ready: bool = True,
-                 unattended_seconds: float = 0.0):
+                 unattended_seconds: float = 0.0, watchdog_seconds: float = 120.0, connect_seconds: float = 20.0):
         self.folder = folder
         self.config = Config(data_dir=folder / "data", password_scrypt_n=2 ** 10)
         self.data = Data(self.config.data_dir)
@@ -86,6 +86,7 @@ class Stack:
             "STEALTHBOX_TASK_BROWSERS": str(task_browsers), "STEALTHBOX_IDLE_SECONDS": str(idle_seconds),
             "STEALTHBOX_STUCK_STEPS": "100", "STEALTHBOX_ALLOW_LOCAL_SITES": "1", "STACK_SITES": sites.base,
             "STACK_STEP_SECONDS": str(step_seconds), "STACK_CHECK_SECONDS": "0.5",
+            "STACK_WATCHDOG_SECONDS": str(watchdog_seconds), "STACK_CONNECT_SECONDS": str(connect_seconds),
         }
         self.process: subprocess.Popen | None = None
         self.starts = 0

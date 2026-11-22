@@ -16,6 +16,7 @@ first message, that play against the local test sites as a model would.
     help <nonce>              in the caller's own tab (told so, or it fails): click "Show a notice"
                               where the caller left the page, reply done
     help-until <path> <nonce> in the caller's own tab: wait until the file at <path> exists
+    help-stuck <nonce>        in the caller's own tab: click "Load more", then keep waiting
     A bot check ...           the smoke test's own message: says it is done
 
 Each step a script answers can take a moment (`step_seconds`), as a model does, so a test
@@ -160,6 +161,12 @@ class StackModel:
             return reply("Released.")
         self._tick()
         return {"action": "wait", "reason": "waiting for the test"}
+
+    def help_stuck(self, request, state, first, latest):
+        if state["phase"] == 0:
+            state["phase"] = 1
+            return at(hint(request, text="Load more"))
+        return {"action": "wait", "reason": "loading"}
 
     def a(self, request, state, first, latest):
         return reply("Worked the check.")

@@ -67,8 +67,8 @@ IN_CALLERS_TAB = ("You are working in the caller's own tab: the caller was drivi
                   "leave it.")
 TAB_CLOSED = ("Your tab was closed (or the main browser stopped) while Stealthbox worked in it, so this stopped "
               "there; no other tab was used.")
-TAB_HUNG = ("The page in your tab stopped answering for {seconds:g} s (a script on it kept running), so Stealthbox "
-            "stopped that script and stopped here. The tab is still open.")
+TAB_HUNG = ("The page in your tab stopped answering for {seconds:g} s, so Stealthbox stopped here without closing "
+            "it. The tab is still open, though the page may still be busy.")
 DIALOG_ANSWERS = {"ok": "OK", "cancel": "Cancel"}
 
 
@@ -112,6 +112,9 @@ class Job:
     # In the caller's tab, what the watchdog does instead of closing it: stops the tab's
     # running script, so a hung call returns.
     stop_scripts: Callable[[], None] | None = None
+    # In the caller's tab, called from the watchdog's thread when a call is still stuck after
+    # the tab's script was stopped: cuts the run's connection to the browser, so the call fails.
+    cut_off: Callable[[], None] | None = None
 
 
 def work(job: Job) -> Outcome:
@@ -121,7 +124,8 @@ def work(job: Job) -> Outcome:
     job.watcher.watch(job.page.context)
     notices = [IN_CALLERS_TAB] if job.tab is not None else []
     notices.extend(job.watcher.take_back(job.page, job.controls))
-    watchdog = Watchdog(lambda target: _free_hung_tab(job, target), job.config.watchdog_seconds)
+    watchdog = Watchdog(lambda target: _free_hung_tab(job, target), job.config.watchdog_seconds,
+                        on_stuck=job.cut_off, grace=job.config.hung_call_grace_seconds)
     tabs = Tabs(job.page, watchdog, job.page if job.tab is not None else None)
     run = Run(job=job, page=job.page, watcher=job.watcher, watchdog=watchdog, tabs=tabs)
     try:
@@ -164,15 +168,18 @@ def _steps(run: Run, notices: list[str]) -> Outcome:
                 return answered
         if job.controls.cancelled:
             return _outcome(run, CANCELLED, "Stopped before it was done.")
-        if run.tabs.lost():
-            return _outcome(run, FAILED, TAB_CLOSED, BROWSER)
         if run.watchdog.hung:
             return _outcome(run, FAILED, TAB_HUNG.format(seconds=job.config.watchdog_seconds), BROWSER)
+        if run.tabs.lost():
+            return _outcome(run, FAILED, TAB_CLOSED, BROWSER)
         try:
             ending = _step(run, screens, first + index, notices)
         except TabLost:
             return _outcome(run, FAILED, TAB_CLOSED, BROWSER)
         except PlaywrightError as error:
+            if run.watchdog.hung:
+                # The call freed in the caller's tab, or the connection cut under it.
+                return _outcome(run, FAILED, TAB_HUNG.format(seconds=job.config.watchdog_seconds), BROWSER)
             if run.tabs.lost():
                 return _outcome(run, FAILED, TAB_CLOSED, BROWSER)
             if not run.tabs.closed(run.page) and not any(words in str(error) for words in NAVIGATED):

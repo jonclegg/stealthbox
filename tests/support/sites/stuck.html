@@ -1,0 +1,4 @@
+<!doctype html><title>Stuck</title>
+<!-- A page stuck where no script can be stopped: the button starts a synchronous request that never answers. -->
+<button id="stuck" style="width:200px; height:40px"
+        onclick="setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', '/never', false); request.send(); }, 50)">Load more</button>

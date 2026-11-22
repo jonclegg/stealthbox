@@ -8,6 +8,9 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 
+import json
+import urllib.request
+
 import aiohttp
 import pytest
 
@@ -111,3 +114,54 @@ def test_one_task_in_a_tab_works_in_the_main_browser_at_a_time(stack, sites, cal
     stack.wait_for("help-three", lambda task: task["state"] == "stopped")
     third = stack.client("chat", "--tab", target_of(other), f"help {nonce()}", "--wait", "60")
     assert third.code == 0, third.out
+
+
+def test_a_dialog_already_open_in_the_main_browser_ends_the_help_saying_so_and_frees_the_slot(make_stack, sites,
+                                                                                               playwright):
+    """Patchright's connect waits for ever while any tab has a JavaScript dialog open, and only
+    the client that saw it open can answer it: the help says so, and the next one can run."""
+    stack = make_stack(connect_seconds=5)
+    caller = playwright.chromium.connect_over_cdp(stack.box.url)
+    try:
+        page = caller.contexts[0].new_page()
+        page.goto(sites.base + "/dialogs/")
+        tab = target_of(page)
+        dialogs = []
+        page.on("dialog", lambda dialog: dialogs.append(dialog))    # held open, as a bot that has not answered it yet
+        page.evaluate("setTimeout(() => { confirm('Delete this draft?'); }, 0)")
+        page.wait_for_timeout(500)
+        assert dialogs
+        result = stack.client("chat", "--tab", tab, "--task", "help-five", f"help {nonce()}",
+                              "--wait", "60")
+        task = result.json["task"]
+        assert task["state"] == "stopped", result.out + stack.logs()[-4000:]
+        assert (task["result"]["outcome"], task["result"]["why"]) == ("failed", "browser"), result.out
+        assert "JavaScript dialog" in task["result"]["text"] and "Nothing was done" in task["result"]["text"]
+        dialogs[0].dismiss()
+        again = stack.client("chat", "--tab", tab, f"help {nonce()}", "--wait", "60")
+        assert again.code == 0 and again.json["task"]["result"]["outcome"] == "done", again.out + stack.logs()[-3000:]
+    finally:
+        caller.close()
+
+
+def test_a_hang_stopping_the_script_cannot_free_ends_the_help_and_leaves_the_tab_open(make_stack, sites, playwright):
+    stack = make_stack(watchdog_seconds=2)
+    caller = playwright.chromium.connect_over_cdp(stack.box.url)
+    try:
+        page = caller.contexts[0].new_page()
+        page.goto(sites.base + "/stuck.html")
+        tab = target_of(page)
+        result = stack.client("chat", "--tab", tab, "--task", "help-six", f"help-stuck {nonce()}",
+                              "--wait", "60")
+        task = result.json["task"]
+        assert task["state"] == "stopped", result.out + stack.logs()[-4000:]
+        assert (task["result"]["outcome"], task["result"]["why"]) == ("failed", "browser"), result.out
+        assert task["result"]["text"].startswith("The page in your tab stopped answering"), task["result"]["text"]
+        with urllib.request.urlopen(f"{stack.box.url}/json/list", timeout=10) as listing:
+            assert tab in [target["id"] for target in json.load(listing)], "the caller's tab was closed"
+        other = caller.contexts[0].new_page()
+        other.goto(sites.base + "/dialogs/")
+        status, _ = stack.http("PUT", "/v1/tasks/help-seven", {"message": f"help {nonce()}", "tab": target_of(other)})
+        assert status == 201, "the slot was not freed"
+    finally:
+        caller.close()

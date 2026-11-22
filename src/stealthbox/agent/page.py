@@ -547,16 +547,24 @@ class Watchdog:
 
     `on_hang` frees the hung tab and says whether it closed it. The caller's own tab is never
     closed: its page's running script is stopped instead, which lets the blocked call
-    return, and `hung` ends the run.
+    return, and `hung` ends the run. Stopping the script does not free every hang (a
+    synchronous request, another renderer, the compositor): a call still stuck `grace`
+    seconds later, or one whose script could not be stopped, is cut off with `on_stuck`.
     """
 
-    def __init__(self, on_hang: Callable[[str], bool], seconds: float):
+    def __init__(self, on_hang: Callable[[str], bool], seconds: float, on_stuck: Callable[[], None] | None = None,
+                 grace: float = 0.0):
         self.on_hang = on_hang
+        self.on_stuck = on_stuck
+        self.grace = grace
         self.hung = False
         self.seconds = seconds
         self.lock = threading.Lock()
         self.target: str | None = None
         self.since = 0.0
+        # Moves whenever the run arms or disarms: unmoved since a tab was freed, its call is still stuck.
+        self.generation = 0
+        self.freed: tuple[float, int] | None = None     # when a tab was freed, and the generation then
         self.closed: set[str] = set()
         self.notes: list[str] = []
         self.stopping = threading.Event()
@@ -566,45 +574,68 @@ class Watchdog:
     def arm(self, target: str) -> None:
         with self.lock:
             self.target, self.since = target, time.monotonic()
+            self.generation += 1
 
     def disarm(self) -> None:
         with self.lock:
             self.target = None
+            self.generation += 1
 
     @contextlib.contextmanager
     def paused(self) -> Iterator[None]:
         with self.lock:
             saved, self.target = self.target, None
+            self.generation += 1
         try:
             yield
         finally:
             with self.lock:
                 self.target, self.since = saved, time.monotonic()
+                self.generation += 1
 
     def stop(self) -> None:
         self.stopping.set()
         self.thread.join()
 
     def _watch(self) -> None:
-        while not self.stopping.wait(min(5.0, self.seconds / 4)):
+        interval = min(5.0, self.seconds / 4, self.grace / 4 if self.on_stuck is not None else 5.0)
+        while not self.stopping.wait(interval):
             with self.lock:
+                stuck = (self.freed is not None and self.freed[1] == self.generation
+                         and time.monotonic() - self.freed[0] > self.grace)
+                if stuck:
+                    self.freed = None
                 target = self.target if self.target and time.monotonic() - self.since > self.seconds else None
                 if target:
                     self.target = None
+                generation = self.generation
+            if stuck:
+                self.notes.append(f"the tab was still not answering {self.grace:.0f} s later, so Stealthbox let go "
+                                  f"of the browser")
+                try:
+                    self.on_stuck()
+                except Exception as error:  # noqa: BLE001 - the watchdog thread must outlive one failure
+                    self.notes.append(f"letting go of the browser failed: {error}")
+                continue
             if target is None:
                 continue
             try:
                 closed = self.on_hang(target)
             except Exception as error:  # noqa: BLE001 - the watchdog thread must outlive one failure
                 self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s and could not be freed: {error}")
-                continue
-            if closed:
-                self.closed.add(target)
-                self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s, so Stealthbox closed it")
+                if self.on_stuck is None:
+                    continue
             else:
-                self.hung = True
+                if closed:
+                    self.closed.add(target)
+                    self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s, so Stealthbox closed it")
+                    continue
                 self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s, so Stealthbox stopped the "
                                   f"page's running script")
+            # The caller's tab: never closed; the run ends, and a call still stuck is cut off.
+            self.hung = True
+            with self.lock:
+                self.freed = (time.monotonic(), generation)
 
     def take_notes(self) -> list[str]:
         notes, self.notes = self.notes, []
