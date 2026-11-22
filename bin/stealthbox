@@ -361,12 +361,46 @@ host_kind_names() {
   awk '/^x-host-kinds:/ { inside = 1; next } inside && /^[^ #]/ { inside = 0 } inside && /^  [a-z]/ { sub(/:.*/, ""); sub(/^  /, ""); printf "%s ", $0 }' "$BOX_DIR/compose.yml"
 }
 
+# Compose loads box/compose.override.yml by itself. The Windows persona is no override.
+write_override() {
+  kind=$1
+  if ! block=$(host_kind_block "$kind"); then
+    fail "STEALTHBOX_HOST_KIND is $kind, and box/compose.yml has no such host kind" \
+      "Set it to one of: $(host_kind_names)in the environment or in $BOX_DIR/.env, then run stealthbox start."
+  fi
+  override=$BOX_DIR/compose.override.yml
+  if [ -z "$block" ]; then
+    rm -f "$override"
+    return 0
+  fi
+  case $block in
+    *./pci-devices:*) write_pci_devices ;;
+  esac
+  {
+    printf '# Written by stealthbox start for the host kind %s. Change the kind with STEALTHBOX_HOST_KIND.\n' "$kind"
+    printf '%s\n' "$block"
+  } >"$override.tmp"
+  mv "$override.tmp" "$override"
+}
+
+# The PCI bus a host kind shows the browser: box/intel-pci holds each device under its bus
+# address with dashes for colons, because a name with a colon cannot be checked out or
+# unpacked on Windows; the bus names it 0000:00:02.0. Copied whole, so the box sees the
+# same bytes.
+write_pci_devices() {
+  rm -rf "$BOX_DIR/pci-devices.tmp"
+  mkdir -p "$BOX_DIR/pci-devices.tmp"
+  cp -Rp "$BOX_DIR/intel-pci/0000-00-02.0" "$BOX_DIR/pci-devices.tmp/0000:00:02.0"
+  rm -rf "$BOX_DIR/pci-devices"
+  mv "$BOX_DIR/pci-devices.tmp" "$BOX_DIR/pci-devices"
+}
+
 # ---------------------------------------------------------------- the tailnet address
 
 # Whether $1 is a Tailscale address: IPv4 in 100.64.0.0/10, or IPv6 in fd7a:115c:a1e0::/48
 # (lower case, no brackets, no zone).
 is_tailnet_address() {
-  # One line only: awk reads the first, and the value goes into the override as it is.
+  # One line only: awk reads the first, and the value is handed on as it is.
   case $1 in
     *"
 "*) return 1 ;;
@@ -397,67 +431,64 @@ is_tailnet_address() {
 }
 
 # The owner's Tailscale address for CDP and the API (STEALTHBOX_TAILNET_ADDRESS), or nothing.
-# CDP has no password, so an address anyone else could reach stops the start.
+# CDP has no password, so an address that is not one of this computer's own Tailscale
+# addresses stops the start: 100.64.0.0/10 is also carrier-grade NAT space.
 tailnet_address() {
   TAILNET_ADDRESS=$(setting STEALTHBOX_TAILNET_ADDRESS | tr 'A-F' 'a-f')
-  [ -z "$TAILNET_ADDRESS" ] || is_tailnet_address "$TAILNET_ADDRESS" || \
+  [ -n "$TAILNET_ADDRESS" ] || return 0
+  is_tailnet_address "$TAILNET_ADDRESS" || \
     fail "STEALTHBOX_TAILNET_ADDRESS is $TAILNET_ADDRESS, which is not a Tailscale address (100.64.0.0/10 or fd7a:115c:a1e0::/48): CDP has no password, so it may only be reachable from the owner's tailnet" \
       "Set STEALTHBOX_TAILNET_ADDRESS in $BOX_DIR/.env to this computer's address as tailscale ip prints it, or leave it empty, then run stealthbox start."
+  ensure_tailscale
+  tailscale_log=$HOME_DIR/tailscale.log
+  run_limited "$COMMAND_SECONDS" "$tailscale_log" tailscale ip || \
+    needs_user "tailscale ip did not answer: $(tail -n 3 "$tailscale_log")" \
+      "Ask the owner to connect this computer to their tailnet (tailscale up), then run stealthbox start."
+  tr 'A-F' 'a-f' <"$tailscale_log" | grep -Fqx "$TAILNET_ADDRESS" || \
+    fail "STEALTHBOX_TAILNET_ADDRESS is $TAILNET_ADDRESS, which is not one of this computer's Tailscale addresses ($(tr '\n' ' ' <"$tailscale_log")): CDP has no password, so it may only be reachable from the owner's tailnet" \
+      "Set STEALTHBOX_TAILNET_ADDRESS in $BOX_DIR/.env to an address tailscale ip prints on this computer, or leave it empty, then run stealthbox start."
 }
 
-# The ports, under the service, that publish CDP and the API on the tailnet address as well
-# as on 127.0.0.1 (box/compose.yml); compose adds them to the file's own.
-tailnet_ports() {
-  # shellcheck disable=SC2016  # ${...} is for compose to read, from box/.env
-  for published in '${STEALTHBOX_CDP_PORT:-9222} 9222' '${STEALTHBOX_API_PORT:-8423} 8423'; do
-    printf '      - target: %s\n        host_ip: "%s"\n        published: "%s"\n        protocol: tcp\n' \
-      "${published#* }" "$TAILNET_ADDRESS" "${published% *}"
+ensure_tailscale() {
+  command -v tailscale >/dev/null 2>&1 || \
+    needs_user "STEALTHBOX_TAILNET_ADDRESS is set, and this computer has no tailscale command, which forwards the tailnet's ports to the box" \
+      "Ask the owner to install Tailscale (https://tailscale.com/download) with its tailscale command on the PATH, or to empty STEALTHBOX_TAILNET_ADDRESS in $BOX_DIR/.env, then run stealthbox start."
+}
+
+# The box's ports on this computer, as compose publishes them on 127.0.0.1.
+box_ports() {
+  cdp_port=$(setting STEALTHBOX_CDP_PORT)
+  api_port=$(setting STEALTHBOX_API_PORT)
+  printf '%s %s' "${cdp_port:-9222}" "${api_port:-8423}"
+}
+
+# Tailscale forwards each port of the tailnet address to the same port on 127.0.0.1, where
+# compose publishes the box. Docker never binds the address itself: its rule matches only
+# the destination, so a machine on the same LAN that routed packets for the address to this
+# computer reached CDP. Through tailscale serve only Tailscale accepts the connection.
+serve_tailnet() {
+  for port in $(box_ports); do
+    run_limited "$COMMAND_SECONDS" "$tailscale_log" tailscale serve --bg --tcp="$port" "tcp://127.0.0.1:$port" || \
+      needs_user "tailscale serve could not forward port $port of $TAILNET_ADDRESS to the box: $(tail -n 3 "$tailscale_log")" \
+        "Ask the owner to run in their own terminal: sudo tailscale set --operator=\$USER  (it lets this user run tailscale serve), then run stealthbox start."
   done
 }
 
-# ---------------------------------------------------------------- the override
-
-# Compose loads box/compose.override.yml by itself: the host kind's block, and the tailnet
-# ports when the owner set the address. The Windows persona with neither is no override.
-write_override() {
-  kind=$1
-  if ! block=$(host_kind_block "$kind"); then
-    fail "STEALTHBOX_HOST_KIND is $kind, and box/compose.yml has no such host kind" \
-      "Set it to one of: $(host_kind_names)in the environment or in $BOX_DIR/.env, then run stealthbox start."
-  fi
-  tailnet_address
-  override=$BOX_DIR/compose.override.yml
-  if [ -z "$block" ] && [ -z "$TAILNET_ADDRESS" ]; then
-    rm -f "$override"
-    return 0
-  fi
-  case $block in
-    *./pci-devices:*) write_pci_devices ;;
-  esac
-  if [ -n "$TAILNET_ADDRESS" ]; then
-    [ -n "$block" ] || block=$(printf 'services:\n  box:')
-    # Under the service's own line, so the ports join whatever else the kind sets there.
-    block=$(printf '%s\n' "$block" | PORTS="    ports:
-$(tailnet_ports)" awk '{ print } $0 == "  box:" { print ENVIRON["PORTS"] }')
-  fi
-  {
-    printf '# Written by stealthbox start for the host kind %s. Change the kind with STEALTHBOX_HOST_KIND.\n' "$kind"
-    [ -z "$TAILNET_ADDRESS" ] || printf '# CDP and the API also on the Tailscale address %s (STEALTHBOX_TAILNET_ADDRESS).\n' "$TAILNET_ADDRESS"
-    printf '%s\n' "$block"
-  } >"$override.tmp"
-  mv "$override.tmp" "$override"
-}
-
-# The PCI bus a host kind shows the browser: box/intel-pci holds each device under its bus
-# address with dashes for colons, because a name with a colon cannot be checked out or
-# unpacked on Windows; the bus names it 0000:00:02.0. Copied whole, so the box sees the
-# same bytes.
-write_pci_devices() {
-  rm -rf "$BOX_DIR/pci-devices.tmp"
-  mkdir -p "$BOX_DIR/pci-devices.tmp"
-  cp -Rp "$BOX_DIR/intel-pci/0000-00-02.0" "$BOX_DIR/pci-devices.tmp/0000:00:02.0"
-  rm -rf "$BOX_DIR/pci-devices"
-  mv "$BOX_DIR/pci-devices.tmp" "$BOX_DIR/pci-devices"
+# Turns off the forwards serve_tailnet made, and only those: tailscale serve refuses to turn
+# off a port it does not serve, and the owner may serve other ports for other programs.
+unserve_tailnet() {
+  [ -n "$(setting STEALTHBOX_TAILNET_ADDRESS)" ] || return 0
+  ensure_tailscale
+  tailscale_log=$HOME_DIR/tailscale.log
+  run_limited "$COMMAND_SECONDS" "$tailscale_log" tailscale serve status --json || \
+    needs_user "tailscale serve status did not answer: $(tail -n 3 "$tailscale_log")" \
+      "Ask the owner to check Tailscale is running (tailscale status), then run stealthbox stop again."
+  for port in $(box_ports); do
+    grep -Eq "\"TCPForward\": *\"127\.0\.0\.1:$port\"" "$tailscale_log" || continue
+    run_limited "$COMMAND_SECONDS" "$HOME_DIR/tailscale-off.log" tailscale serve --tcp="$port" off || \
+      needs_user "tailscale serve could not stop forwarding port $port to the box: $(tail -n 3 "$HOME_DIR/tailscale-off.log")" \
+        "Ask the owner to run in their own terminal: tailscale serve --tcp=$port off"
+  done
 }
 
 # ---------------------------------------------------------------- start
@@ -498,11 +529,6 @@ check_log_for_owner_problems() {
       api_port=$(setting STEALTHBOX_API_PORT)
       needs_user "port ${cdp_port:-9222} or ${api_port:-8423} is already in use by another program on this computer" \
         "Ask the owner to stop that program, or to agree to other ports: set STEALTHBOX_CDP_PORT=9333 and STEALTHBOX_API_PORT=8433 in $BOX_DIR/.env, then run stealthbox start." ;;
-    # Docker cannot listen on an address this computer does not have right now: Tailscale
-    # is down, or the address is another device's.
-    *"cannot assign requested address"*)
-      needs_user "this computer does not have the Tailscale address $(setting STEALTHBOX_TAILNET_ADDRESS) right now (STEALTHBOX_TAILNET_ADDRESS), so the box cannot listen on it" \
-        "Ask the owner to connect this computer to their tailnet (sudo tailscale up) and check the address with tailscale ip, or to empty STEALTHBOX_TAILNET_ADDRESS in $BOX_DIR/.env, then run stealthbox start." ;;
   esac
 }
 
@@ -587,6 +613,7 @@ start() {
   cd "$BOX_DIR" || fail "cannot enter $BOX_DIR" "Run the installer again."
   kind=$(host_kind)
   write_override "$kind"
+  tailnet_address
   create_dotenv
   mkdir -p "$DATA_DIR"
   choose_image
@@ -606,6 +633,7 @@ start() {
     still_going "the box is up and its browser is not ready yet" \
       "Run stealthbox start again to check; it returns as soon as the box is ready."
   fi
+  [ -z "$TAILNET_ADDRESS" ] || serve_tailnet
   report_ready "$READY_REPLY"
 }
 
@@ -640,6 +668,8 @@ Next: $next_text"
 # ---------------------------------------------------------------- stop
 
 stop() {
+  # First, so nothing on the tailnet is forwarded to a box that is going away.
+  unserve_tailnet
   if ! command -v docker >/dev/null 2>&1 || ! run_limited "$COMMAND_SECONDS" "$HOME_DIR/engine.log" docker info; then
     succeed "Stealthbox is not running: the container engine is not either." \
       "\"state\": \"stopped\", \"next\": \"stealthbox start\""

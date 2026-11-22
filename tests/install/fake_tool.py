@@ -39,6 +39,13 @@ DEFAULTS = {
     },
     "curl": {},
     "sw_vers": {"": {"stdout": "15.0"}},
+    # This computer's Tailscale addresses, and the forwards stealthbox start makes.
+    "tailscale": {
+        "ip": {"stdout": "100.102.112.109\nfd7a:115c:a1e0::1:2\n"},
+        "serve status": {"stdout": json.dumps({"TCP": {"9222": {"TCPForward": "127.0.0.1:9222"},
+                                                       "8423": {"TCPForward": "127.0.0.1:8423"},
+                                                       "443": {"HTTPS": True}}}, indent=2)},
+    },
 }
 
 

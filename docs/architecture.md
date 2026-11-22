@@ -402,9 +402,12 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
   owner's Tailscale address when `STEALTHBOX_TAILNET_ADDRESS` is set), as Chrome's own CDP
   server does, and a POST or socket only from no page or the very origin it was sent to.
   The socket addresses it hands out use the `Host` the caller used. Compose publishes 9222
-  and 8423 on 127.0.0.1, and on the tailnet address too when it is set (the launcher adds
-  those ports to `box/compose.override.yml`); `BoxConfig` and the launcher refuse any
-  other address, since CDP has no password.
+  and 8423 on 127.0.0.1 only. With the tailnet address set, `stealthbox start` has
+  `tailscale serve --tcp` forward both ports on the tailnet to them once the box is up, and
+  `stealthbox stop` turns those forwards off. Docker never binds the tailnet address: its
+  rule matches only the destination, so a machine on the same LAN could have routed packets
+  for it to the host. The launcher takes only an address `tailscale ip` prints on this
+  computer, and `BoxConfig` only one in Tailscale's ranges, since CDP has no password.
 - `POST /input`: `{"target": "<tab id>", "actions": [...]}` with `move`, `path`, `down`,
   `up`, `click`, `wheel`, `type`, `key`, `sleep`, delivered as X11 events; answers with the
   real cursor position.

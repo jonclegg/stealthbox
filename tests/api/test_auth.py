@@ -323,8 +323,8 @@ async def test_a_post_from_another_website_is_refused_whatever_it_carries(api, b
 
 
 async def test_a_bot_on_the_owners_tailnet_calls_with_the_token_and_another_website_still_cannot(api, bearer):
-    """With STEALTHBOX_TAILNET_ADDRESS set compose also publishes the API on this computer's
-    Tailscale address: a token call there works as on 127.0.0.1, and the Origin rule holds."""
+    """With STEALTHBOX_TAILNET_ADDRESS set tailscale serve forwards the API's port on this
+    computer's Tailscale address: a token call there works as on 127.0.0.1, and the Origin rule holds."""
     tailnet = {"Host": "100.102.112.109:8423"}
     assert (await api.get("/v1/status", headers={**bearer, **tailnet})).status == 200
     assert (await api.get("/v1/status", headers=tailnet)).status == 401

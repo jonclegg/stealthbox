@@ -436,38 +436,79 @@ def test_an_unknown_kind_stops_and_lists_the_known_ones(installed):
 
 # ---------------------------------------------------------------- the tailnet address
 
-def tailnet_ports(address: str) -> list[dict]:
-    return [{"target": 9222, "host_ip": address, "published": "${STEALTHBOX_CDP_PORT:-9222}", "protocol": "tcp"},
-            {"target": 8423, "host_ip": address, "published": "${STEALTHBOX_API_PORT:-8423}", "protocol": "tcp"}]
+def tailscale_calls(sandbox):
+    return [call["argv"] for call in sandbox.calls("tailscale")]
 
 
-def with_tailnet_ports(block: dict | None, address: str) -> dict:
-    """The host kind's block with CDP and the API published on the tailnet address too."""
-    override = json.loads(json.dumps(block or {"services": {"box": {}}}))
-    override["services"]["box"]["ports"] = tailnet_ports(address)
-    return override
+def with_tailnet_address(sandbox, address: str = "100.102.112.109"):
+    box = sandbox.app / "box"
+    box.mkdir(exist_ok=True)
+    (box / ".env").write_text(f"STEALTHBOX_TAILNET_ADDRESS={address}  # this laptop\n")
 
 
-def test_without_a_tailnet_address_nothing_but_loopback_is_published(installed):
+def test_without_a_tailnet_address_tailscale_is_never_run(installed):
     has_image(installed)
-    installed.launcher("start", "--json")
-    assert "ports" not in written_override(installed)["services"]["box"]
+    assert installed.launcher("start", "--json").code == 0
+    assert installed.launcher("stop", "--json").code == 0
+    assert tailscale_calls(installed) == []
 
 
-@pytest.mark.parametrize("kind", ["linux", "mac", "linux-gpu", "windows"])
-def test_a_tailnet_address_publishes_cdp_and_the_api_there_too_for_every_kind(installed, kind):
+@pytest.mark.parametrize("kind", ["linux", "mac", "windows"])
+def test_a_tailnet_address_is_served_by_tailscale_and_docker_publishes_loopback_only(installed, kind):
+    """Docker binding the address let a machine on the LAN route packets for it to this
+    computer and reach CDP; through tailscale serve only Tailscale accepts the connection."""
     has_image(installed)
-    (installed.app / "box" / ".env").write_text("STEALTHBOX_TAILNET_ADDRESS=100.102.112.109  # this laptop\n")
+    with_tailnet_address(installed)
     outcome = installed.launcher("start", "--json", extra_environment={"STEALTHBOX_HOST_KIND": kind})
     assert outcome.code == 0, outcome.stderr
-    assert written_override(installed) == with_tailnet_ports(compose_kinds()[kind], "100.102.112.109")
+    assert written_override(installed) == (compose_kinds()[kind] or None)
+    assert tailscale_calls(installed) == [["ip"], ["serve", "--bg", "--tcp=9222", "tcp://127.0.0.1:9222"],
+                                          ["serve", "--bg", "--tcp=8423", "tcp://127.0.0.1:8423"]]
+    # After the box is up.
+    calls = [call["tool"] + " " + " ".join(call["argv"][:2]) for call in installed.calls()]
+    assert calls.index("docker compose up") < calls.index("tailscale serve --bg")
 
 
-def test_a_tailscale_ipv6_address_is_published_too(installed):
+def test_moved_ports_are_served_as_moved(installed):
     has_image(installed)
-    outcome = installed.launcher("start", "--json", extra_environment={"STEALTHBOX_TAILNET_ADDRESS": "FD7A:115C:A1E0::1:2"})
+    with_tailnet_address(installed, "FD7A:115C:A1E0::1:2")
+    outcome = installed.launcher("start", "--json", extra_environment={"STEALTHBOX_CDP_PORT": "9333",
+                                                                       "STEALTHBOX_API_PORT": "8433"})
     assert outcome.code == 0, outcome.stderr
-    assert written_override(installed) == with_tailnet_ports(compose_kinds()["linux"], "fd7a:115c:a1e0::1:2")
+    assert tailscale_calls(installed)[1:] == [["serve", "--bg", "--tcp=9333", "tcp://127.0.0.1:9333"],
+                                              ["serve", "--bg", "--tcp=8433", "tcp://127.0.0.1:8433"]]
+
+
+def test_stop_turns_off_its_own_forwards_first_and_only_those(installed):
+    has_image(installed)
+    with_tailnet_address(installed)
+    installed.launcher("start", "--json")
+    (installed.state / "calls.jsonl").unlink()
+    outcome = installed.launcher("stop", "--json")
+    assert outcome.code == 0, outcome.stderr
+    assert tailscale_calls(installed) == [["serve", "status", "--json"], ["serve", "--tcp=9222", "off"],
+                                          ["serve", "--tcp=8423", "off"]]
+    assert installed.calls()[-1]["argv"][:2] == ["compose", "down"]
+
+
+def test_stop_leaves_ports_tailscale_does_not_forward_to_the_box(installed):
+    has_image(installed)
+    with_tailnet_address(installed)
+    installed.script(tailscale={"serve status": {"stdout": '{"TCP": {"9222": {"TCPForward": "127.0.0.1:5000"}}}'}})
+    assert installed.launcher("stop", "--json").code == 0
+    assert tailscale_calls(installed) == [["serve", "status", "--json"]]
+
+
+def test_an_address_that_is_not_this_computers_stops_start(installed):
+    """100.64.0.0/10 is also carrier-grade NAT space: only an address tailscale ip prints here."""
+    has_image(installed)
+    with_tailnet_address(installed, "100.102.112.110")
+    outcome = installed.launcher("start", "--json")
+    assert outcome.code == 1
+    body = outcome.json()
+    assert "100.102.112.110" in body["error"] and "not one of this computer's Tailscale addresses" in body["error"]
+    assert "tailscale ip" in body["next"]
+    assert not docker_calls(installed, "compose", "up") and tailscale_calls(installed) == [["ip"]]
 
 
 @pytest.mark.parametrize("address", ["192.168.1.5", "0.0.0.0", "8.8.8.8", "100.63.255.255", "100.128.0.1",
@@ -482,7 +523,7 @@ def test_an_address_off_the_tailnet_stops_start_saying_why(installed, address):
     body = outcome.json()
     assert address in body["error"] and "Tailscale" in body["error"] and "CDP has no password" in body["error"]
     assert "STEALTHBOX_TAILNET_ADDRESS" in body["next"]
-    assert not docker_calls(installed, "compose", "up")
+    assert not docker_calls(installed, "compose", "up") and tailscale_calls(installed) == []
 
 
 # ---------------------------------------------------------------- stops that need a person
@@ -523,11 +564,22 @@ def break_port_in_use(sandbox):
     sandbox.script(docker={"compose up": {"exit": 1, "stderr": "Bind for 127.0.0.1:8423 failed: port is already allocated"}})
 
 
-def break_tailnet_address_not_here(sandbox):
+def break_no_tailscale(sandbox):
     has_image(sandbox)
     sandbox.environment["STEALTHBOX_TAILNET_ADDRESS"] = "100.102.112.109"
-    sandbox.script(docker={"compose up": {"exit": 1, "stderr": "Error starting userland proxy: listen tcp4 "
-                                          "100.102.112.109:9222: bind: cannot assign requested address"}})
+    sandbox.remove_tool("tailscale")
+
+
+def break_tailscale_down(sandbox):
+    has_image(sandbox)
+    sandbox.environment["STEALTHBOX_TAILNET_ADDRESS"] = "100.102.112.109"
+    sandbox.script(tailscale={"ip": {"exit": 1, "stderr": "Tailscale is stopped."}})
+
+
+def break_tailscale_serve_refused(sandbox):
+    has_image(sandbox)
+    sandbox.environment["STEALTHBOX_TAILNET_ADDRESS"] = "100.102.112.109"
+    sandbox.script(tailscale={"serve": {"exit": 1, "stderr": "Access denied: serve config denied"}})
 
 
 def break_no_disk_space(sandbox):
@@ -548,7 +600,9 @@ NEEDS_STOPS = [
     ("podman", break_podman, 4, "user", "Podman"),
     ("windows containers", break_windows_containers, 4, "user", "Linux containers"),
     ("a port in use", break_port_in_use, 4, "user", "STEALTHBOX_API_PORT"),
-    ("tailnet address not here", break_tailnet_address_not_here, 4, "user", "tailscale up"),
+    ("no tailscale", break_no_tailscale, 4, "user", "tailscale.com/download"),
+    ("tailscale down", break_tailscale_down, 4, "user", "tailscale up"),
+    ("tailscale serve refused", break_tailscale_serve_refused, 4, "user", "--operator"),
     ("no disk space", break_no_disk_space, 4, "user", "disk space"),
     ("no disk space starting", break_no_disk_space_on_up, 4, "user", "disk space"),
 ]

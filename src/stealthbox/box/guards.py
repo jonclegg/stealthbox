@@ -1,6 +1,6 @@
 """Who may use the control server. It has no password: it is published on the host's
-127.0.0.1, and on the owner's Tailscale address when they set one (STEALTHBOX_TAILNET_ADDRESS,
-which only their own devices reach), and anyone who reaches CDP controls the browser and every
+127.0.0.1, and tailscale serve forwards the owner's Tailscale address to it when they set one
+(STEALTHBOX_TAILNET_ADDRESS), and anyone who reaches CDP controls the browser and every
 site it is signed in to. What these guards keep out is a web page in the owner's own browser:
 
 - Every request (GET and WebSocket too) must name this computer in its Host: a loopback name

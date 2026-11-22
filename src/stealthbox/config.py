@@ -245,9 +245,9 @@ class BoxConfig:
     cache_dir: Path = Path("/cache")         # the GeoIP database
     api_port: int = 8423
     container_timezone: str | None = None    # TZ: the container's clock; the browser's is GeoIP's
-    # This computer's Tailscale address, which compose also publishes CDP and the API on, so a
-    # bot on another of the owner's computers can drive the browser. The control server
-    # answers to it as to a loopback name. None: loopback only.
+    # This computer's Tailscale address, which tailscale serve forwards to CDP and the API on
+    # 127.0.0.1 (the launcher), so a bot on another of the owner's computers can drive the
+    # browser. The control server answers to it as to a loopback name. None: loopback only.
     tailnet_address: str | None = None
 
     # Where things are in the image

@@ -71,7 +71,7 @@ It gives you a private HTTPS link through a Cloudflare tunnel, with nothing to s
 
 For an address that stays the same and that only your own devices can reach, use [Tailscale](https://tailscale.com) instead. On the computer running Stealthbox, run `tailscale serve --bg 8423`, set `STEALTHBOX_URL=https://<computer>.<tailnet>.ts.net` in `~/.stealthbox2/app/box/.env`, and run `stealthbox start`. Every link Stealthbox sends then uses that address.
 
-Port 9222, which controls the browser without a password, never leaves your computer, unless you publish it on your own tailnet so a bot on another of your computers can drive the browser: set `STEALTHBOX_TAILNET_ADDRESS` in `~/.stealthbox2/app/box/.env` to this computer's address from `tailscale ip` and run `stealthbox start`. Ports 9222 and 8423 are then also on that address; nothing but a Tailscale address is accepted. Use it on a tailnet of your own (or limit the two ports with a Tailscale ACL): anyone who reaches port 9222 controls the browser.
+Port 9222, which controls the browser without a password, never leaves your computer, unless you open it to your own tailnet so a bot on another of your computers can drive the browser: set `STEALTHBOX_TAILNET_ADDRESS` in `~/.stealthbox2/app/box/.env` to one of this computer's addresses from `tailscale ip` and run `stealthbox start`. It has `tailscale serve` forward ports 9222 and 8423 on that address to the box (Docker itself still listens on 127.0.0.1 only), and `stealthbox stop` turns that off; empty the setting only after `stealthbox stop`. Use it on a tailnet of your own (or limit the two ports with a Tailscale ACL): anyone who reaches port 9222 controls the browser.
 
 ## Where things are
 

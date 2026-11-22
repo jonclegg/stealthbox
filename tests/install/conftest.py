@@ -23,7 +23,7 @@ REAL_TOOLS = ["sh", "awk", "sed", "grep", "cat", "tr", "date", "sleep", "mkdir",
               "cut", "head", "tail", "readlink", "dirname", "basename", "mktemp", "tar", "kill", "wc", "touch",
               "env", "sort", "uniq", "tee", "ls", "find", "stat", "gzip"]
 FAKED_TOOLS = ["docker", "curl", "uname", "id", "sudo", "sw_vers", "systemctl", "usermod", "setfacl", "brew", "open",
-               "apt-get", "dnf", "service"]
+               "apt-get", "dnf", "service", "tailscale"]
 # Set STEALTHBOX_TEST_SHELL=/bin/dash (a full path) to run the scripts under another POSIX shell.
 TEST_SHELL = os.environ.get("STEALTHBOX_TEST_SHELL", "").split()
 RELEASE = "v2.0.0"
