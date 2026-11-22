@@ -22,13 +22,13 @@ import aiohttp
 
 from stealthbox.box import cdp, input as native_input
 from stealthbox.box.browsers import Browser, Browsers, watched_screens
-from stealthbox.config import BoxConfig
 
 logger = logging.getLogger("stealthbox.box")
 
 
-async def wake(browser: Browser) -> None:
-    """A client uses the browser: note it, and unfreeze its tabs if it is resting."""
+async def wake(browser: Browser, xdotool_seconds: float) -> None:
+    """A client uses the browser: note it, and unfreeze its tabs if it is resting.
+    xdotool_seconds bounds restoring its windows (BoxConfig.input_grace_seconds)."""
     browser.last_active = time.monotonic()
     # Resting right now: wait for it, then undo it, so no command reaches a page as it freezes.
     if not browser.frozen and not browser.rest_lock.locked():
@@ -38,11 +38,11 @@ async def wake(browser: Browser) -> None:
             return
         targets, browser.frozen = browser.frozen, []
         await cdp.set_lifecycle_state(browser.port, targets, "active")
-        await show_windows(browser)
+        await show_windows(browser, xdotool_seconds)
     logger.info("Woke browser %s (%d tabs)", browser.key, len(targets))
 
 
-async def show_windows(browser: Browser) -> None:
+async def show_windows(browser: Browser, xdotool_seconds: float) -> None:
     """Minimize a browser's windows and restore them, the active one last. A page made
     active again after freezing still reads itself hidden, and is not drawn, until its
     window's visibility changes. Restoring through the window manager keeps a maximized
@@ -61,8 +61,7 @@ async def show_windows(browser: Browser) -> None:
     steps = [(0.0, ["windowminimize", window]) for window in windows] + [(0.3, [])]
     steps += [(0.0, ["windowactivate", window]) for window in order]
     try:
-        # 0.3 s of window commands; the box's grace for input bounds it.
-        await native_input.run_script(steps, display, BoxConfig.input_grace_seconds)
+        await native_input.run_script(steps, display, xdotool_seconds)
     except RuntimeError as error:
         # A window closed meanwhile; the rest were restored up to it.
         logger.warning("Restoring browser %s's windows: %s", browser.key, error)
@@ -76,7 +75,7 @@ async def rest_idle_browsers(browsers: Browsers) -> None:
         if not browser.running:
             continue
         if str(browser.display.rfb_socket) in watched:
-            await wake(browser)
+            await wake(browser, browsers.config.input_grace_seconds)
             continue
         if browser.frozen or browser.kept_awake or time.monotonic() - browser.last_active < rest_seconds:
             continue

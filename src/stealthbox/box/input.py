@@ -31,6 +31,7 @@ just reads it). The request takes as long as the hand does.
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import os
 import random
@@ -42,6 +43,8 @@ from stealthbox.agent.types import Cursor
 INPUT_ACTION_TYPES = {"click", "move", "hold", "drag", "type", "key", "wheel", "path", "down", "up", "sleep"}
 # What each action must carry, as numbers.
 NUMBERS = {"move": ("x", "y"), "hold": ("x", "y", "ms"), "drag": ("x", "y", "x2", "y2"), "sleep": ("ms",)}
+BUTTONS = (1, 2, 3)                     # left, middle, right
+WHEEL_DIRECTIONS = ("down", "up")
 # A pointer this close to a click's point is already there: the hand presses without a
 # reach (a double-click sent as two clicks; a reach adds 120 ms or more).
 ALREADY_THERE_PIXELS = 2.0
@@ -61,6 +64,8 @@ US_SHIFTED = dict(zip('~!@#$%^&*()_+{}|:"<>?', "`1234567890-=[]\\;',./"))
 
 Step = tuple[float, list[str]]   # (seconds to wait first, xdotool command)
 
+logger = logging.getLogger("stealthbox.box")
+
 
 class InputError(ValueError):
     """The request does not describe input the box can send."""
@@ -68,6 +73,10 @@ class InputError(ValueError):
 
 def is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def is_whole(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def check_actions(actions: object) -> list[dict]:
@@ -87,8 +96,20 @@ def check_actions(actions: object) -> list[dict]:
             raise InputError(f"steady is true or false: {action}")
         if kind == "path" and not (isinstance(action.get("points"), list) and all(
                 isinstance(point, list) and len(point) == 3 and all(is_number(value) for value in point)
-                for point in action["points"])):
-            raise InputError(f"path takes points [[x, y, ms], ...]: {action}")
+                and point[2] >= 0 for point in action["points"])):
+            raise InputError(f"path takes points [[x, y, ms], ...], ms 0 or more: {action}")
+        if "button" in action and not (is_whole(action["button"]) and action["button"] in BUTTONS):
+            raise InputError(f"button is one of {list(BUTTONS)}: {action}")
+        if kind == "wheel" and not (is_whole(action.get("clicks", 1)) and action.get("clicks", 1) >= 1
+                                    and action.get("direction", "down") in WHEEL_DIRECTIONS):
+            raise InputError(f"wheel takes clicks, a whole number of 1 or more, and direction "
+                             f"{' or '.join(WHEEL_DIRECTIONS)}: {action}")
+        if kind == "type" and not (isinstance(action.get("text"), str)
+                                   and (is_number(action.get("delay_ms")) and action["delay_ms"] > 0
+                                        if "delay_ms" in action else True)):
+            raise InputError(f"type takes text, and delay_ms above 0 if any: {action}")
+        if kind == "key" and not (isinstance(action.get("keys"), str) and action["keys"]):
+            raise InputError(f"key takes keys, an X key name or combination: {action}")
     return actions
 
 
@@ -100,11 +121,15 @@ class Limits:
     margin: float
     hold_ms: int
     seconds: float
+    wheel_clicks: int
+    path_points: int
+    text_characters: int
 
 
 def check_limits(actions: list[dict], limits: Limits) -> None:
     """Every point the caller names within the viewport and its margin, every hold within
-    the longest; checked actions only."""
+    the longest, and nothing that would build steps without end (a billion wheel notches
+    would fill the box's memory before check_duration saw them); checked actions only."""
     for action in actions:
         kind = action["type"]
         points = [point[:2] for point in action["points"]] if kind == "path" else [
@@ -116,6 +141,12 @@ def check_limits(actions: list[dict], limits: Limits) -> None:
                                  f"{limits.width:g}x{limits.height:g} viewport")
         if kind == "hold" and action["ms"] > limits.hold_ms:
             raise InputError(f"a hold is at most {limits.hold_ms} ms, not {action['ms']}")
+        if kind == "wheel" and action.get("clicks", 1) > limits.wheel_clicks:
+            raise InputError(f"a wheel turn is at most {limits.wheel_clicks} notches, not {action['clicks']}")
+        if kind == "path" and len(action["points"]) > limits.path_points:
+            raise InputError(f"a path is at most {limits.path_points} points, not {len(action['points'])}")
+        if kind == "type" and len(action["text"]) > limits.text_characters:
+            raise InputError(f"type takes at most {limits.text_characters} characters, not {len(action['text'])}")
 
 
 def check_duration(steps: list[Step], limits: Limits) -> None:
@@ -324,11 +355,32 @@ async def run_script(steps: list[Step], display: str, seconds: float) -> None:
     except BaseException as failure:
         process.kill()
         await process.wait()
+        await let_go(steps, display, seconds)
         if isinstance(failure, TimeoutError):
             raise RuntimeError(f"xdotool still ran after {seconds:g} s and was stopped") from failure
         raise
     if process.returncode != 0:
         raise RuntimeError(f"xdotool script failed: {stderr.decode().strip()}")
+
+
+def pressed_by(steps: list[Step]) -> list[list[str]]:
+    """Releases for every button and key the steps press: stopped anywhere, any of them may
+    still be down."""
+    buttons = dict.fromkeys(argv[1] for _, argv in steps if argv[:1] == ["mousedown"])
+    keys = dict.fromkeys(argv[2] for _, argv in steps if argv[:1] == ["keydown"])
+    return [["mouseup", button] for button in buttons] + [["keyup", "--", key] for key in keys]
+
+
+async def let_go(steps: list[Step], display: str, seconds: float) -> None:
+    """After xdotool was stopped mid-script, let go of what it may have held down: a button
+    or key left down stays down on the display for the next request (a drag that never
+    ends, every key typed shifted). A release that fails is logged: the stopped request
+    fails either way."""
+    releases = [(0.0, argv) for argv in pressed_by(steps)]
+    try:
+        await run_script(releases, display, seconds)
+    except RuntimeError as failure:
+        logger.error("Letting go of what a stopped xdotool held on %s failed: %s", display, failure)
 
 
 def pointer_from_shell(shell: str, origin: tuple[int, int], zoom: float) -> list[float]:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 import os
 import random
@@ -146,6 +147,13 @@ def test_a_drag_presses_at_its_start_and_lets_go_at_its_end():
     {"type": "move", "x": 1}, {"type": "click", "x": 1, "y": "2"}, {"type": "hold", "x": 1, "y": 2},
     {"type": "hold", "x": 1, "y": 2, "ms": -5}, {"type": "drag", "x": 1, "y": 2, "x2": 3},
     {"type": "move", "x": 1, "y": 2, "steady": "yes"}, {"type": "path", "points": [[1, 2]]},
+    {"type": "path", "points": "[[1, 2, 3]]"}, {"type": "path"},
+    {"type": "wheel", "clicks": "3"}, {"type": "wheel", "clicks": 2.5}, {"type": "wheel", "clicks": -1},
+    {"type": "wheel", "clicks": 0}, {"type": "wheel", "clicks": True}, {"type": "wheel", "direction": "left"},
+    {"type": "type", "text": 5}, {"type": "type"}, {"type": "type", "text": "a", "delay_ms": 0},
+    {"type": "type", "text": "a", "delay_ms": "fast"}, {"type": "key", "keys": 5}, {"type": "key", "keys": ""},
+    {"type": "click", "button": 0}, {"type": "click", "button": 4}, {"type": "down", "button": "1"},
+    {"type": "up", "button": 1.0}, {"type": "sleep", "ms": "1"}, {"type": "sleep"},
 ])
 def test_an_action_missing_what_it_needs_is_refused(action):
     with pytest.raises(InputError):
@@ -185,7 +193,8 @@ def test_typing_holds_each_key_and_shift_around_the_shifted_one():
         assert KEY_HOLD_SECONDS[0] <= held <= KEY_HOLD_SECONDS[1]
 
 
-LIMITS = Limits(width=1280, height=720, margin=400, hold_ms=30000, seconds=60)
+LIMITS = Limits(width=1280, height=720, margin=400, hold_ms=30000, seconds=60, wheel_clicks=200, path_points=5000,
+                text_characters=2000)
 
 
 @pytest.mark.parametrize("action", [
@@ -193,15 +202,20 @@ LIMITS = Limits(width=1280, height=720, margin=400, hold_ms=30000, seconds=60)
     {"type": "click", "x": 1281 + 400, "y": 10}, {"type": "move", "x": 10, "y": -401},
     {"type": "drag", "x": 10, "y": 10, "x2": 1e9, "y2": 10},
     {"type": "path", "points": [[10, 10, 0], [10, 720 + 401, 8]]},
+    {"type": "wheel", "clicks": 201}, {"type": "wheel", "clicks": 10 ** 9},
+    {"type": "path", "points": [[1, 1, 1]] * 5001}, {"type": "type", "text": "a" * 2001},
 ])
 def test_a_point_far_off_the_page_or_a_hold_too_long_is_refused(action):
+    """Refused before a single step is built: a million wheel notches would be two million
+    steps in the event loop, a billion would exhaust its memory."""
     with pytest.raises(InputError):
         check_limits([action], LIMITS)
 
 
 def test_points_within_the_margin_and_a_long_hold_pass():
     check_limits([{"type": "click", "x": -399, "y": 1119}, {"type": "hold", "x": 1, "y": 1, "ms": 30000},
-                  {"type": "path", "points": [[1680, -400, 0]]}], LIMITS)
+                  {"type": "path", "points": [[1680, -400, 0]] * 5000}, {"type": "wheel", "clicks": 200},
+                  {"type": "wheel"}, {"type": "type", "text": "a" * 2000}], LIMITS)
 
 
 def test_typing_with_no_pace_named_takes_the_typists():
@@ -309,20 +323,42 @@ def test_the_steps_become_one_script():
 
 @pytest.fixture
 def slow_xdotool(tmp_path, monkeypatch):
-    """An xdotool that reads its script and then hangs, as one driving a display for hours would."""
+    """An xdotool that keeps each script it is given and hangs on one that sleeps, as one
+    driving a display for hours would; the others (the release) finish at once."""
     tool = tmp_path / "xdotool"
-    tool.write_text("#!/bin/sh\ncat > /dev/null\necho $$ > \"$(dirname \"$0\")/pid\"\nexec sleep 30\n")
+    tool.write_text("#!/bin/sh\nhere=$(dirname \"$0\")\nn=$(ls \"$here\" | grep -c '^script')\n"
+                    "cat > \"$here/script$n\"\necho $$ > \"$here/pid$n\"\n"
+                    "if grep -q '^sleep' \"$here/script$n\"; then exec sleep 30; fi\n")
     tool.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
-    return tmp_path / "pid"
+    return tmp_path
 
 
-async def test_an_xdotool_run_past_its_time_is_stopped(slow_xdotool):
+PRESSES = [(0.0, ["mousemove", "1", "1"]), (0.0, ["mousedown", "1"]), (0.0, ["keydown", "--", "Shift_L"]),
+           (0.0, ["keydown", "--", "0x61"]), (5.0, []), (0.0, ["mouseup", "1"]), (0.0, ["keyup", "--", "0x61"])]
+
+
+def released(folder):
+    return (folder / "script1").read_text().splitlines()
+
+
+async def test_an_xdotool_run_past_its_time_is_stopped_and_lets_go_of_what_it_pressed(slow_xdotool):
     with pytest.raises(RuntimeError, match="stopped"):
-        await run_script([(0.0, ["mousemove", "1", "1"])], ":99", seconds=0.5)
-    pid = int(slow_xdotool.read_text())
+        await run_script(PRESSES, ":99", seconds=0.5)
     with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+        os.kill(int((slow_xdotool / "pid0").read_text()), 0)
+    # Whatever the cut-off script pressed is let go, so the next request starts with
+    # nothing held; what it never pressed is left alone.
+    assert sorted(released(slow_xdotool)) == ["keyup -- 0x61", "keyup -- Shift_L", "mouseup 1"]
+
+
+async def test_a_cancelled_request_stops_xdotool_and_lets_go_of_what_it_pressed(slow_xdotool):
+    running = asyncio.create_task(run_script(PRESSES, ":99", seconds=30))
+    await asyncio.sleep(0.5)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert sorted(released(slow_xdotool)) == ["keyup -- 0x61", "keyup -- Shift_L", "mouseup 1"]
 
 
 def test_the_pointer_is_answered_in_viewport_css_pixels():

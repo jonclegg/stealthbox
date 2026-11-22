@@ -133,7 +133,7 @@ async def proxy_devtools(request: web.Request, browser: Browser) -> web.WebSocke
     browsers.connect(browser)
     try:
         await cdp.proxy_socket(client, f"ws://127.0.0.1:{browser.port}/devtools/{request.match_info['path']}",
-                               lambda: resting.wake(browser))
+                               lambda: resting.wake(browser, browsers.config.input_grace_seconds))
     finally:
         browsers.disconnect(browser)
     return client
@@ -193,7 +193,7 @@ async def handle_awake(request: web.Request) -> web.Response:
             return error("the main browser is not running", 404)
     browser.kept_awake = awake
     # Let go, it rests rest_seconds from now, as after any other use.
-    await resting.wake(browser)
+    await resting.wake(browser, request.app[BROWSERS].config.input_grace_seconds)
     return web.json_response({"awake": awake})
 
 
@@ -208,7 +208,7 @@ async def handle_input(request: web.Request) -> web.Response:
     # The browser that has the tab, and so the display its input goes to.
     browser = await request.app[BROWSERS].browser_for_target(target)
     # A frozen page would take the input without drawing it.
-    await resting.wake(browser)
+    await resting.wake(browser, request.app[BROWSERS].config.input_grace_seconds)
     async with cdp.session(cdp.page_url(browser.port, target)) as session:
         await session.send("Page.bringToFront")
         window = await session.send("Browser.getWindowForTarget")
@@ -217,7 +217,8 @@ async def handle_input(request: web.Request) -> web.Response:
     viewport = geometry.viewport(window["bounds"], metrics, page["innerWidth"])
     config = request.app[BROWSERS].config
     limits = native_input.Limits(page["innerWidth"], page["innerHeight"], config.input_margin_pixels,
-                                 config.input_hold_max_ms, config.input_seconds)
+                                 config.input_hold_max_ms, config.input_seconds, config.input_wheel_clicks_max,
+                                 config.input_path_points_max, config.input_text_characters_max)
     native_input.check_limits(actions, limits)
     # A reach starts where the pointer really is, as the hand's last one left it.
     start = Cursor(*await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name))

@@ -264,13 +264,19 @@ class BoxConfig:
     restart_delay_seconds: float = 2.0
     geoip_refresh_seconds: float = 30 * 86400.0
     stop_seconds: float = 50.0               # inside compose's 60 s stop grace
-    # One /input request: points at most this many CSS px beyond the viewport, a hold at
-    # most this long, and all of it planned within input_seconds, or it is refused (400);
-    # xdotool still running input_grace_seconds after that is stopped. A caller that gave
-    # up cannot leave the display driven for hours.
+    # One /input request: points at most this many CSS px beyond the viewport, a hold, a
+    # wheel turn, a path and a text at most this long, and all of it planned within
+    # input_seconds, or it is refused (400) before a step is built; xdotool still running
+    # input_grace_seconds after that is stopped and what it held let go. A caller that
+    # gave up cannot leave the display driven for hours. input_seconds plus the grace stays
+    # under the pool's own wait for /input (browser_open_seconds, 180): about 1,100
+    # characters typed at the agent's pace.
     input_margin_pixels: float = 400.0
     input_hold_max_ms: int = 30000           # press-and-hold checks want 8-10 s
-    input_seconds: float = 60.0
+    input_wheel_clicks_max: int = 200        # the agent's longest scroll is a few dozen
+    input_path_points_max: int = 5000        # a 30 s hold drifts in ~400 points
+    input_text_characters_max: int = 2000
+    input_seconds: float = 150.0
     input_grace_seconds: float = 10.0
 
     @classmethod

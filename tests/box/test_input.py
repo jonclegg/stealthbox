@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 import statistics
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from box_support import in_page, main_status, send_input
 
-from stealthbox.box.input import KEY_HOLD_SECONDS
+from stealthbox.box.input import KEY_HOLD_SECONDS, run_script
 
 pytestmark = pytest.mark.box
 
@@ -61,6 +63,21 @@ def test_a_hold_presses_and_drifts_where_it_was_aimed(page):
     assert down["target"] == "target" and 1500 - SLACK_MS <= up["time"] - down["time"] <= 1500 + 200
     held = [event for event in recorded(page, "mousemove") if down["time"] < event["time"] < up["time"]]
     assert held and all(abs(event["x"] - x) <= 4 and abs(event["y"] - y) <= 4 for event in held)
+
+
+def test_input_cut_short_lets_go_of_what_it_pressed(page):
+    """xdotool stopped mid-script (past its time, or the request cancelled) would leave
+    its button and keys down on the display for the next request; they are let go."""
+    send_input(page, [{"type": "move", "x": 300, "y": 400}])
+    in_page(page, "recorded.length = 0")
+    pressed = [(0.0, ["mousedown", "1"]), (0.0, ["keydown", "--", "Shift_L"]), (5.0, []), (0.0, ["mouseup", "1"])]
+    # In a thread of its own: Patchright's sync API holds this thread's event loop.
+    with ThreadPoolExecutor(1) as thread, pytest.raises(RuntimeError, match="stopped"):
+        thread.submit(asyncio.run, run_script(pressed, main_status()["display"], seconds=0.5)).result()
+    page.wait_for_function("recorded.some((event) => event.type === 'keyup')")
+    assert [event["type"] for event in recorded(page, "mousedown") + recorded(page, "mouseup")] == [
+        "mousedown", "mouseup"]
+    assert [event["key"] for event in recorded(page, "keyup")] == ["Shift"]
 
 
 def test_typing_keeps_every_key_with_human_holds_and_overlaps(page):

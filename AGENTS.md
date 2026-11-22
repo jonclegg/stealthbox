@@ -38,6 +38,6 @@ Other host commands: `stealthbox start`, `stealthbox stop`, `stealthbox update` 
   - `wheel` `direction` `"down"` or `"up"`, `clicks` (1): wheel notches.
   - `path` `points` `[[x, y, ms], ...]`: exactly these points, each `ms` after the last; only for callers that make their own human paths.
   - `sleep` `ms`.
-  - One request is at most a minute of input, with points no more than 400 px outside the page's viewport; more is refused. A click where the pointer already is presses without moving (two clicks make a double-click).
+  - One request is at most two and a half minutes of input, 2000 characters typed, 200 wheel notches, 5000 path points, with points no more than 400 px outside the page's viewport; more is refused. Split longer typing into several requests. A click where the pointer already is presses without moving (two clicks make a double-click).
 - **Privacy.** Never ask the owner for a password, a key or a one-time code in chat, and never put one on a command line or print one. They type them on the links Stealthbox gives you. If one is pasted to you anyway, do not repeat it and tell the owner to change it. In the data folder (`~/.stealthbox2/data`) open only a task's `task.files_folder` and the smoke test's `results[].screenshot`; never read its other files.
 - **If something is wrong.** `stealthbox status --json`: `ready` false means run `stealthbox start`; `next` always says what to do.

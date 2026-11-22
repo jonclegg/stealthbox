@@ -25,7 +25,7 @@ def box_config(tmp_path):
     (tmp_path / "data").mkdir()
     return BoxConfig(data_dir=tmp_path / "data", run_dir=tmp_path / "run", browsers_dir=tmp_path / "browsers",
                      profile_dir=tmp_path / "profile", rest_seconds=0, unattended_seconds=0,
-                     rest_check_seconds=0.01, hang_check_seconds=3600)
+                     rest_check_seconds=0.01, hang_check_seconds=3600, input_grace_seconds=4.0)
 
 
 @pytest.fixture
@@ -137,7 +137,9 @@ async def test_cdp_frames_pass_through_unchanged(box):
 async def test_a_command_that_uses_the_browser_wakes_it_first(box, monkeypatch):
     woken = []
 
-    async def wake(browser):
+    async def wake(browser, xdotool_seconds):
+        # The box's own configured limit, not the class default.
+        assert xdotool_seconds == box.browsers.config.input_grace_seconds
         woken.append(browser.key)
 
     monkeypatch.setattr(resting, "wake", wake)
@@ -366,9 +368,12 @@ async def test_a_reach_moves_at_the_personas_mouse_rate(box, xdotool):
     ({"type": "hold", "x": 10, "y": 10, "ms": 3_600_000}, "hold"),
     ({"type": "click", "x": 50_000, "y": 10}, "viewport"),
     ({"type": "sleep", "ms": 3_600_000}, "seconds"),
+    ({"type": "wheel", "clicks": 10 ** 9}, "notches"),
+    ({"type": "wheel", "clicks": "3"}, "clicks"),
 ])
-async def test_input_beyond_the_limits_is_refused_before_anything_is_sent(box, xdotool, action, reason):
+async def test_input_beyond_the_limits_is_refused_before_anything_is_sent(box, xdotool, monkeypatch, action, reason):
     page_answers(box.main_chrome, MAXIMIZED, FLAT, 1920)
+    monkeypatch.setattr(native_input, "wheel_notches", lambda *_: pytest.fail("steps were built"))
     answer = await box.client.post("/input", json={"target": "AAAA1111", "actions": [action]})
     assert answer.status == 400 and reason in (await answer.json())["error"]
     assert xdotool.scripts == []
