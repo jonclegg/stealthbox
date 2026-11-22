@@ -20,6 +20,7 @@ Stealthbox 2: a clean rewrite. It runs beside an older Stealthbox (its container
 - A dialog a page opens while you have the browser, or while the task waits, is left for you; if it is still open when the agent takes the browser back it is cancelled, never answered OK, and the agent is told what it asked.
 - The agent opens only plainly written web addresses (a host of letters, digits, dots and hyphens, maybe a port): odd spellings such as a backslash, a percent-encoded or fullwidth host, or a user name before `@` are refused, so none can reach this computer.
 - The date the agent is told is the browser's own, whose timezone is the way out's, not the box's clock.
+- On a Linux host the API token (`~/.stealthbox2/data/api-token`) is yours, not root's, so a program of yours on that computer can call the task API with it (found 2026-11-22 running an owner's program on a Linux laptop). It is handed over at every start, so an install gets it on its next `stealthbox start`; nothing to do, no cost.
 - Driving the browser yourself: `examples/drive_it_yourself.py`, and the Patchright fixes run as `python3 ~/.stealthbox2/app/src/stealthbox/box/patchright_fixes.py`.
 
 **Operators.**
