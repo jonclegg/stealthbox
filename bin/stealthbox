@@ -361,23 +361,85 @@ host_kind_names() {
   awk '/^x-host-kinds:/ { inside = 1; next } inside && /^[^ #]/ { inside = 0 } inside && /^  [a-z]/ { sub(/:.*/, ""); sub(/^  /, ""); printf "%s ", $0 }' "$BOX_DIR/compose.yml"
 }
 
-# Compose loads box/compose.override.yml by itself. The Windows persona is no override.
+# ---------------------------------------------------------------- the tailnet address
+
+# Whether $1 is a Tailscale address: IPv4 in 100.64.0.0/10, or IPv6 in fd7a:115c:a1e0::/48
+# (lower case, no brackets, no zone).
+is_tailnet_address() {
+  case $1 in
+    *[!0-9.]*) ;;
+    *)
+      printf '%s\n' "$1" | awk -F. '
+        NF != 4 { exit 1 }
+        { for (i = 1; i <= 4; i++) if ($i !~ /^(0|[1-9][0-9]?[0-9]?)$/ || $i + 0 > 255) exit 1 }
+        { exit !($1 == 100 && $2 >= 64 && $2 <= 127) }'
+      return ;;
+  esac
+  printf '%s\n' "$1" | awk '
+    $0 !~ /^fd7a:115c:a1e0:/ || $0 ~ /[^0-9a-f:]/ || $0 ~ /:::/ { exit 1 }
+    {
+      halves = split($0, half, "::")
+      if (halves > 2) exit 1
+      groups = 0
+      for (h = 1; h <= halves; h++) {
+        if (half[h] == "") continue
+        count = split(half[h], group, ":")
+        for (g = 1; g <= count; g++) {
+          if (group[g] !~ /^[0-9a-f][0-9a-f]?[0-9a-f]?[0-9a-f]?$/) exit 1
+          groups++
+        }
+      }
+      exit !((halves == 2 && groups <= 7) || (halves == 1 && groups == 8))
+    }'
+}
+
+# The owner's Tailscale address for CDP and the API (STEALTHBOX_TAILNET_ADDRESS), or nothing.
+# CDP has no password, so an address anyone else could reach stops the start.
+tailnet_address() {
+  TAILNET_ADDRESS=$(setting STEALTHBOX_TAILNET_ADDRESS | tr 'A-F' 'a-f')
+  [ -z "$TAILNET_ADDRESS" ] || is_tailnet_address "$TAILNET_ADDRESS" || \
+    fail "STEALTHBOX_TAILNET_ADDRESS is $TAILNET_ADDRESS, which is not a Tailscale address (100.64.0.0/10 or fd7a:115c:a1e0::/48): CDP has no password, so it may only be reachable from the owner's tailnet" \
+      "Set STEALTHBOX_TAILNET_ADDRESS in $BOX_DIR/.env to this computer's address as tailscale ip prints it, or leave it empty, then run stealthbox start."
+}
+
+# The ports, under the service, that publish CDP and the API on the tailnet address as well
+# as on 127.0.0.1 (box/compose.yml); compose adds them to the file's own.
+tailnet_ports() {
+  # shellcheck disable=SC2016  # ${...} is for compose to read, from box/.env
+  for published in '${STEALTHBOX_CDP_PORT:-9222} 9222' '${STEALTHBOX_API_PORT:-8423} 8423'; do
+    printf '      - target: %s\n        host_ip: "%s"\n        published: "%s"\n        protocol: tcp\n' \
+      "${published#* }" "$TAILNET_ADDRESS" "${published% *}"
+  done
+}
+
+# ---------------------------------------------------------------- the override
+
+# Compose loads box/compose.override.yml by itself: the host kind's block, and the tailnet
+# ports when the owner set the address. The Windows persona with neither is no override.
 write_override() {
   kind=$1
   if ! block=$(host_kind_block "$kind"); then
     fail "STEALTHBOX_HOST_KIND is $kind, and box/compose.yml has no such host kind" \
       "Set it to one of: $(host_kind_names)in the environment or in $BOX_DIR/.env, then run stealthbox start."
   fi
+  tailnet_address
   override=$BOX_DIR/compose.override.yml
-  if [ -z "$block" ]; then
+  if [ -z "$block" ] && [ -z "$TAILNET_ADDRESS" ]; then
     rm -f "$override"
     return 0
   fi
   case $block in
     *./pci-devices:*) write_pci_devices ;;
   esac
+  if [ -n "$TAILNET_ADDRESS" ]; then
+    [ -n "$block" ] || block=$(printf 'services:\n  box:')
+    # Under the service's own line, so the ports join whatever else the kind sets there.
+    block=$(printf '%s\n' "$block" | PORTS="    ports:
+$(tailnet_ports)" awk '{ print } $0 == "  box:" { print ENVIRON["PORTS"] }')
+  fi
   {
     printf '# Written by stealthbox start for the host kind %s. Change the kind with STEALTHBOX_HOST_KIND.\n' "$kind"
+    [ -z "$TAILNET_ADDRESS" ] || printf '# CDP and the API also on the Tailscale address %s (STEALTHBOX_TAILNET_ADDRESS).\n' "$TAILNET_ADDRESS"
     printf '%s\n' "$block"
   } >"$override.tmp"
   mv "$override.tmp" "$override"
@@ -433,6 +495,11 @@ check_log_for_owner_problems() {
       api_port=$(setting STEALTHBOX_API_PORT)
       needs_user "port ${cdp_port:-9222} or ${api_port:-8423} is already in use by another program on this computer" \
         "Ask the owner to stop that program, or to agree to other ports: set STEALTHBOX_CDP_PORT=9333 and STEALTHBOX_API_PORT=8433 in $BOX_DIR/.env, then run stealthbox start." ;;
+    # Docker cannot listen on an address this computer does not have right now: Tailscale
+    # is down, or the address is another device's.
+    *"cannot assign requested address"*)
+      needs_user "this computer does not have the Tailscale address $(setting STEALTHBOX_TAILNET_ADDRESS) right now (STEALTHBOX_TAILNET_ADDRESS), so the box cannot listen on it" \
+        "Ask the owner to connect this computer to their tailnet (sudo tailscale up) and check the address with tailscale ip, or to empty STEALTHBOX_TAILNET_ADDRESS in $BOX_DIR/.env, then run stealthbox start." ;;
   esac
 }
 

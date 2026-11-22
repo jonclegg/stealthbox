@@ -313,6 +313,13 @@ function Start-Box {
     if (-not (Test-Path (Join-Path $script:BoxDirectory "compose.yml"))) {
         Stop-Failed "there is no $($script:BoxDirectory)\compose.yml" "Run the installer again."
     }
+    # Publishing CDP on a Tailscale address is the shell launcher's alone for now: refused
+    # here rather than started on 127.0.0.1 while the owner expects the tailnet to reach it.
+    $tailnet = Get-Setting "STEALTHBOX_TAILNET_ADDRESS"
+    if ($tailnet) {
+        Stop-Failed "STEALTHBOX_TAILNET_ADDRESS is $tailnet, and on Windows stealthbox start cannot publish the box on a Tailscale address yet" `
+            "Leave STEALTHBOX_TAILNET_ADDRESS empty in $($script:BoxDirectory)\.env, then run stealthbox start."
+    }
     # The Windows persona is no override file; one left by another host kind goes.
     Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $script:BoxDirectory "compose.override.yml")
     $dotenv = Join-Path $script:BoxDirectory ".env"

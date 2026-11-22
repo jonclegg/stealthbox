@@ -398,8 +398,13 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
 `examples/` and outside CDP clients depend on it:
 
 - CDP on 9222: `/json/*` and `/devtools/*`, byte for byte, with the socket address rewritten.
-  It answers only a request that names this computer (a loopback `Host`), as Chrome's own
-  CDP server does, and a POST or socket only from no page or the same loopback origin.
+  It answers only a request that names this computer (a loopback `Host`, or exactly the
+  owner's Tailscale address when `STEALTHBOX_TAILNET_ADDRESS` is set), as Chrome's own CDP
+  server does, and a POST or socket only from no page or the very origin it was sent to.
+  The socket addresses it hands out use the `Host` the caller used. Compose publishes 9222
+  and 8423 on 127.0.0.1, and on the tailnet address too when it is set (the launcher adds
+  those ports to `box/compose.override.yml`); `BoxConfig` and the launcher refuse any
+  other address, since CDP has no password.
 - `POST /input`: `{"target": "<tab id>", "actions": [...]}` with `move`, `path`, `down`,
   `up`, `click`, `wheel`, `type`, `key`, `sleep`, delivered as X11 events; answers with the
   real cursor position.

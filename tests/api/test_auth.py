@@ -322,6 +322,24 @@ async def test_a_post_from_another_website_is_refused_whatever_it_carries(api, b
     assert (await api.post("/v1/tasks/task-one/stop", headers=own)).status == 404
 
 
+async def test_a_bot_on_the_owners_tailnet_calls_with_the_token_and_another_website_still_cannot(api, bearer):
+    """With STEALTHBOX_TAILNET_ADDRESS set compose also publishes the API on this computer's
+    Tailscale address: a token call there works as on 127.0.0.1, and the Origin rule holds."""
+    tailnet = {"Host": "100.102.112.109:8423"}
+    assert (await api.get("/v1/status", headers={**bearer, **tailnet})).status == 200
+    assert (await api.get("/v1/status", headers=tailnet)).status == 401
+    for origin in ("https://evil.example", "http://127.0.0.1:8423", "http://100.102.112.109:8424"):
+        response = await api.post("/v1/tasks/task-one/stop", headers={**bearer, **tailnet, "Origin": origin})
+        assert response.status == 403 and (await response.json())["error"] == "this request came from another website"
+    own = {**bearer, **tailnet, "Origin": "http://100.102.112.109:8423"}
+    assert (await api.post("/v1/tasks/task-one/stop", headers=own)).status == 404
+
+
+async def test_the_key_page_does_not_open_on_the_tailnet_address(api):
+    """The model key is typed only on this computer or through the link's own address."""
+    assert not api.app[CONTEXT].may_open_key_page("100.102.112.109:8423")
+
+
 async def test_a_sign_in_form_from_another_website_is_refused(api):
     api.app[CONTEXT].password.set(PASSWORD)
     response = await try_password(api, PASSWORD, {"Origin": "https://evil.example"})

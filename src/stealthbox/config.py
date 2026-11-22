@@ -6,6 +6,7 @@ that cannot be read stops the program at startup with the name of the variable.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 from collections.abc import Mapping
@@ -244,6 +245,10 @@ class BoxConfig:
     cache_dir: Path = Path("/cache")         # the GeoIP database
     api_port: int = 8423
     container_timezone: str | None = None    # TZ: the container's clock; the browser's is GeoIP's
+    # This computer's Tailscale address, which compose also publishes CDP and the API on, so a
+    # bot on another of the owner's computers can drive the browser. The control server
+    # answers to it as to a loopback name. None: loopback only.
+    tailnet_address: str | None = None
 
     # Where things are in the image
     port: int = 9222
@@ -336,6 +341,25 @@ def _proxy(raw: str) -> str:
     return proxy
 
 
+# Tailscale's addresses: its shared IPv4 range and its IPv6 prefix. Only the owner's own
+# devices on their tailnet reach an address in them.
+TAILNET_NETWORKS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+
+
+def _tailnet_address(raw: str) -> str:
+    """A Tailscale address, as Python writes it. CDP has no password: published on any other
+    address, anyone who reached it would control the browser and every site it is signed in to."""
+    why = ("must be this computer's Tailscale address, in 100.64.0.0/10 or fd7a:115c:a1e0::/48 "
+           "(tailscale ip prints it): CDP has no password, so it may only be reachable from the owner's tailnet")
+    try:
+        address = ipaddress.ip_address(raw)
+    except ValueError:
+        raise ValueError(why) from None
+    if getattr(address, "scope_id", None) or not any(address in network for network in TAILNET_NETWORKS):
+        raise ValueError(why)
+    return str(address)
+
+
 def _not_negative_float(raw: str) -> float:
     value = float(raw)
     if value < 0:
@@ -359,4 +383,5 @@ _BOX_VARIABLES = {
     "cache_dir": ("STEALTHBOX_CACHE_DIR", Path),
     "api_port": ("STEALTHBOX_API_PORT", int),
     "container_timezone": ("TZ", str),
+    "tailnet_address": ("STEALTHBOX_TAILNET_ADDRESS", _tailnet_address),
 }

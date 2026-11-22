@@ -434,6 +434,56 @@ def test_an_unknown_kind_stops_and_lists_the_known_ones(installed):
         assert kind in body["next"]
 
 
+# ---------------------------------------------------------------- the tailnet address
+
+def tailnet_ports(address: str) -> list[dict]:
+    return [{"target": 9222, "host_ip": address, "published": "${STEALTHBOX_CDP_PORT:-9222}", "protocol": "tcp"},
+            {"target": 8423, "host_ip": address, "published": "${STEALTHBOX_API_PORT:-8423}", "protocol": "tcp"}]
+
+
+def with_tailnet_ports(block: dict | None, address: str) -> dict:
+    """The host kind's block with CDP and the API published on the tailnet address too."""
+    override = json.loads(json.dumps(block or {"services": {"box": {}}}))
+    override["services"]["box"]["ports"] = tailnet_ports(address)
+    return override
+
+
+def test_without_a_tailnet_address_nothing_but_loopback_is_published(installed):
+    has_image(installed)
+    installed.launcher("start", "--json")
+    assert "ports" not in written_override(installed)["services"]["box"]
+
+
+@pytest.mark.parametrize("kind", ["linux", "mac", "linux-gpu", "windows"])
+def test_a_tailnet_address_publishes_cdp_and_the_api_there_too_for_every_kind(installed, kind):
+    has_image(installed)
+    (installed.app / "box" / ".env").write_text("STEALTHBOX_TAILNET_ADDRESS=100.102.112.109  # this laptop\n")
+    outcome = installed.launcher("start", "--json", extra_environment={"STEALTHBOX_HOST_KIND": kind})
+    assert outcome.code == 0, outcome.stderr
+    assert written_override(installed) == with_tailnet_ports(compose_kinds()[kind], "100.102.112.109")
+
+
+def test_a_tailscale_ipv6_address_is_published_too(installed):
+    has_image(installed)
+    outcome = installed.launcher("start", "--json", extra_environment={"STEALTHBOX_TAILNET_ADDRESS": "FD7A:115C:A1E0::1:2"})
+    assert outcome.code == 0, outcome.stderr
+    assert written_override(installed) == with_tailnet_ports(compose_kinds()["linux"], "fd7a:115c:a1e0::1:2")
+
+
+@pytest.mark.parametrize("address", ["192.168.1.5", "0.0.0.0", "8.8.8.8", "100.63.255.255", "100.128.0.1",
+                                     "100.102.112.0109", "100.102.112", "100.102.112.109.5", "100.102.112.256",
+                                     "fd7a:115c:a1e1::1", "fd00::1", "fd7a:115c:a1e0::1::2", "fd7a:115c:a1e0:1:2:3:4:5:6",
+                                     "fd7a:115c:a1e0::1%eth0", "[fd7a:115c:a1e0::1]", "my-laptop", "::"])
+def test_an_address_off_the_tailnet_stops_start_saying_why(installed, address):
+    has_image(installed)
+    outcome = installed.launcher("start", "--json", extra_environment={"STEALTHBOX_TAILNET_ADDRESS": address})
+    assert outcome.code == 1
+    body = outcome.json()
+    assert address in body["error"] and "Tailscale" in body["error"] and "CDP has no password" in body["error"]
+    assert "STEALTHBOX_TAILNET_ADDRESS" in body["next"]
+    assert not docker_calls(installed, "compose", "up")
+
+
 # ---------------------------------------------------------------- stops that need a person
 
 def break_engine_missing(sandbox):
@@ -472,6 +522,13 @@ def break_port_in_use(sandbox):
     sandbox.script(docker={"compose up": {"exit": 1, "stderr": "Bind for 127.0.0.1:8423 failed: port is already allocated"}})
 
 
+def break_tailnet_address_not_here(sandbox):
+    has_image(sandbox)
+    sandbox.environment["STEALTHBOX_TAILNET_ADDRESS"] = "100.102.112.109"
+    sandbox.script(docker={"compose up": {"exit": 1, "stderr": "Error starting userland proxy: listen tcp4 "
+                                          "100.102.112.109:9222: bind: cannot assign requested address"}})
+
+
 def break_no_disk_space(sandbox):
     sandbox.script(docker={"pull": {"exit": 1, "stderr": "write /var/lib/docker/tmp/x: no space left on device"}})
 
@@ -490,6 +547,7 @@ NEEDS_STOPS = [
     ("podman", break_podman, 4, "user", "Podman"),
     ("windows containers", break_windows_containers, 4, "user", "Linux containers"),
     ("a port in use", break_port_in_use, 4, "user", "STEALTHBOX_API_PORT"),
+    ("tailnet address not here", break_tailnet_address_not_here, 4, "user", "tailscale up"),
     ("no disk space", break_no_disk_space, 4, "user", "disk space"),
     ("no disk space starting", break_no_disk_space_on_up, 4, "user", "disk space"),
 ]

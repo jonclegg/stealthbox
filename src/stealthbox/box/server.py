@@ -31,7 +31,7 @@ from stealthbox.box import cdp, egress as egress_module, geometry, input as nati
 from stealthbox.box.browsers import IMAGE_FONTS, RENDER_NODE, Browser, BrowserError, Browsers, Launcher
 from stealthbox.box.egress import Egress, EgressError
 from stealthbox.box.geoip import GeoIP
-from stealthbox.box.guards import host_is_loopback, origin_is_allowed
+from stealthbox.box.guards import host_names_this_computer, origin_is_allowed
 from stealthbox.box.persona import Catalogue, Host
 from stealthbox.config import BoxConfig
 from stealthbox.data import Data
@@ -50,12 +50,14 @@ def error(message: str, status: int) -> web.Response:
 
 @web.middleware
 async def guard_and_answer_errors(request: web.Request, handler):
-    """Nothing for a name but this computer's, no POST from a web page on another site
-    (guards.py), and every refusal as JSON."""
-    if not host_is_loopback(request.headers.get("Host")):
+    """Nothing for a name but this computer's (loopback, or its tailnet address when set), no
+    POST from a web page on another site (guards.py), and every refusal as JSON."""
+    tailnet_address = request.app[BROWSERS].config.tailnet_address
+    if not host_names_this_computer(request.headers.get("Host"), tailnet_address):
         logger.warning("Refused %s %s for Host %r", request.method, request.path, request.headers.get("Host"))
         return error("this server answers only to this computer's name", 403)
-    if request.method == "POST" and not origin_is_allowed(request.headers.get("Origin"), request.headers.get("Host")):
+    if request.method == "POST" and not origin_is_allowed(request.headers.get("Origin"), request.headers.get("Host"),
+                                                          tailnet_address=tailnet_address):
         return error("untrusted origin", 403)
     try:
         return await handler(request)
@@ -84,8 +86,9 @@ async def json_body(request: web.Request, required: bool) -> dict:
 
 
 def socket_base(request: web.Request, prefix: str) -> str:
-    """Where a client reaches the browser's sockets: the loopback name and port it used (the
-    guard lets nothing else in), so a client on the host gets the port published there."""
+    """Where a client reaches the browser's sockets: the name and port it used, loopback or the
+    tailnet address (the guard lets nothing else in), so a client on the host gets the port
+    published there and a bot on another of the owner's computers the tailnet address."""
     return f"ws://{request.headers['Host']}/{prefix}devtools/"
 
 
@@ -139,7 +142,8 @@ async def proxy_devtools(request: web.Request, browser: Browser) -> web.WebSocke
 
 
 def refuse_untrusted_socket(request: web.Request) -> web.Response | None:
-    if origin_is_allowed(request.headers.get("Origin"), request.headers.get("Host")):
+    if origin_is_allowed(request.headers.get("Origin"), request.headers.get("Host"),
+                         tailnet_address=request.app[BROWSERS].config.tailnet_address):
         return None
     logger.warning("Refused a CDP socket from Origin %r for Host %r", request.headers.get("Origin"),
                    request.headers.get("Host"))

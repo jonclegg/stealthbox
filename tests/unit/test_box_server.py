@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import aiohttp
@@ -115,6 +116,57 @@ async def test_a_socket_for_another_name_is_refused(box):
 async def test_this_computers_names_are_answered(box, host):
     answer = await box.client.get("/json/version", headers={"Host": host.format(port=box.client.port)})
     assert answer.status == 200
+
+
+TAILNET = "100.102.112.109"
+
+
+@pytest.fixture
+async def tailnet_box(aiohttp_client, box_config, fake_displays):
+    return await make_box(aiohttp_client, replace(box_config, tailnet_address=TAILNET))
+
+
+async def test_the_tailnet_address_is_refused_when_it_is_not_set(box):
+    answer = await box.client.get("/json/version", headers={"Host": f"{TAILNET}:9222"})
+    assert answer.status == 403
+
+
+async def test_the_tailnet_address_is_answered_when_it_is_set(tailnet_box):
+    answer = await tailnet_box.client.get("/json/version", headers={"Host": f"{TAILNET}:9222"})
+    # The socket address is the one the caller used, so a bot on another computer reaches it.
+    assert (await answer.json())["webSocketDebuggerUrl"] == f"ws://{TAILNET}:9222/devtools/browser/browser-guid"
+    answer = await tailnet_box.client.get("/json/list", headers={"Host": f"{TAILNET}:9222"})
+    assert [entry["webSocketDebuggerUrl"] for entry in await answer.json()] == [
+        f"ws://{TAILNET}:9222/devtools/page/AAAA1111"]
+    # This computer's own names still work.
+    assert (await tailnet_box.client.get("/json/version")).status == 200
+
+
+@pytest.mark.parametrize("host", ["100.102.112.110:9222", f"{TAILNET}.attacker.example:9222", "attacker.example:9222",
+                                  f"{TAILNET}.:9222"])
+async def test_with_a_tailnet_address_every_other_name_is_still_refused(tailnet_box, host):
+    answer = await tailnet_box.client.get("/json/list", headers={"Host": host})
+    assert answer.status == 403 and (await answer.json()) == {"error": "this server answers only to this computer's name"}
+
+
+async def test_a_socket_on_the_tailnet_address_needs_no_origin_or_its_very_own(tailnet_box):
+    for headers in ({"Host": f"{TAILNET}:9222"}, {"Host": f"{TAILNET}:9222", "Origin": f"http://{TAILNET}:9222"}):
+        async with tailnet_box.client.ws_connect("/devtools/page/AAAA1111", headers=headers) as socket:
+            await socket.send_str(json.dumps({"id": 1, "method": "Page.enable"}))
+            assert json.loads((await socket.receive()).data)["id"] == 1
+    for origin in ("http://attacker.example", "http://127.0.0.1:9222", f"http://{TAILNET}:9333"):
+        with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
+            await tailnet_box.client.ws_connect("/devtools/page/AAAA1111",
+                                                headers={"Host": f"{TAILNET}:9222", "Origin": origin})
+        assert refused.value.status == 403
+
+
+async def test_a_cross_site_post_to_the_tailnet_address_never_reaches_a_route(tailnet_box):
+    for origin in ("https://attacker.example", "null", "http://127.0.0.1:9222"):
+        answer = await tailnet_box.client.post("/sessions/s_one/open",
+                                               headers={"Host": f"{TAILNET}:9222", "Origin": origin})
+        assert answer.status == 403 and (await answer.json()) == {"error": "untrusted origin"}
+    assert [launch["key"] for launch in tailnet_box.launcher.launches] == [MAIN]
 
 
 async def test_the_main_browser_takes_no_parameters(box):
