@@ -9,10 +9,11 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
+from stealthbox.agent.types import SurfaceError
 from stealthbox.box.geometry import GeometryError
 from stealthbox.config import Config
 from stealthbox.pool import surface
-from stealthbox.pool.surface import ScreenSurface, crop, to_css_pixels
+from stealthbox.pool.surface import LAID_OUT, ScreenSurface, crop, flat, to_css_pixels
 
 
 def metrics(device_width, device_height, css_width, css_height, zoom=1):
@@ -80,7 +81,7 @@ class ShrunkWindow:
 
     def evaluate(self, expression):
         return {"document.visibilityState": "visible", "innerWidth": self.inner()[0],
-                "[innerWidth, innerHeight]": list(self.inner())}[expression]
+                "[innerWidth, innerHeight]": list(self.inner()), LAID_OUT: True}[expression]
 
     def send(self, method, params=None):
         if method == "Browser.setWindowBounds":
@@ -99,7 +100,13 @@ class ShrunkWindow:
 
 
 @pytest.fixture
-def grabbed(monkeypatch) -> list:
+def display() -> dict:
+    """What the fake display shows: a page's varied pixels, or one flat colour."""
+    return {"flat": None}
+
+
+@pytest.fixture
+def grabbed(monkeypatch, display) -> list:
     """The regions grabbed from the display, in order, among whatever else the test records."""
     grabbed = []
 
@@ -115,8 +122,9 @@ def grabbed(monkeypatch) -> list:
 
         def grab(self, region):
             grabbed.append(region)
-            return SimpleNamespace(size=(region["width"], region["height"]),
-                                   bgra=bytes(4 * region["width"] * region["height"]))
+            pixels = region["width"] * region["height"]
+            bgra = bytes(display["flat"]) * pixels if display["flat"] else bytes(range(256)) * (4 * pixels // 256 + 1)
+            return SimpleNamespace(size=(region["width"], region["height"]), bgra=bgra[:4 * pixels])
 
     monkeypatch.setattr(surface.mss, "MSS", Screen)
     return grabbed
@@ -162,3 +170,36 @@ def test_the_wait_for_a_restored_window_is_the_configs(grabbed):
     page = MinimizedWindow(grabbed)
     ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data", window_restore_seconds=(1.0, 1.0))).screenshot()
     assert grabbed[1] == 1000
+
+
+def test_only_an_image_of_essentially_one_colour_is_flat():
+    assert flat(Image.new("RGB", (1440, 688), (245, 244, 242)), 1.0)
+    page = Image.new("RGB", (1440, 688), (245, 244, 242))
+    page.paste((0, 0, 0), (600, 300, 840, 330))      # one line of text
+    assert not flat(page, 1.0)
+
+
+class BlankPage(ShrunkWindow):
+    """A maximized tab whose page lays out elements, or none."""
+
+    def __init__(self, laid_out: bool):
+        super().__init__()
+        self.maximized, self.laid_out = True, laid_out
+
+    def evaluate(self, expression):
+        return self.laid_out if expression == LAID_OUT else super().evaluate(expression)
+
+
+def test_a_flat_grab_of_a_page_with_elements_is_refused(grabbed, display):
+    # The window stayed a light grey on a Mac host while the page had laid out: six such
+    # screenshots went to the model as the page (22.11.2026). A new tab not drawn yet
+    # looked the same.
+    display["flat"] = (242, 244, 245, 255)
+    with pytest.raises(SurfaceError, match="flat colour"):
+        ScreenSurface(None, lambda: ":100", BlankPage(laid_out=True), Config(data_dir="/data")).screenshot()
+
+
+def test_a_flat_grab_of_an_empty_page_is_the_page(grabbed, display):
+    display["flat"] = (255, 255, 255, 255)
+    shot = ScreenSurface(None, lambda: ":100", BlankPage(laid_out=False), Config(data_dir="/data")).screenshot()
+    assert (shot.width, shot.height) == (1920, 968)

@@ -44,6 +44,9 @@ GEOLOCATION = {"latitude": 40.7143, "longitude": -74.006, "accuracy": 20000.0}
 # --disable-dev-shm-usage (the container's /dev/shm is 2 GB), the second copy of
 # --ignore-gpu-blocklist, and feature switches with an empty list.
 EMPTY_SWITCHES = ("--enable-features=", "--disable-features=", "--disable-blink-features=")
+# What the box adds on purpose: after SwiftShader's Vulkan, --disable-vulkan-surface (its
+# X11 swapchain left the window blank on the display, which Stealthbox 1 never read).
+ADDED_AFTER = {"--use-vulkan=swiftshader": "--disable-vulkan-surface"}
 
 
 def normalized(arguments: list[str]) -> list[str]:
@@ -56,6 +59,8 @@ def normalized(arguments: list[str]) -> list[str]:
                 continue
             seen_blocklist = True
         kept.append(argument)
+        if argument in ADDED_AFTER:
+            kept.append(ADDED_AFTER[argument])
     return kept
 
 

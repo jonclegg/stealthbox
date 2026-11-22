@@ -21,6 +21,7 @@ Stealthbox 2: a clean rewrite. It runs beside an older Stealthbox (its container
 - The agent opens only plainly written web addresses (a host of letters, digits, dots and hyphens, maybe a port): odd spellings such as a backslash, a percent-encoded or fullwidth host, or a user name before `@` are refused, so none can reach this computer.
 - The date the agent is told is the browser's own, whose timezone is the way out's, not the box's clock.
 - Driving the browser yourself: `examples/drive_it_yourself.py`, and the Patchright fixes run as `python3 ~/.stealthbox2/app/src/stealthbox/box/patchright_fixes.py`.
+- On a Mac host (and wherever the Mac or Windows persona runs without a GPU) the agent's screenshots and the console's live view show the browser: they were a flat grey, and the agent worked from page text alone. A screenshot of one flat colour of a page that has content is no longer handed to the agent as the page; it is retried, and the run ends if it stays that way. Nothing to do; it costs nothing.
 
 **Operators.**
 - Install: `curl -fsSL https://raw.githubusercontent.com/jonclegg/stealthbox/main/install.sh | sh` (macOS, Linux) or `install.ps1` (Windows). Without a container engine the installer changes nothing and exits 3 until `STEALTHBOX_INSTALL_DOCKER=yes` is set.

@@ -20,7 +20,7 @@ import mss
 import mss.exception
 from patchright.sync_api import Error as PlaywrightError
 from patchright.sync_api import Page
-from PIL import Image
+from PIL import Image, ImageStat
 
 from stealthbox.agent.page import cdp, target_id
 from stealthbox.agent.types import Cursor, Screenshot, Surface, SurfaceError
@@ -29,6 +29,9 @@ from stealthbox.config import Config
 from stealthbox.pool.box import Box, BoxError
 
 JPEG_QUALITY = 85
+# Whether the page lays out anything: one flat colour is then a window not drawing (or not
+# drawn yet). Element boxes, not innerText: the new tab page's content is in shadow roots.
+LAID_OUT = "!!document.body && [...document.body.children].some(element => element.getClientRects().length > 0)"
 
 
 class TabSurface(Surface, Protocol):
@@ -66,6 +69,11 @@ def to_css_pixels(image: Image.Image, size: tuple[int, int]) -> Image.Image:
     return image.reduce(factor) if whole else image.resize(size, Image.LANCZOS)
 
 
+def flat(image: Image.Image, most_stddev: float) -> bool:
+    """Whether the image is essentially one colour: no channel varies more than most_stddev."""
+    return max(ImageStat.Stat(image).stddev) <= most_stddev
+
+
 class ScreenSurface:
     def __init__(self, box: Box, display: Callable[[], str], page: Page, config: Config):
         self.box = box
@@ -98,9 +106,25 @@ class ScreenSurface:
         except mss.exception.ScreenShotError as error:  # the region is off the X screen; the loop retries
             raise SurfaceError(f"the display could not be read at {region}: {error}") from error
         image = to_css_pixels(Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), size)
+        if flat(image, self.config.flat_screenshot_stddev):
+            self._refuse_flat(image, region)
         out = io.BytesIO()
         image.save(out, "JPEG", quality=JPEG_QUALITY)
         return Screenshot(jpeg=out.getvalue(), width=image.width, height=image.height)
+
+    def _refuse_flat(self, image: Image.Image, region: dict) -> None:
+        """A grab of one flat colour where the page lays out elements is not the page: the
+        window is not drawing on the display (SwiftShader's Vulkan swapchain left it a light
+        grey, and the model was handed six of those as the page, 22.11.2026), or has not
+        drawn yet (a task browser's first new tab). An empty page is one flat colour and is
+        let through."""
+        try:
+            laid_out = self.page.evaluate(LAID_OUT)
+        except PlaywrightError as error:
+            raise SurfaceError(f"the window could not be read: {str(error).splitlines()[0][:200]}") from error
+        if laid_out:
+            raise SurfaceError(f"the display shows one flat colour {image.getpixel((0, 0))} at {region} "
+                               "where the page lays out elements: the window is not drawing")
 
     def send(self, actions: list[dict]) -> Cursor:
         try:

@@ -63,11 +63,13 @@ def test_chromes_arguments_equal_the_old_launch_chains(entry):
 @pytest.mark.parametrize("entry", CASES[:3] + CASES[-3:], ids=case_id)
 def test_the_arguments_differ_from_the_old_ones_only_where_meant(entry):
     """Left out on purpose: --disable-dev-shm-usage (the box's /dev/shm is 2 GB), the
-    second --ignore-gpu-blocklist and feature switches with an empty list."""
+    second --ignore-gpu-blocklist and feature switches with an empty list. Added on
+    purpose: --disable-vulkan-surface after SwiftShader's Vulkan."""
     old = entry["old_chrome_arguments"]
     dropped = list(old)
     for argument in entry["chrome_arguments"]:
-        dropped.remove(argument)
+        if argument != "--disable-vulkan-surface":
+            dropped.remove(argument)
     assert set(dropped) <= {"--disable-dev-shm-usage", "--ignore-gpu-blocklist", "--enable-features=",
                             "--disable-features=", "--disable-blink-features="}
 
@@ -158,6 +160,16 @@ def test_languages_follow_the_locale(locale, languages):
 ])
 def test_how_each_persona_draws(platform, machine, gpu, rendering):
     assert rendering_for(platform, Host(machine, gpu, frozenset())) == rendering
+
+
+@pytest.mark.parametrize("entry", CASES, ids=case_id)
+def test_a_window_composited_on_swiftshader_vulkan_is_copied_to_the_display(entry):
+    """SwiftShader's X11 swapchain left the window a flat grey on the display (the macOS
+    persona on an arm64 Mac host): screenshots of the display and the live view were
+    blank. Every core compositing on SwiftShader's Vulkan presents without VkSurface."""
+    persona, launch = made(entry)
+    arguments = chrome.arguments(persona, entry["case"]["platform"], launch)
+    assert ("--disable-vulkan-surface" in arguments) == ("--use-vulkan=swiftshader" in arguments)
 
 
 def test_the_intel_llvmpipe_must_be_in_the_image(tmp_path):
