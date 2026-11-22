@@ -366,7 +366,10 @@ host_kind_names() {
 # Whether $1 is a Tailscale address: IPv4 in 100.64.0.0/10, or IPv6 in fd7a:115c:a1e0::/48
 # (lower case, no brackets, no zone).
 is_tailnet_address() {
+  # One line only: awk reads the first, and the value goes into the override as it is.
   case $1 in
+    *"
+"*) return 1 ;;
     *[!0-9.]*) ;;
     *)
       printf '%s\n' "$1" | awk -F. '

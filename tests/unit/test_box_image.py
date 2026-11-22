@@ -71,6 +71,9 @@ def test_only_loopback_ports_are_published():
     assert SERVICE["environment"]["STEALTHBOX_API_PORT"] == "8423"
     # The API's links name the port as published, which the owner may have moved.
     assert SERVICE["environment"]["STEALTHBOX_HOST_API_PORT"] == "${STEALTHBOX_API_PORT:-8423}"
+    # The tailnet ports are the launcher's override; the box is told the same address, read
+    # as the launcher reads it, so the guard trusts the address the ports are on.
+    assert SERVICE["environment"]["STEALTHBOX_TAILNET_ADDRESS"] == "${STEALTHBOX_TAILNET_ADDRESS:-}"
 
 
 def test_it_runs_beside_an_older_stealthbox():

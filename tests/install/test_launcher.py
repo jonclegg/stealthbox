@@ -473,7 +473,8 @@ def test_a_tailscale_ipv6_address_is_published_too(installed):
 @pytest.mark.parametrize("address", ["192.168.1.5", "0.0.0.0", "8.8.8.8", "100.63.255.255", "100.128.0.1",
                                      "100.102.112.0109", "100.102.112", "100.102.112.109.5", "100.102.112.256",
                                      "fd7a:115c:a1e1::1", "fd00::1", "fd7a:115c:a1e0::1::2", "fd7a:115c:a1e0:1:2:3:4:5:6",
-                                     "fd7a:115c:a1e0::1%eth0", "[fd7a:115c:a1e0::1]", "my-laptop", "::"])
+                                     "fd7a:115c:a1e0::1%eth0", "[fd7a:115c:a1e0::1]", "my-laptop", "::",
+                                     "fd7a:115c:a1e0::1\n0.0.0.0", "100.102.112.109\n0.0.0.0"])
 def test_an_address_off_the_tailnet_stops_start_saying_why(installed, address):
     has_image(installed)
     outcome = installed.launcher("start", "--json", extra_environment={"STEALTHBOX_TAILNET_ADDRESS": address})

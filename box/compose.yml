@@ -44,6 +44,9 @@ services:
       STEALTHBOX_API_PORT: "8423"
       # The API's port on this computer, so the links it hands out open here.
       STEALTHBOX_HOST_API_PORT: ${STEALTHBOX_API_PORT:-8423}
+      # Read as the launcher reads it (the environment, then .env), so the control server
+      # answers to the very address the ports are published on.
+      STEALTHBOX_TAILNET_ADDRESS: ${STEALTHBOX_TAILNET_ADDRESS:-}
       # The container's clock. The browser's timezone and locale are its exit IP's (GeoIP).
       TZ: ${TZ:-America/Chicago}
     ports:
