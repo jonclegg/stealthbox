@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import statistics
 
 import pytest
@@ -15,8 +16,10 @@ pytestmark = pytest.mark.box
 SLACK_MS = 15
 # xdotool 3.20160805 waits its default --delay after every keydown and keyup it sends, in a
 # `xdotool -` script too (measured: commands 0 ms apart arrived 13 ms apart). Stealthbox 1
-# sent the same commands, so this is what sites have always seen.
-COMMAND_DELAY_MS = (12, 14)
+# sent the same commands, so this is what sites have always seen. The 12 ms sleep
+# overshoots by the host's timer: 12-14 ms on Linux x86, 15.9 ms on Docker Desktop on an
+# Apple Silicon Mac (400 key commands in 6370 ms on an idle box, 2026-11-22).
+COMMAND_DELAY_MS = (12, 17)
 
 
 def recorded(page, kind):
@@ -36,11 +39,16 @@ def test_a_click_lands_on_its_element_held_like_a_finger(page):
     assert down["trusted"] and up["trusted"] and recorded(page, "click")[-1]["target"] == "target"
     assert abs(down["x"] - x) <= 1 and abs(down["y"] - y) <= 1
     assert 60 - SLACK_MS <= up["time"] - down["time"] <= 140 + SLACK_MS
-    # It reached the target from (20, 20) as a hand does, not in one jump, and pressed after arriving.
+    # It reached the target from (20, 20) as a hand does, not in one jump, and pressed after
+    # arriving. No fixed cap on a single step: at a Mac's 16.7 ms reports the agent's
+    # measured reach moves 50 px and more between reports at its fastest, and Chrome
+    # merges reports that land in one frame (measured: 107 px between two mousemoves on
+    # a 305 px reach). A jump would be the whole reach in one.
     moves = [event for event in recorded(page, "mousemove") if event["time"] < down["time"]]
     assert len(moves) > 10 and all(event["trusted"] for event in moves)
-    assert max(abs(later["x"] - earlier["x"]) + abs(later["y"] - earlier["y"])
-               for earlier, later in zip(moves, moves[1:])) < 100
+    reach = math.dist((20, 20), (x, y))
+    assert max(math.dist((earlier["x"], earlier["y"]), (later["x"], later["y"]))
+               for earlier, later in zip(moves, moves[1:])) < 0.5 * reach
     assert down["time"] - moves[-1]["time"] >= 80 - SLACK_MS
 
 

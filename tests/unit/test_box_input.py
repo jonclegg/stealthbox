@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import random
 import statistics
 
@@ -12,8 +13,8 @@ from stealthbox.agent import input as human
 from stealthbox.agent.types import Cursor
 from stealthbox.box import geometry
 from stealthbox.box.input import (
-    BUTTON_HOLD_SECONDS, KEY_HOLD_SECONDS, InputError, by_hand, check_actions, pointer_from_shell, script, typing,
-    wheel_notches, xdotool_steps,
+    BUTTON_HOLD_SECONDS, KEY_HOLD_SECONDS, InputError, Limits, by_hand, check_actions, check_limits,
+    pointer_from_shell, run_script, script, typing, wheel_notches, xdotool_steps,
 )
 
 ORIGIN = (0, 0)
@@ -97,6 +98,18 @@ def test_a_steady_click_has_no_corrections():
         assert all(ms < 30 for _x, _y, ms in points), "no near-stop before a correction"
 
 
+def test_a_click_where_the_pointer_already_is_presses_without_a_reach():
+    """A double-click sent as two clicks at one point: the second presses where the hand
+    already is, after a person's moment, with no reach (a reach adds 120 ms or more)."""
+    random.seed(13)
+    for start in (Cursor(500, 300), Cursor(501.5, 299)):
+        actions = by_hand(check_actions([{"type": "click", "x": 500, "y": 300}]), start, "Win32")
+        assert [action["type"] for action in actions] == ["sleep", "click"]
+        assert human.CLICK_SETTLE_MS[0] <= actions[0]["ms"] <= human.CLICK_SETTLE_MS[1]
+    assert by_hand([{"type": "move", "x": 500, "y": 300}], Cursor(500, 301), "Win32") == []
+    assert len(by_hand([{"type": "click", "x": 500, "y": 300}], Cursor(504, 300), "Win32")) == 3
+
+
 def test_a_path_is_passed_through_untouched():
     path = {"type": "path", "points": [[10, 20, 0], [15.4, 22.6, 16], [400, 300, 1]]}
     assert by_hand([path], Cursor(0, 0), "Win32") == [path]
@@ -170,6 +183,25 @@ def test_typing_holds_each_key_and_shift_around_the_shifted_one():
     for key in ("0x2d", "0x61", "Return"):
         held = times[("keyup", "--", key)] - times[("keydown", "--", key)]
         assert KEY_HOLD_SECONDS[0] <= held <= KEY_HOLD_SECONDS[1]
+
+
+LIMITS = Limits(width=1280, height=720, margin=400, hold_ms=30000, seconds=60)
+
+
+@pytest.mark.parametrize("action", [
+    {"type": "hold", "x": 10, "y": 10, "ms": 30001},
+    {"type": "click", "x": 1281 + 400, "y": 10}, {"type": "move", "x": 10, "y": -401},
+    {"type": "drag", "x": 10, "y": 10, "x2": 1e9, "y2": 10},
+    {"type": "path", "points": [[10, 10, 0], [10, 720 + 401, 8]]},
+])
+def test_a_point_far_off_the_page_or_a_hold_too_long_is_refused(action):
+    with pytest.raises(InputError):
+        check_limits([action], LIMITS)
+
+
+def test_points_within_the_margin_and_a_long_hold_pass():
+    check_limits([{"type": "click", "x": -399, "y": 1119}, {"type": "hold", "x": 1, "y": 1, "ms": 30000},
+                  {"type": "path", "points": [[1680, -400, 0]]}], LIMITS)
 
 
 def test_typing_with_no_pace_named_takes_the_typists():
@@ -273,6 +305,24 @@ def test_the_steps_become_one_script():
     assert script([]) == ""
     with pytest.raises(InputError):
         script([(0.0, ["type", "--", "a b"])])
+
+
+@pytest.fixture
+def slow_xdotool(tmp_path, monkeypatch):
+    """An xdotool that reads its script and then hangs, as one driving a display for hours would."""
+    tool = tmp_path / "xdotool"
+    tool.write_text("#!/bin/sh\ncat > /dev/null\necho $$ > \"$(dirname \"$0\")/pid\"\nexec sleep 30\n")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    return tmp_path / "pid"
+
+
+async def test_an_xdotool_run_past_its_time_is_stopped(slow_xdotool):
+    with pytest.raises(RuntimeError, match="stopped"):
+        await run_script([(0.0, ["mousemove", "1", "1"])], ":99", seconds=0.5)
+    pid = int(slow_xdotool.read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
 
 
 def test_the_pointer_is_answered_in_viewport_css_pixels():

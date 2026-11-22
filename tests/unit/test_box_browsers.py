@@ -289,7 +289,8 @@ class TestResting:
             assert display == ":100"
             return {"search": "11\n22\n33\n", "getactivewindow": "22\n"}[argv[0]]
 
-        async def script(steps, display):
+        async def script(steps, display, seconds):
+            assert seconds > 0
             scripts.append(steps)
 
         monkeypatch.setattr(resting.native_input, "run_xdotool", xdotool)

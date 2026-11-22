@@ -408,7 +408,11 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
   stroke). `type` (`delay_ms`, the agent's typist's pace by default), `key`, `wheel`
   (`clicks` of the persona's notch), `down`, `up` and `sleep` as named. `path` (`points`
   `[[x, y, ms], ...]`) is sent exactly as given, for callers that make their own human
-  paths; it is the only way to place the pointer exactly.
+  paths; it is the only way to place the pointer exactly. A click or move within 2 px of
+  the pointer does not reach. Refused with 400 before anything is sent: a point more than
+  `input_margin_pixels` outside the viewport, a hold over `input_hold_max_ms`, a request
+  planned over `input_seconds`; xdotool still running `input_grace_seconds` later is
+  stopped (BoxConfig).
 - `POST /sessions/{key}/open`, `/close`, `/awake`: a task's browser on its own display. The
   open answer names the display's RFB server as `rfb_socket`, a unix socket in a folder only
   root may enter (`/run/stealthbox/screens`): it has no password, so it listens on no TCP

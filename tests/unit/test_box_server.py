@@ -309,7 +309,8 @@ def page_answers(chrome, bounds, metrics, inner_width, platform="Win32"):
         "Page.getLayoutMetrics": metrics,
         "Page.getFrameTree": {"frameTree": {"frame": {"id": "FRAME"}}},
         "Page.createIsolatedWorld": {"executionContextId": 9},
-        "Runtime.evaluate": lambda params: {"result": {"value": {"innerWidth": inner_width, "platform": platform}}}
+        "Runtime.evaluate": lambda params: {"result": {"value": {
+            "innerWidth": inner_width, "innerHeight": 907, "platform": platform}}}
         if params.get("contextId") == 9 else RuntimeError("read in the page's own world"),
     })
 
@@ -323,7 +324,7 @@ FLAT = {"visualViewport": {"clientWidth": 1920, "clientHeight": 907, "scale": 1,
 def xdotool(monkeypatch):
     sent = SimpleNamespace(scripts=[], displays=[])
 
-    async def run_script(steps, display):
+    async def run_script(steps, display, seconds):
         sent.scripts.append(steps)
         sent.displays.append(display)
 
@@ -359,6 +360,18 @@ async def test_a_reach_moves_at_the_personas_mouse_rate(box, xdotool):
     await box.client.post("/input", json={"target": "AAAA1111", "actions": [{"type": "move", "x": 700, "y": 500}]})
     gaps = [delay for delay, argv in xdotool.scripts[0] if argv[0] == "mousemove"]
     assert statistics.median(gaps) == pytest.approx(0.0167, abs=0.0003)
+
+
+@pytest.mark.parametrize("action, reason", [
+    ({"type": "hold", "x": 10, "y": 10, "ms": 3_600_000}, "hold"),
+    ({"type": "click", "x": 50_000, "y": 10}, "viewport"),
+    ({"type": "sleep", "ms": 3_600_000}, "seconds"),
+])
+async def test_input_beyond_the_limits_is_refused_before_anything_is_sent(box, xdotool, action, reason):
+    page_answers(box.main_chrome, MAXIMIZED, FLAT, 1920)
+    answer = await box.client.post("/input", json={"target": "AAAA1111", "actions": [action]})
+    assert answer.status == 400 and reason in (await answer.json())["error"]
+    assert xdotool.scripts == []
 
 
 async def test_no_actions_just_reads_the_cursor(box, xdotool):

@@ -34,6 +34,7 @@ import asyncio
 import math
 import os
 import random
+from dataclasses import dataclass
 
 from stealthbox.agent import input as human
 from stealthbox.agent.types import Cursor
@@ -41,6 +42,9 @@ from stealthbox.agent.types import Cursor
 INPUT_ACTION_TYPES = {"click", "move", "hold", "drag", "type", "key", "wheel", "path", "down", "up", "sleep"}
 # What each action must carry, as numbers.
 NUMBERS = {"move": ("x", "y"), "hold": ("x", "y", "ms"), "drag": ("x", "y", "x2", "y2"), "sleep": ("ms",)}
+# A pointer this close to a click's point is already there: the hand presses without a
+# reach (a double-click sent as two clicks; a reach adds 120 ms or more).
+ALREADY_THERE_PIXELS = 2.0
 # How long a hand holds a mouse button or a key down, in seconds. xdotool's own click,
 # key and type press and release in the same instant (measured on a page: 1 ms from
 # mousedown to mouseup, 0-11 ms from keydown to keyup), which no person does, and a
@@ -88,6 +92,38 @@ def check_actions(actions: object) -> list[dict]:
     return actions
 
 
+@dataclass(frozen=True)
+class Limits:
+    """What one request may do (BoxConfig's input_*), on a viewport of width x height CSS px."""
+    width: float
+    height: float
+    margin: float
+    hold_ms: int
+    seconds: float
+
+
+def check_limits(actions: list[dict], limits: Limits) -> None:
+    """Every point the caller names within the viewport and its margin, every hold within
+    the longest; checked actions only."""
+    for action in actions:
+        kind = action["type"]
+        points = [point[:2] for point in action["points"]] if kind == "path" else [
+            (action[x], action[y]) for x, y in (("x", "y"), ("x2", "y2")) if x in action]
+        for x, y in points:
+            if not (-limits.margin <= x <= limits.width + limits.margin
+                    and -limits.margin <= y <= limits.height + limits.margin):
+                raise InputError(f"{kind} at ({x}, {y}) is more than {limits.margin:g} px outside the "
+                                 f"{limits.width:g}x{limits.height:g} viewport")
+        if kind == "hold" and action["ms"] > limits.hold_ms:
+            raise InputError(f"a hold is at most {limits.hold_ms} ms, not {action['ms']}")
+
+
+def check_duration(steps: list[Step], limits: Limits) -> None:
+    planned = sum(delay for delay, _ in steps)
+    if planned > limits.seconds:
+        raise InputError(f"the input would take {planned:.1f} s; one request is at most {limits.seconds:g} seconds")
+
+
 def by_hand(actions: list[dict], start: Cursor, platform: str) -> list[dict]:
     """The actions with every move to a point made as a hand makes it (agent/input.py, the
     agent's own), from where the pointer is, at platform's (navigator.platform) mouse
@@ -97,11 +133,16 @@ def by_hand(actions: list[dict], start: Cursor, platform: str) -> list[dict]:
     for action in actions:
         kind = action["type"]
         steady = action.get("steady", False)
+        there = kind in ("click", "move") and "x" in action and \
+            math.dist((cursor.x, cursor.y), (action["x"], action["y"])) <= ALREADY_THERE_PIXELS
         if kind == "click" and "x" in action:
-            reached = human.click(cursor, action["x"], action["y"], platform, steady_hand=steady)
+            if there:
+                reached = [human.sleep(human.CLICK_SETTLE_MS), {"type": "click"}]
+            else:
+                reached = human.click(cursor, action["x"], action["y"], platform, steady_hand=steady)
             reached[-1]["button"] = action.get("button", 1)
         elif kind == "move":
-            reached = human.move(cursor, action["x"], action["y"], platform, steady_hand=steady)
+            reached = [] if there else human.move(cursor, action["x"], action["y"], platform, steady_hand=steady)
         elif kind == "hold":
             reached = human.hold(cursor, action["x"], action["y"], action["ms"], platform)
         elif kind == "drag":
@@ -264,19 +305,28 @@ async def run_xdotool(argv: list[str], display: str) -> str:
     return stdout.decode()
 
 
-async def run_script(steps: list[Step], display: str) -> None:
-    """Run the steps as one xdotool process, sleeping between commands as told. A process
-    per command waited on each start, 10-30 ms idle and far more on a busy machine
-    (measured: a key meant to be held 50-120 ms held 850 ms, long enough for X to
-    auto-repeat it, while another container used three of four cores), and paths meant
-    to sample every 6-12 ms ran at the pace of process starts."""
+async def run_script(steps: list[Step], display: str, seconds: float) -> None:
+    """Run the steps as one xdotool process, sleeping between commands as told, stopped
+    (and the request failed) if it still runs after `seconds`, or if the request is
+    cancelled. A process per command waited on each start, 10-30 ms idle and far more on
+    a busy machine (measured: a key meant to be held 50-120 ms held 850 ms, long enough
+    for X to auto-repeat it, while another container used three of four cores), and paths
+    meant to sample every 6-12 ms ran at the pace of process starts."""
     text = script(steps)
     if not text:
         return
     process = await asyncio.create_subprocess_exec(
         "xdotool", "-", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE, env={**os.environ, "DISPLAY": display})
-    _, stderr = await process.communicate(text.encode())
+    try:
+        async with asyncio.timeout(seconds):
+            _, stderr = await process.communicate(text.encode())
+    except BaseException as failure:
+        process.kill()
+        await process.wait()
+        if isinstance(failure, TimeoutError):
+            raise RuntimeError(f"xdotool still ran after {seconds:g} s and was stopped") from failure
+        raise
     if process.returncode != 0:
         raise RuntimeError(f"xdotool script failed: {stderr.decode().strip()}")
 

@@ -213,13 +213,18 @@ async def handle_input(request: web.Request) -> web.Response:
         await session.send("Page.bringToFront")
         window = await session.send("Browser.getWindowForTarget")
         metrics = await session.send("Page.getLayoutMetrics")
-        inner_width, platform = await cdp.isolated_page_values(session)
-    viewport = geometry.viewport(window["bounds"], metrics, inner_width)
+        page = await cdp.isolated_page_values(session)
+    viewport = geometry.viewport(window["bounds"], metrics, page["innerWidth"])
+    config = request.app[BROWSERS].config
+    limits = native_input.Limits(page["innerWidth"], page["innerHeight"], config.input_margin_pixels,
+                                 config.input_hold_max_ms, config.input_seconds)
+    native_input.check_limits(actions, limits)
     # A reach starts where the pointer really is, as the hand's last one left it.
     start = Cursor(*await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name))
-    steps = [step for action in native_input.by_hand(actions, start, platform)
+    steps = [step for action in native_input.by_hand(actions, start, page["platform"])
              for step in native_input.xdotool_steps(action, viewport.origin, viewport.zoom)]
-    await native_input.run_script(steps, browser.display.name)
+    native_input.check_duration(steps, limits)
+    await native_input.run_script(steps, browser.display.name, config.input_seconds + config.input_grace_seconds)
     cursor = await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name)
     return web.json_response({"ok": True, "origin": list(viewport.origin), "zoom": viewport.zoom,
                               "actions": len(actions), "cursor": cursor})

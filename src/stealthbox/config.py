@@ -264,6 +264,14 @@ class BoxConfig:
     restart_delay_seconds: float = 2.0
     geoip_refresh_seconds: float = 30 * 86400.0
     stop_seconds: float = 50.0               # inside compose's 60 s stop grace
+    # One /input request: points at most this many CSS px beyond the viewport, a hold at
+    # most this long, and all of it planned within input_seconds, or it is refused (400);
+    # xdotool still running input_grace_seconds after that is stopped. A caller that gave
+    # up cannot leave the display driven for hours.
+    input_margin_pixels: float = 400.0
+    input_hold_max_ms: int = 30000           # press-and-hold checks want 8-10 s
+    input_seconds: float = 60.0
+    input_grace_seconds: float = 10.0
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str] | None = None) -> BoxConfig:

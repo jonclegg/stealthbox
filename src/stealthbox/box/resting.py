@@ -22,6 +22,7 @@ import aiohttp
 
 from stealthbox.box import cdp, input as native_input
 from stealthbox.box.browsers import Browser, Browsers, watched_screens
+from stealthbox.config import BoxConfig
 
 logger = logging.getLogger("stealthbox.box")
 
@@ -60,7 +61,8 @@ async def show_windows(browser: Browser) -> None:
     steps = [(0.0, ["windowminimize", window]) for window in windows] + [(0.3, [])]
     steps += [(0.0, ["windowactivate", window]) for window in order]
     try:
-        await native_input.run_script(steps, display)
+        # 0.3 s of window commands; the box's grace for input bounds it.
+        await native_input.run_script(steps, display, BoxConfig.input_grace_seconds)
     except RuntimeError as error:
         # A window closed meanwhile; the rest were restored up to it.
         logger.warning("Restoring browser %s's windows: %s", browser.key, error)
