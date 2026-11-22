@@ -17,11 +17,13 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import math
 import re
 import secrets
 import threading
 from collections.abc import Callable
+from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
 from aiohttp import web
@@ -29,6 +31,7 @@ from aiohttp import web
 from stealthbox.config import Config
 from stealthbox.data import Data, write_private
 
+logger = logging.getLogger("stealthbox.api")
 COOKIE_NAME = "stealthbox_console"
 # Refused anywhere in a password, whatever its length.
 GUESSABLE = ("password", "stealthbox", "qwerty", "123456", "abcdef", "letmein", "iloveyou")
@@ -48,7 +51,10 @@ class SignInRefused(Exception):
 
 
 class ApiToken:
-    """The token callers send as `Authorization: Bearer`. Made on the first start."""
+    """The token callers send as `Authorization: Bearer`. Made on the first start, and handed
+    to the data folder's owner on every start: on a Linux host the box writes it as root, and
+    a program of the owner's on that computer could not read the token it calls the API with.
+    Still 0600, so the browser's user (uid 1500) cannot."""
 
     def __init__(self, data: Data):
         if data.api_token.exists():
@@ -58,6 +64,10 @@ class ApiToken:
         else:
             self.value = secrets.token_urlsafe(32)
             write_private(data.api_token, (self.value + "\n").encode())
+        refused = data.hand_to_owner(PurePosixPath(data.api_token.name))
+        if refused is not None:
+            # The API still works through `stealthbox`, which reads the token in the box.
+            logger.warning("the API token could not be handed to the data folder's owner: %s", refused)
 
     def accepts(self, authorization: str | None) -> bool:
         scheme, _, given = (authorization or "").partition(" ")

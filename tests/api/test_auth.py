@@ -10,6 +10,7 @@ from dataclasses import replace
 import pytest
 from aiohttp.test_utils import TestServer
 
+from stealthbox import data as data_module
 from stealthbox.api.app import create_app
 from stealthbox.api.auth import ApiToken, ConsolePassword, Devices, describe_device, origin_allowed
 from stealthbox.box.guards import host_is_loopback
@@ -40,6 +41,28 @@ def test_the_token_is_made_on_first_start_private_and_kept(data):
     mode = stat.S_IMODE(os.stat(data.api_token).st_mode)
     assert mode == 0o600 and len(first.value) >= 40
     assert ApiToken(data).value == first.value
+
+
+def test_the_token_is_handed_to_the_data_folders_owner_on_every_start(data, monkeypatch):
+    # On a Linux host the box runs as root in the owner's folder: the token stayed root's, so
+    # a program of the owner's on that computer could not call the API it was told to call.
+    given = []
+    monkeypatch.setattr(data_module.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(data_module.os, "chown",
+                        lambda path, uid, gid, *, follow_symlinks=True: given.append(str(path)))
+    ApiToken(data)
+    ApiToken(data)
+    assert given == [str(data.api_token)] * 2
+
+
+def test_a_token_the_system_will_not_hand_over_still_starts(data, monkeypatch, caplog):
+    monkeypatch.setattr(data_module.os, "geteuid", lambda: 0)
+
+    def refuse(path, uid, gid, *, follow_symlinks=True):
+        raise PermissionError(1, "Operation not permitted", str(path))
+    monkeypatch.setattr(data_module.os, "chown", refuse)
+    assert ApiToken(data).value
+    assert "Operation not permitted" in caplog.text
 
 
 def test_an_empty_token_file_stops_the_start(data):
