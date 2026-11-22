@@ -117,6 +117,23 @@ def test_awake_and_the_sessions_the_box_has(server, box):
     assert box.sessions() == {"s_task-one": "proxy", "s_task-two": "direct"}
 
 
+def test_the_main_browser_its_tabs_and_holding_it_awake(server, box):
+    """A task in the caller's tab works in the main browser: on its display, through its own CDP."""
+    server.answers["/"] = (200, {"processes": {"main": {"egress": "direct", "display": ":99",
+                                                        "rfb_socket": "/run/stealthbox/screens/99"}}})
+    assert box.main_browser() == Opened(display=":99", rfb_socket="/run/stealthbox/screens/99", egress="direct")
+    server.answers["/json/list"] = (200, [{"id": "ABCDEF0123", "type": "page"}, {"id": "0123ABCDEF", "type": "iframe"},
+                                          {"id": "FEDCBA9876", "type": "page"}])
+    assert box.tabs() == ["ABCDEF0123", "FEDCBA9876"]
+    server.answers["/awake"] = (200, {"awake": False})
+    box.awake(None, False)
+    assert server.requests[-1]["path"] == "/awake" and server.requests[-1]["body"] == {"awake": False}
+    assert box.cdp_url(None) == box.url
+    server.answers["/"] = (200, {"processes": {}})
+    with pytest.raises(BoxError, match="the main browser is not running"):
+        box.main_browser()
+
+
 def test_the_tab_check_before_a_connect_outlasts_its_own_waits(tmp_path):
     """It waits on an unborn tab, each tab's answer and the closing: a wait around it no
     longer than those cut it off with a BoxError on a slow browser."""

@@ -394,9 +394,14 @@ class Watcher:
     no listener at all the driver would dismiss it. One the person has not answered when the
     agent takes the browser back is dismissed, never accepted (a confirm left open may be
     "Pay $480?"), and the model is told so it can do the action again: an open dialog blocks
-    every script in its page. One watcher serves a browser across its runs."""
+    every script in its page. One watcher serves a browser across its runs.
 
-    def __init__(self) -> None:
+    A task in the caller's own tab of the main browser (`tab`, its target id) watches that tab
+    and the windows it opens, and nothing else: the caller's other tabs, their dialogs and
+    their downloads are the caller's."""
+
+    def __init__(self, tab: str | None) -> None:
+        self.tab = tab
         self.controls: Controls | None = None    # the run's, while the agent has the browser
         self.downloads: list[Download] = []
         self.dialogs: list[str] = []
@@ -406,14 +411,21 @@ class Watcher:
     def watch(self, context: BrowserContext) -> None:
         if context in self.contexts:
             return
-        for page in context.pages:
-            self._watch_page(page)
-        context.on("page", self._watch_page)
+        if self.tab is None:
+            for page in context.pages:
+                self._watch_page(page)
+            context.on("page", self._watch_page)
+        else:
+            for page in context.pages:
+                if not page.is_closed() and target_id(page) == self.tab:
+                    self._watch_page(page)
         self.contexts.append(context)
 
     def _watch_page(self, page: Page) -> None:
         page.on("download", self._download)
         page.on("dialog", self._dialog)
+        if self.tab is not None:
+            page.on("popup", self._watch_page)
 
     def _download(self, download: Download) -> None:
         self.downloads.append(download)
@@ -587,15 +599,24 @@ class Tabs:
     the newest tab on the same site, else a new one. A window the page opened since the last
     step (a course player, a sign-in popup), maybe a moment after the click, is followed:
     bringing the opener back to the front instead hid a course player behind it.
+
+    A run in the caller's own tab (`callers`) never takes another of the caller's tabs or
+    opens one: a window closed takes it back to the caller's tab, and once the caller's tab
+    itself is closed (`lost`) the run is over.
     """
 
-    def __init__(self, page: Page, watchdog: Watchdog):
+    def __init__(self, page: Page, watchdog: Watchdog, callers: Page | None):
         self.watchdog = watchdog
         self.seen: set[Page] = set(page.context.pages)
         self.openers: dict[Page, Page] = {}
+        self.callers = callers
 
     def closed(self, page: Page) -> bool:
         return page.is_closed() or known_target_id(page) in self.watchdog.closed
+
+    def lost(self) -> bool:
+        """Whether the caller's tab the run works in has closed (or its browser gone)."""
+        return self.callers is not None and self.closed(self.callers)
 
     def opened(self, page: Page, new: Page) -> None:
         """A tab the run's own action opened from `page`."""
@@ -609,6 +630,9 @@ class Tabs:
         if self.closed(page) and opener is not None and not self.closed(opener):
             page = opener
             repairs.append(f"the window closed; back on {page_url(page)[:URL_SHOWN]}")
+        if self.closed(page) and self.callers is not None:
+            page = self.callers
+            repairs.append(f"the window closed; back in the caller's tab, on {page_url(page)[:URL_SHOWN]}")
         if self.closed(page):
             site = site_of(last_url)
             same_site = [item for item in page.context.pages

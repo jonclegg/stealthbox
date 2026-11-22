@@ -110,7 +110,7 @@ class Harness:
         self.notebook = Notebook(self.data)
         self.controls = Controls()
         # One across the runs of a test, as the pool keeps one across a task's runs.
-        self.watcher = Watcher()
+        self.watcher = Watcher(None)
         self.steps: list[Step] = []
         self.surface = PageSurface(page)
         self.model: ScriptedModel | None = None
@@ -118,7 +118,7 @@ class Harness:
                              search_url=f"{sites.base}/bing/", message_cost_limit_usd=1.0, allow_local_sites=True)
 
     def job(self, *answers, message="Find a kettle", sender=CALLER, conversation=(), remembered=(),
-            cost_usd=0.001, script=None, on_step=None, **config) -> Job:
+            cost_usd=0.001, script=None, on_step=None, tab=None, **config) -> Job:
         if config:
             self.config = Config(**{**self.config.__dict__, **config})
         self.model = ScriptedModel(script or play(*answers), cost_usd=cost_usd)
@@ -132,7 +132,7 @@ class Harness:
                    surface=self.surface, model=self.model, config=self.config, controls=self.controls,
                    folder=self.folder, logins=self.logins,
                    login_link=lambda site: f"https://box.example/link/c0de?site={site}",
-                   notebook=self.notebook, close_tab=close_tab(self.browser.cdp_url), on_step=step)
+                   notebook=self.notebook, close_tab=close_tab(self.browser.cdp_url), on_step=step, tab=tab)
 
     def run(self, *answers, **options) -> Outcome:
         return work(self.job(*answers, **options))

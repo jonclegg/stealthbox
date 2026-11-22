@@ -1,6 +1,7 @@
 """A client for the box's control server (stealthbox.box.server): a task's browser opened,
-closed and held awake, its egress, input, readiness, and the few browser commands the pool
-sends beside Patchright (cookies, closing a tab, idle service workers).
+closed and held awake, its egress, input, readiness, the main browser and its tabs, and the
+few browser commands the pool sends beside Patchright (cookies, closing a tab, idle service
+workers). A key names a task's browser; None names the main browser.
 
 Every call has a timeout and fails as BoxError, saying what failed; nothing secret is in it.
 Calls block: the pool makes them from its worker and housekeeping threads, never on the
@@ -62,9 +63,9 @@ class Box:
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, name="box-commands", daemon=True).start()
 
-    def cdp_url(self, key: str) -> str:
-        """The address Patchright connects to a task's browser at."""
-        return f"{self.url}/sessions/{key}"
+    def cdp_url(self, key: str | None) -> str:
+        """The address Patchright connects to a browser at: a task's, or the main one (None)."""
+        return f"{self.url}/sessions/{key}" if key else self.url
 
     # The control server's routes
 
@@ -86,8 +87,20 @@ class Box:
     def close(self, key: str) -> bool:
         return self._request("POST", f"/sessions/{key}/close", {}, self.open_seconds)["terminated"]
 
-    def awake(self, key: str, awake: bool) -> None:
-        self._request("POST", f"/sessions/{key}/awake", {"awake": awake}, self.call_seconds)
+    def awake(self, key: str | None, awake: bool) -> None:
+        self._request("POST", f"/sessions/{key}/awake" if key else "/awake", {"awake": awake}, self.call_seconds)
+
+    def main_browser(self) -> Opened:
+        """The main browser, which the box keeps running: its display, its screen and its egress."""
+        main = self._request("GET", "/", None, self.call_seconds)["processes"].get("main")
+        if main is None:
+            raise BoxError("the main browser is not running")
+        return Opened(display=main["display"], rfb_socket=main["rfb_socket"], egress=main["egress"])
+
+    def tabs(self) -> list[str]:
+        """The target ids of the main browser's open tabs."""
+        targets = self._request("GET", "/json/list", None, self.call_seconds)
+        return [target["id"] for target in targets if target["type"] == "page"]
 
     def sessions(self) -> dict[str, str]:
         """The task browsers the box has running: each key's egress."""

@@ -51,8 +51,8 @@ def assemble(config: Config, data: Data, *, model: Model, surfaces: Callable[[Bo
     services = Services(config=config, data=data, store=store, box=box, model=model, surfaces=surfaces(box, config),
                         logins=logins, notebook=Notebook(data), login_link=login_link,
                         console_link=share.console_link)
-    pool = TaskPool(config, store, box, lambda key, task_id, owner: TaskBrowser(key, task_id, services, owner),
-                    cgroup_memory())
+    pool = TaskPool(config, store, box,
+                    lambda key, task_id, tab, owner: TaskBrowser(key, task_id, tab, services, owner), cgroup_memory())
     application = create_app(config, data, store, pool, share, logins, Smoke(services, pool))
 
     async def start_pool(app: web.Application) -> None:

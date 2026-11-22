@@ -20,7 +20,7 @@ from stealthbox.config import Config
 from stealthbox.data import Data
 from stealthbox.logins import Logins
 from stealthbox.pool import browser as browser_module
-from stealthbox.pool.browser import NEW_TAB, Services, TaskBrowser, report, site_in_message
+from stealthbox.pool.browser import NEW_TAB, Services, TabGone, TaskBrowser, report, site_in_message
 from stealthbox.tasks.log import (
     BROWSER, CALLER, COST_CAP, ERROR, INTERRUPTED, MODEL, REPORTED, STEP_CAP, STUCK, USER,
 )
@@ -35,8 +35,11 @@ def console_link(task_id: str) -> str:
 
 
 class Page:
+    def __init__(self):
+        self.closed = False
+
     def is_closed(self) -> bool:
-        return False
+        return self.closed
 
 
 class Surface:
@@ -77,7 +80,7 @@ def browser(tmp_path, store, monkeypatch):
     services = Services(config=Config(data_dir=data.root), data=data, store=store, box=Box(), model=None,
                         surfaces=None, logins=Logins(data), notebook=Notebook(data), login_link=lambda site: "",
                         console_link=console_link)
-    made = TaskBrowser("s_task-one", "task-one", services, Owner())
+    made = TaskBrowser("s_task-one", "task-one", None, services, Owner())
     made.surface = Surface()
     made.jobs = []
     monkeypatch.setattr(made, "connect", lambda site: made.surface.page)
@@ -280,7 +283,7 @@ WORKER_THAT_DIES = textwrap.dedent("""
     store.create("task-one", "Buy a kettle", "caller")
     services = Services(config=Config(data_dir=data.root), data=data, store=store, box=None, model=None,
                         surfaces=None, logins=None, notebook=None, login_link=None, console_link=None)
-    browser = TaskBrowser("s_task-one", "task-one", services, Owner())
+    browser = TaskBrowser("s_task-one", "task-one", None, services, Owner())
     browser.start()
     browser.put(RunMessage(2))
     time.sleep(30)
@@ -351,3 +354,65 @@ def test_files_the_system_will_not_hand_over_are_a_note_and_the_run_ends_as_it_d
     [note] = entries(store, "note")
     assert "could not be handed to the owner" in note["text"] and "Operation not permitted" in note["text"]
     assert entries(store, "result")[0]["outcome"] == DONE
+
+
+# A task in the caller's own tab of the main browser
+
+TAB = "4F1C0A2B9D8E7F6A5B4C3D2E1F0A9B8C"
+
+
+@pytest.fixture
+def helper(tmp_path, store, monkeypatch):
+    data = store.data
+    services = Services(config=Config(data_dir=data.root), data=data, store=store, box=Box(), model=None,
+                        surfaces=None, logins=Logins(data), notebook=Notebook(data), login_link=lambda site: "",
+                        console_link=console_link)
+    made = TaskBrowser("s_task-one", "task-one", TAB, services, Owner())
+    made.surface = Surface()
+    made.jobs = []
+    monkeypatch.setattr(made, "connect", lambda site: made.surface.page)
+    monkeypatch.setattr(browser_module, "page_url", lambda page: "https://shop.example/checkout")
+    return made
+
+
+def test_a_run_in_a_tab_works_there_and_says_the_tab_is_left_open_where_it_stopped(helper, store, monkeypatch):
+    plays(monkeypatch, helper, Outcome(kind=DONE, text="Held the button; the check passed."))
+    store.create("task-one", "Press and hold the button", CALLER, tab=TAB)
+    helper._run(2)
+    [job] = helper.jobs
+    assert job.tab == TAB and job.enter_site is None, "no other browser, so no other way out"
+    assert helper.watcher.tab == TAB, "the caller's other tabs and their dialogs are its own"
+    assert store.state("task-one").result.text == (
+        f"Held the button; the check passed. Your tab {TAB} is open at https://shop.example/checkout, where "
+        f"Stealthbox left it: carry on in it.")
+
+
+def test_a_question_from_a_run_in_a_tab_is_asked_as_it_is(helper, store, monkeypatch):
+    plays(monkeypatch, helper, Outcome(kind=ASK_CALLER, text="Which colour?"))
+    store.create("task-one", "Pick the colour", CALLER, tab=TAB)
+    helper._run(2)
+    assert store.state("task-one").waiting.text == "Which colour?"
+
+
+def test_a_tab_closed_under_the_run_says_so_and_nothing_about_carrying_on_in_it(helper, store, monkeypatch):
+    def closes(job):
+        job.page.closed = True
+        return Outcome(kind=FAILED, why=BROWSER, text="Your tab was closed while Stealthbox worked in it.")
+    plays(monkeypatch, helper, closes)
+    store.create("task-one", "Press and hold the button", CALLER, tab=TAB)
+    helper._run(2)
+    assert store.state("task-one").result.text == "Your tab was closed while Stealthbox worked in it."
+
+
+def test_a_tab_gone_before_the_run_starts_ends_it_failed_saying_so(helper, store, monkeypatch):
+    plays(monkeypatch, helper)
+
+    def gone(site):
+        raise TabGone(f"the main browser has no tab {TAB} open any more")
+    monkeypatch.setattr(helper, "connect", gone)
+    store.create("task-one", "Press and hold the button", CALLER, tab=TAB)
+    helper._run(2)
+    result = store.state("task-one").result
+    assert (result.outcome, result.why) == (FAILED, BROWSER) and helper.jobs == []
+    assert result.text == (f"Stealthbox could not work in your tab: the main browser has no tab {TAB} open any "
+                           f"more. Nothing was done.")

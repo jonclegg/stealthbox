@@ -59,6 +59,14 @@ ERROR_CHARACTERS = 200
 TODAY = "%A %d %B %Y"
 # Steps whose page navigated under a call: tried again, as a closed tab is replaced.
 NAVIGATED = ("Execution context was destroyed", "navigat")
+# Told on every step of a run in the caller's own tab of the main browser.
+IN_CALLERS_TAB = ("You are working in the caller's own tab: the caller was driving this page itself, got stuck, "
+                  "and handed it to you to get it unstuck. Do what the latest message asks, here, from where the "
+                  "page is now: do not go to another page, open or close tabs, or redo what the caller already did, "
+                  "unless the message asks. When it is done, reply; the caller carries on in this tab from where you "
+                  "leave it.")
+TAB_CLOSED = ("Your tab was closed (or the main browser stopped) while Stealthbox worked in it, so this stopped "
+              "there; no other tab was used.")
 
 
 @dataclass
@@ -95,6 +103,9 @@ class Job:
     # the page to enter it from (in another browser when the site needs another way out)
     # and a note for the step's log line. None: every site is entered from the page.
     enter_site: Callable[[str, Page], tuple[Page, str]] | None = None
+    # The caller's own tab of the main browser (its CDP target id) that `page` is, when the run
+    # works there to get the caller unstuck; None when the task has a browser of its own.
+    tab: str | None = None
 
 
 def work(job: Job) -> Outcome:
@@ -102,11 +113,13 @@ def work(job: Job) -> Outcome:
     for name in ("shots", "files"):
         (job.folder / name).mkdir(mode=0o700, parents=True, exist_ok=True)
     job.watcher.watch(job.page.context)
-    dismissed = job.watcher.take_back(job.page, job.controls)
+    notices = [IN_CALLERS_TAB] if job.tab is not None else []
+    notices.extend(job.watcher.take_back(job.page, job.controls))
     watchdog = Watchdog(job.close_tab, job.config.watchdog_seconds)
-    run = Run(job=job, page=job.page, watcher=job.watcher, watchdog=watchdog, tabs=Tabs(job.page, watchdog))
+    tabs = Tabs(job.page, watchdog, job.page if job.tab is not None else None)
+    run = Run(job=job, page=job.page, watcher=job.watcher, watchdog=watchdog, tabs=tabs)
     try:
-        outcome = _steps(run, dismissed)
+        outcome = _steps(run, notices)
     finally:
         watchdog.stop()
         job.watcher.let_go()
@@ -142,9 +155,13 @@ def _steps(run: Run, notices: list[str]) -> Outcome:
             notices.extend(run.watcher.take_back(run.page, job.controls))
         if job.controls.cancelled:
             return _outcome(run, CANCELLED, "Stopped before it was done.")
+        if run.tabs.lost():
+            return _outcome(run, FAILED, TAB_CLOSED, BROWSER)
         try:
             ending = _step(run, screens, first + index, notices)
         except PlaywrightError as error:
+            if run.tabs.lost():
+                return _outcome(run, FAILED, TAB_CLOSED, BROWSER)
             if not run.tabs.closed(run.page) and not any(words in str(error) for words in NAVIGATED):
                 raise
             # The tab closed (the watchdog closed a hung one, or someone did), or the page

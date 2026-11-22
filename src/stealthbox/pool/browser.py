@@ -5,10 +5,16 @@ Patchright belongs to the thread that started it). It takes work from its queue 
 a message's run, a chore (the smoke test, opening the browser for a live view), keeping
 the box's browser awake, and closing. Other threads only put work in the queue and set a
 run's controls (stop, take over).
+
+The browser is a task's own, opened in the box on a display of its own from a copy of the
+main profile; or, for a task in the caller's own tab (`tab`), the main browser itself, which
+the caller drives: then the runs work in that one tab, on the main browser's display, and
+nothing here opens, closes or copies the main browser or takes another of its tabs.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 import queue
@@ -25,7 +31,7 @@ from patchright.sync_api import Error as PlaywrightError
 
 from stealthbox.agent.loop import Job, first_line, work
 from stealthbox.agent.notebook import Notebook
-from stealthbox.agent.page import Watcher, deliver_events, page_url, site_of
+from stealthbox.agent.page import Watcher, deliver_events, page_url, site_of, target_id
 from stealthbox.agent.types import ASK_CALLER, ASK_USER, CANCELLED, DONE, FAILED, Controls, Model, Outcome
 from stealthbox.config import Config
 from stealthbox.data import Data
@@ -41,6 +47,8 @@ BLANK = ("", "about:blank")
 NEW_TAB = ("This task's browser was closed since its last message (it sat idle, or Stealthbox restarted), so "
            "this message starts in a new tab: the pages open before are gone. Sign-ins made then are kept.")
 INTERNAL_ERROR = "Stealthbox hit an internal error, so this stopped here. Its log has the details."
+TAB_LEFT = "Your tab {tab} is open at {url}, where Stealthbox left it: carry on in it."
+TAB_UNREACHED = "Stealthbox could not work in your tab: {why}. Nothing was done."
 FILES_NOT_HANDED_OVER = ("This task's files could not be handed to the owner of the data folder, so on the computer "
                          "running Stealthbox only an administrator may be able to open them")
 OBSERVED_TEXT_CHARACTERS = 5000
@@ -86,6 +94,10 @@ class Services:
     notebook: Notebook
     login_link: Callable[[str], str]        # a one-time link where the user saves a site's login
     console_link: Callable[[str], str]      # the console, open at a task
+
+
+class TabGone(Exception):
+    """The caller's tab a task works in is not open in the main browser."""
 
 
 class Owner(Protocol):
@@ -138,9 +150,12 @@ def conversation(entries: list[dict], message: int) -> list[dict]:
 
 
 class TaskBrowser:
-    def __init__(self, key: str, task_id: str | None, services: Services, owner: Owner):
+    def __init__(self, key: str, task_id: str | None, tab: str | None, services: Services, owner: Owner):
         self.key = key
         self.task_id = task_id               # None for a browser borrowed for a chore
+        self.tab = tab                       # the caller's tab of the main browser the task works in
+        # The box's name for the browser this one works in: None is the main browser.
+        self.box_key = key if tab is None else None
         self.services = services
         self.owner = owner
         self.queue: queue.Queue = queue.Queue()
@@ -159,7 +174,7 @@ class TaskBrowser:
         self.awake: bool | None = None       # what the box was last told
         self.entered: tuple[str, float] | None = None   # the site the run's last `open` entered, and when
         # Across runs, so a dialog the page raises while the task waits on someone is held for them.
-        self.watcher = Watcher()
+        self.watcher = Watcher(tab)
         self.thread = threading.Thread(target=self._main, name=f"browser-{key}", daemon=True)
 
     # What other threads do
@@ -237,7 +252,7 @@ class TaskBrowser:
         elif item == OPEN:
             try:
                 self.connect(None)
-            except (BoxError, PlaywrightError) as error:
+            except (BoxError, PlaywrightError, TabGone) as error:
                 logger.warning("Browser %s could not be opened for a live view: %s", self.key, first_line(error))
         else:
             raise ValueError(f"a browser cannot do {item!r}")
@@ -263,7 +278,7 @@ class TaskBrowser:
             logger.info("Browser %s's connection ended (%s); connecting again now", self.key, first_line(error))
             try:
                 self.connect(None)
-            except (BoxError, PlaywrightError) as again:
+            except (BoxError, PlaywrightError, TabGone) as again:
                 logger.warning("Browser %s could not be connected again: %s", self.key, first_line(again))
 
     def _kept_for_someone(self) -> bool:
@@ -284,7 +299,8 @@ class TaskBrowser:
     def connect(self, site: str | None) -> Page:
         """The page to work in, opening the box's browser and connecting first when needed:
         the first time, after its Chrome quit, after the control server restarted. A new
-        browser opens on the egress of `site`."""
+        browser opens on the egress of `site`. In the main browser, the page is the caller's
+        tab, or TabGone."""
         if self.connection is not None:
             try:
                 deliver_events(self.connection)
@@ -295,30 +311,40 @@ class TaskBrowser:
         context = self.connection.contexts[0]
         if self.page is None or self.page.is_closed():
             pages = [page for page in context.pages if not page.is_closed()]
-            self.page = next((page for page in pages if page.url not in BLANK), pages[0] if pages else None)
-            if self.page is None:
-                self.page = context.new_page()
+            if self.tab is not None:
+                self.page = next((page for page in pages if target_id(page) == self.tab), None)
+                if self.page is None:
+                    raise TabGone(f"the main browser has no tab {self.tab} open any more")
+            else:
+                self.page = next((page for page in pages if page.url not in BLANK), pages[0] if pages else None)
+                if self.page is None:
+                    self.page = context.new_page()
             self.surface.use(self.page)
         return self.page
 
     def _open(self, site: str | None) -> None:
         box = self.services.box
-        opened = self._open_in_box(site)
-        hung = box.close_unresponsive_tabs(self.key)
-        if hung:
-            logger.warning("Browser %s: closed %d tabs that did not answer before connecting", self.key, len(hung))
+        if self.tab is None:
+            opened = self._open_in_box(site)
+            hung = box.close_unresponsive_tabs(self.key)
+            if hung:
+                logger.warning("Browser %s: closed %d tabs that did not answer before connecting", self.key, len(hung))
+        else:
+            # The caller's tabs are the caller's: none is closed here, hung or not.
+            opened = box.main_browser()
         # The box closes a task browser no client is connected to after a while: this
         # connection is kept for as long as the browser is.
-        self.connection = self.playwright.chromium.connect_over_cdp(box.cdp_url(self.key))
+        self.connection = self.playwright.chromium.connect_over_cdp(box.cdp_url(self.box_key))
         context: BrowserContext = self.connection.contexts[0]
         self.watcher.watch(context)
-        fresh = all(page.url in BLANK for page in context.pages)
-        if fresh:
-            # Its profile is a copy of the main browser's, which Chrome writes to disk on a
-            # timer: a sign-in another task made a moment ago may not be in the copy yet.
-            box.set_cookies(self.key, box.cookies(None))
-        self.cookies = {cookie_key(cookie): cookie for cookie in box.cookies(self.key)}
-        self.fresh = self.fresh or fresh
+        if self.tab is None:
+            fresh = all(page.url in BLANK for page in context.pages)
+            if fresh:
+                # Its profile is a copy of the main browser's, which Chrome writes to disk on a
+                # timer: a sign-in another task made a moment ago may not be in the copy yet.
+                box.set_cookies(self.key, box.cookies(None))
+            self.cookies = {cookie_key(cookie): cookie for cookie in box.cookies(self.key)}
+            self.fresh = self.fresh or fresh
         self.box_browser = opened
         self.page = None
         if self.surface is None:
@@ -364,7 +390,7 @@ class TaskBrowser:
         if self.box_browser is None or wanted == self.awake:
             return
         try:
-            self.services.box.awake(self.key, wanted)
+            self.services.box.awake(self.box_key, wanted)
         except BoxError as error:
             # Starting or closing: the next change, or the next connect, tells it.
             logger.warning("Could not tell the box browser %s is %s: %s", self.key, "busy" if wanted else "idle", error)
@@ -374,7 +400,10 @@ class TaskBrowser:
 
     def save_cookies(self) -> None:
         """Copy the cookies this browser set or changed since the last copy to the main
-        browser, so a sign-in made in one task is there for the next. Ones it deleted stay."""
+        browser, so a sign-in made in one task is there for the next. Ones it deleted stay.
+        The main browser has them already."""
+        if self.tab is not None:
+            return
         box = self.services.box
         cookies = box.cookies(self.key)
         changed = [cookie for cookie in cookies if self.cookies.get(cookie_key(cookie)) != cookie]
@@ -391,11 +420,12 @@ class TaskBrowser:
             except BoxError as error:
                 logger.warning("Browser %s's cookies were not copied before it closed: %s", self.key, error)
             self._drop_connection()
-        try:
-            box.close(self.key)
-        except BoxError as error:
-            # The box closes a browser nobody is connected to after its unattended time.
-            logger.warning("Browser %s was not closed in the box: %s", self.key, error)
+        if self.tab is None:
+            try:
+                box.close(self.key)
+            except BoxError as error:
+                # The box closes a browser nobody is connected to after its unattended time.
+                logger.warning("Browser %s was not closed in the box: %s", self.key, error)
         self.playwright.stop()
         self.owner.closed(self)
 
@@ -417,6 +447,11 @@ class TaskBrowser:
             entries = store.entries(task_id)
             try:
                 page = self.connect(site)
+            except TabGone as error:
+                logger.warning("Task %s: %s", task_id, error)
+                report(store, task_id, message, Outcome(kind=FAILED, why=BROWSER, text=TAB_UNREACHED.format(
+                    why=error)), services.console_link)
+                return
             except (BoxError, PlaywrightError) as error:
                 logger.warning("Task %s: the browser could not be opened: %s", task_id, first_line(error))
                 report(store, task_id, message, Outcome(kind=FAILED, why=BROWSER, text=(
@@ -436,15 +471,19 @@ class TaskBrowser:
                       controls=controls, folder=services.data.task(task_id), logins=services.logins,
                       login_link=services.login_link, notebook=services.notebook, close_tab=self.close_tab,
                       # Each step is in the steps file already; the store wakes whoever waits on the task.
-                      on_step=lambda step: store.step_recorded(task_id), enter_site=self.enter_site)
+                      on_step=lambda step: store.step_recorded(task_id),
+                      # The main browser never moves to another way out under its caller.
+                      enter_site=self.enter_site if self.tab is None else None, tab=self.tab)
             outcome = self.work_message(job)
             if self.shutting_down and outcome.kind == CANCELLED:
                 return  # the API is stopping: at its next start the run reads as interrupted
+            outcome = self._hand_back(outcome, page)
             refused = services.data.hand_to_owner(PurePosixPath("tasks", task_id, "files"))
             if refused is not None:
                 store.note(task_id, f"{FILES_NOT_HANDED_OVER}: {refused}.")
             report(store, task_id, message, outcome, services.console_link)
-            self.page = self.surface.page
+            if self.tab is None:
+                self.page = self.surface.page  # a task's next run starts where this one ended
             self._report_egress(outcome)
             try:
                 self.save_cookies()
@@ -471,11 +510,26 @@ class TaskBrowser:
         finally:
             self.controls = previous
 
+    def _hand_back(self, outcome: Outcome, page: Page) -> Outcome:
+        """A run in the caller's tab (`page`) says, as it ends, that the tab is open and where
+        it was left, so the caller carries on in it. A question leaves the tab with the task."""
+        if self.tab is None or outcome.kind not in (DONE, FAILED, CANCELLED):
+            return outcome
+        try:
+            if page.is_closed():
+                return outcome
+            left = TAB_LEFT.format(tab=self.tab, url=page_url(page))
+        except PlaywrightError as error:
+            logger.info("Task %s: the tab's address was not read as the run ended: %s", self.task_id,
+                        first_line(error))
+            return outcome  # the tab went as the run ended: the run's own words stand
+        return dataclasses.replace(outcome, text=f"{outcome.text} {left}")
+
     def close_tab(self, target: str) -> None:
         """For the watchdog, on its own thread: a tab closed through the box, without
         Patchright, whose call on the tab has hung. The key is the browser's for its whole
         life, so it reaches the browser in use after an egress switch too."""
-        self.services.box.close_tab(self.key, target)
+        self.services.box.close_tab(self.box_key, target)
 
     def enter_site(self, site: str, page: Page) -> tuple[Page, str]:
         """Before `open` enters a site: the page to enter it from, and a note for the step.
