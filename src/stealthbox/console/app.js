@@ -79,7 +79,7 @@ async function openTask(taskId, moved) {
   try {
     task = await request('GET', `/v1/tasks/${encodeURIComponent(taskId)}`);
   } catch (error) {
-    if (error.name === 'AbortError' || error.status === 401) return;
+    if (error.name === 'AbortError' || error.status === 401 || location.hash.slice(1) !== taskId) return;
     return showMissing(error.status === 404 ? `Stealthbox has no task ${taskId}.` : error);
   }
   if (location.hash.slice(1) !== taskId) return;   // the person moved on meanwhile
@@ -91,12 +91,14 @@ async function openTask(taskId, moved) {
 
 // Bring a tab of the main browser to the front and show the main browser.
 async function front(tab, moved) {
+  const asked = location.hash;
   try {
     await request('POST', `/v1/open/tabs/${encodeURIComponent(tab)}/front`);
   } catch (error) {
-    if (error.status === 401) return;
+    if (error.name === 'AbortError' || error.status === 401 || location.hash !== asked) return;
     return showMissing(error instanceof ApiFailure && error.status === 404 ? 'That tab is not open any more.' : error);
   }
+  if (location.hash !== asked) return;   // the person moved on meanwhile
   showBrowser('main', moved);
 }
 

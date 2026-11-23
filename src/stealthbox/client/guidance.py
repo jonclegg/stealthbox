@@ -79,8 +79,8 @@ def in_tab(task: dict, sentence: str) -> str:
 def working(task: dict) -> str:
     identifier = task["id"]
     if task["paused"]:
-        return (f"The owner has taken over the browser in the console and the task carries on when they hand it "
-                f"back: run `stealthbox wait {identifier}` to keep waiting.")
+        return (f"The task is paused and carries on once it is resumed: run `stealthbox wait {identifier}` to keep "
+                f"waiting.")
     return f"The task is still working: run `stealthbox wait {identifier}` to keep waiting."
 
 

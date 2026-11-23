@@ -221,7 +221,7 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 | `POST /v1/tasks/{id}/close` | device | |
 | `GET /v1/changes?after=<n>&wait=25` | device | a counter that moves whenever any task changes, for the console's list |
 | `GET /v1/open?seen=<version>&wait=25` | device | what is open, for the console: `tabs` (the main browser's, in its own order: `id`, `url`, `title`), `tasks` (those with a browser of their own open: `id`, `site`, `state`, `message`) and `version`; with `seen`, held until the version differs or the wait is over |
-| `POST /v1/open/tabs/{tab}/front` | device | bring a tab of the main browser to the front, so the main live view shows it; `404` when it is not open |
+| `POST /v1/open/tabs/{tab}/front` | device | bring a tab of the main browser to the front, so the main live view shows it; `404` when it is not open, `409` while a task works or waits in another tab of the main browser (its input goes to the tab in front) |
 | `GET /viewer/main` (WebSocket) | device | the main browser's live view (RFB over WebSocket): the tab in front. Without the upgrade: 200 `{"browser_open": true}`, 502 its screen does not answer, 503 the main browser is not running |
 | `GET /viewer/{id}` (WebSocket) | device | the task's live browser (RFB over WebSocket), opening its browser if it has none |
 | `GET /viewer/{id}` (no upgrade) | device | whether a view would work, opening nothing and keeping no connection: 200 `{"browser_open": bool}`, 503 no browser can be opened, 502 its screen does not answer |

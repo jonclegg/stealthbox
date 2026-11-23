@@ -225,7 +225,7 @@ def test_a_paused_task_says_the_owner_has_the_browser(run, api):
     api.seed("pausedtask", ("message", "caller", {"id": "m1", "text": "work"}), ("paused", "user", {}))
     body = run("task", "pausedtask", "--json").json
     assert body["task"]["paused"] is True
-    assert body["next"].startswith("The owner has taken over the browser in the console")
+    assert body["next"].startswith("The task is paused and carries on once it is resumed")
 
 
 def test_task_shows_a_task(run, api):

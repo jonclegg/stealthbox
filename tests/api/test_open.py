@@ -101,3 +101,16 @@ async def test_the_main_view_probe_says_why_it_cannot_connect(api, device, pool,
     pool.main_socket = echo_server.path
     answer = await api.get("/viewer/main", headers=device)
     assert answer.status == 200 and await answer.json() == {"browser_open": True}
+
+
+async def test_a_tab_is_not_brought_forward_while_a_task_works_in_another(api, bearer, device, pool):
+    """A task in a caller's tab types into the tab in front: fronting another would move its typing."""
+    pool.listed_tabs = [dict(tab) for tab in TABS]
+    pool.tabs.add("AAAA0001")
+    response = await api.put("/v1/tasks/in-tab-one", headers=bearer, json={"message": "Get past the check", "tab": "AAAA0001"})
+    assert response.status == 201
+    refused = await api.post("/v1/open/tabs/BBBB0002/front", headers=device)
+    assert refused.status == 409 and "in-tab-one" in (await refused.json())["error"]
+    assert ("show_tab", "BBBB0002") not in pool.calls
+    # Its own tab may come forward: that is where it works.
+    assert (await api.post("/v1/open/tabs/AAAA0001/front", headers=device)).status == 200

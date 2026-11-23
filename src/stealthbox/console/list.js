@@ -27,7 +27,7 @@ export class OpenList {
     this.openKey = null;
     this.front = null;            // the id of the main browser's tab in front
     this.seen = new Map();        // tab id -> when the list first saw it, for a steady order
-    this.poll = new LongPoll('open', (signal, fresh) => this.turn(signal, fresh));
+    this.poll = new LongPoll('open', (signal, fresh) => this.turn(signal, fresh), (failure) => this.refused(failure));
   }
 
   start() {
@@ -42,6 +42,12 @@ export class OpenList {
     if (listing.version === this.version && this.listing !== null) return;
     this.version = listing.version;
     this.show(listing);
+  }
+
+  // The API has no list of what is open (an older one, mid-update): say so; a reload tries again.
+  refused(failure) {
+    byId('open-list').replaceChildren(element('p', { className: 'list-empty', id: 'list-empty',
+      text: `Stealthbox would not list what is open: ${failure.message}. Reload the page to try again.` }));
   }
 
   // The entry an address names ("tab/<id>" or a task id); null when it is not open.

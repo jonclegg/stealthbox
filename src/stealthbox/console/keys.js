@@ -137,7 +137,7 @@ export function wireKeyboard(live) {
     if (event.key !== 'F6' || event.target.tagName !== 'CANVAS') return;
     event.preventDefault();
     event.stopPropagation();
-    if (document.fullscreenElement) document.exitFullscreen();
+    if ('full' in app.dataset) byId('exit-full').click();
     byId('browser-title').focus();
   }, true);
 
