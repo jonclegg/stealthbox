@@ -103,3 +103,45 @@ def stop(process: Process, seconds: float = 5.0) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait(timeout=seconds)
+
+
+def stop_group(process: subprocess.Popen, seconds: float = 5.0) -> None:
+    """Stop a process that `start` started and every process still in its group (its
+    session's): SIGTERM to the group, then SIGKILL to what is left after `seconds`, and
+    return only once none runs; raise if some of it still runs `seconds` after SIGKILL.
+    Chrome's zygotes, network service and renderers outlive
+    its main process for a moment and kept writing to its profile: deleting the profile
+    as the main process ended failed with "Directory not empty" (a new box's first
+    start, 2026-11-23). The group's orphans are reaped by PID 1 (tini in the box)."""
+    group = process.pid
+    deadline = time.monotonic() + seconds
+    for number in (signal.SIGTERM, signal.SIGKILL):
+        _signal_group(group, number)
+        while _group_runs(process) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if not _group_runs(process):
+            return
+        deadline = time.monotonic() + seconds
+    raise RuntimeError(f"process group {group} ({process.args[0]}) still runs after SIGKILL")
+
+
+def _signal_group(group: int, number: int) -> None:
+    """Signal the group, if any of it is left. macOS answers EPERM for a group of zombies;
+    a group this process really cannot signal stays and stop_group raises."""
+    try:
+        os.killpg(group, number)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _group_runs(leader: subprocess.Popen) -> bool:
+    """Whether any process is left in the leader's group, the leader reaped first (a zombie
+    counts). macOS answers EPERM, not ESRCH, for a group of zombies: one still there."""
+    leader.poll()
+    try:
+        os.killpg(leader.pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True

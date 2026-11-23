@@ -288,6 +288,44 @@ def test_widevine_is_fetched_into_the_profile_before_the_first_launch(tmp_path):
     assert supervisor.fetch_widevine(profile, 20, "/no/core/needed")
 
 
+# The core's helpers (zygotes, the network service) outlive its main process for a
+# moment and write to the profile meanwhile: this one for a second after SIGTERM.
+FAKE_CORE_WITH_HELPER = """#!{python}
+import json, os, signal, sys, time
+profile = next(argument.split("=", 1)[1] for argument in sys.argv if argument.startswith("--user-data-dir="))
+if os.fork() == 0:
+    stopping = []
+    signal.signal(signal.SIGTERM, lambda *_: stopping.append(True))
+    while not stopping:
+        time.sleep(0.01)
+    default = os.path.join(profile, "Default")
+    for number in range(100):
+        os.makedirs(default, exist_ok=True)
+        open(os.path.join(default, f"file-{{number}}"), "w").write("x")
+        time.sleep(0.01)
+    open({finished!r}, "w").write("")
+    os._exit(0)
+version = os.path.join(profile, "WidevineCdm", "4.10.2830.0")
+os.makedirs(os.path.join(version, "_platform_specific"))
+open(os.path.join(version, "manifest.json"), "w").write("{{}}")
+open(os.path.join(profile, "WidevineCdm", "latest-component-updated-widevine-cdm"), "w").write(
+    json.dumps({{"Path": version}}))
+time.sleep(60)
+"""
+
+
+def test_widevine_waits_for_the_cores_helpers_before_it_deletes_the_scratch_profile(tmp_path):
+    finished = tmp_path / "helper-finished"
+    core = tmp_path / "chrome"
+    core.write_text(FAKE_CORE_WITH_HELPER.format(python=sys.executable, finished=str(finished)))
+    core.chmod(0o755)
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    assert supervisor.fetch_widevine(profile, 20, str(core))
+    assert finished.exists()
+    assert (profile / "WidevineCdm" / "4.10.2830.0" / "manifest.json").exists()
+
+
 def test_a_widevine_that_does_not_come_leaves_the_box_starting(tmp_path):
     core = tmp_path / "chrome"
     core.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(60)\n")
