@@ -41,6 +41,7 @@ WINDOWS_SYN = BOX_FILES / "windows-syn.nft"
 MAC_FONTS = Path("/usr/local/share/fonts/host-system")
 FONT_FILES = {".ttf", ".ttc", ".otf", ".dfont"}
 WIDEVINE_HINT = "latest-component-updated-widevine-cdm"
+WIDEVINE_LOG = Path("/tmp/widevine-fetch.log")
 
 
 class SupervisorError(RuntimeError):
@@ -159,19 +160,20 @@ def fetch_widevine(profile: Path, seconds: float, core: str = CORE) -> bool:
     with tempfile.TemporaryDirectory() as scratch:
         scratch = Path(scratch)
         downloaded = scratch / "WidevineCdm" / WIDEVINE_HINT
-        with open("/tmp/widevine-fetch.log", "wb") as log:
-            fetcher = subprocess.Popen([core, "--headless=new", "--no-sandbox", "--no-first-run",
-                                        f"--user-data-dir={scratch}", "--component-updater=fast-update",
-                                        "about:blank"], stdout=log, stderr=log)
+        fetcher = processes.start([core, "--headless=new", "--no-sandbox", "--no-first-run",
+                                   f"--user-data-dir={scratch}", "--component-updater=fast-update",
+                                   "about:blank"], log=WIDEVINE_LOG)
         try:
             deadline = time.monotonic() + seconds
             while not downloaded.is_file() and time.monotonic() < deadline and fetcher.poll() is None:
                 time.sleep(0.5)
         finally:
-            processes.stop(fetcher)
+            # All of it, not just the main process: its helpers still write to the scratch
+            # profile as it ends, and deleting the profile under them failed.
+            processes.stop_group(fetcher)
         if not downloaded.is_file():
-            logger.warning("The Widevine CDM did not download in %d s (/tmp/widevine-fetch.log); "
-                           "pages see none until it does", seconds)
+            logger.warning("The Widevine CDM did not download in %d s (%s); "
+                           "pages see none until it does", seconds, WIDEVINE_LOG)
             return False
         version = Path(json.loads(downloaded.read_text())["Path"]).name
         target = profile / "WidevineCdm" / version
