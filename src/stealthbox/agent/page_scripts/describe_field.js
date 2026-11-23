@@ -2,7 +2,8 @@
   const tag = el.tagName;
   const frame = tag === 'IFRAME' || tag === 'FRAME';
   const input = tag === 'INPUT';
-  const named = [el.id, el.name, el.autocomplete, el.getAttribute('aria-label'), el.placeholder].join(' ');
+  const labels = el.labels ? Array.from(el.labels, (label) => label.innerText) : [];
+  const named = [el.id, el.name, el.autocomplete, el.getAttribute('aria-label'), el.placeholder, ...labels].join(' ');
   const card = /(^|\s)cc-/.test(el.getAttribute('autocomplete') || '');
   const password = input && el.type === 'password';
   const textInput = input && ['text', 'search', 'email', 'url', 'tel', 'number'].includes(el.type);
@@ -22,7 +23,7 @@
     textField,
     password,
     // A text field the page labels as a password (Temu's sign-up password is type=text).
-    labelledPassword: input && el.type === 'text' && passwordWords,
+    labelledPassword: !password && textField && passwordWords,
     withheld,
     holds,
   };

@@ -56,7 +56,7 @@ src/stealthbox/
   agent/input.py               human input: paths, typing, wheel, hold, drag
   agent/search.py              web search (Bing)
   agent/progress.py            screen difference, stuck, repeats, the limits
-  agent/secrets.py             saved-login placeholders, new passwords
+  agent/signin.py              a password field is the user's: the hand-off
   agent/notebook.py            site notes, shipped guidance, recent runs, reflect
   agent/images.py              saving a page's photos
   agent/loop.py                work one message: look, decide, act, until an outcome

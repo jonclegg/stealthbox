@@ -200,6 +200,11 @@ def hover(run: Run, decision: Decision) -> str:
     return f"hover ({decision.x},{decision.y}): the mouse stays there; click the item that opened"
 
 
+# What a `type` answers when its click focused a password field; the step log then keeps no text.
+PASSWORD_FIELD_REFUSED = ("type refused: the field that took focus is a password field; a password is the user's, "
+                          "reply \"needs_user\" asking them to sign in in the console")
+
+
 def type_text(run: Run, decision: Decision) -> str:
     page, x, y = run.page, decision.x, decision.y
     if x is not None and y is not None:
@@ -216,6 +221,10 @@ def type_text(run: Run, decision: Decision) -> str:
         # header it had scrolled off).
         return (f"type not done: the click at ({x},{y}) did not focus a text field; "
                 f"find the field itself, or click the search icon that opens it")
+    if focused[1]["password"] or focused[1]["labelledPassword"]:
+        # signin.settle looks before the click; a click on a field's label, or on a wrapper
+        # that focuses the input inside it, only lands in the password field now.
+        return PASSWORD_FIELD_REFUSED
     # Selected, so typing replaces it: typed after it, a second search for "jordan" became
     # "jordanjordan" on a shoe store, and a new prompt was mixed into ChatGPT's old draft
     # (200 steps clicking the box to clear it).

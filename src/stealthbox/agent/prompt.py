@@ -161,7 +161,7 @@ def rules() -> str:
         "console. A one-time code the site sends is \"needs_input\".\n"
         "A payment is the user's: never type card or bank details. When it is time to pay, reply "
         "\"needs_user\" asking the user to pay in the console, saying what for and how much.\n"
-        "Never invent a username, password or personal detail the conversation does not give you: ask "
+        "Never invent a username or personal detail the conversation does not give you: ask "
         "(\"needs_input\"). A bot check you cannot clear is \"needs_user\": reply with `text` saying exactly "
         "what they need to do. They do it in the console, then tell you to carry on.\n"
         "A JavaScript dialog (an alert, a confirm, a prompt) your action opens is answered by Stealthbox at "

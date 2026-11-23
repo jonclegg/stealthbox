@@ -37,8 +37,8 @@ in Chromium against the real API (`pytest -m browser tests/console`).
 | Rule | Why | Test |
 |---|---|---|
 | One table maps a task's state to its label and colour (`states.js`) | Stealthbox 1 had two vocabularies for one thing | `test_every_state_has_one_label_colour_group_and_banner` |
-| Links in the banner and the conversation are real links | The save-login link was plain text to be long-pressed | `test_a_banner_link_is_a_real_link_and_a_dead_one_is_called_out` |
-| A link to 127.0.0.1 seen from anywhere else is called out | With no share the save-login link is dead on a phone | `test_a_link_to_this_computer_is_called_out_when_the_console_is_elsewhere` |
+| Links in the banner and the conversation are real links | A hand-off link was plain text to be long-pressed | `test_a_banner_link_is_a_real_link_and_a_dead_one_is_called_out` |
+| A link to 127.0.0.1 seen from anywhere else is called out | With no share a link to this computer is dead on a phone | `test_a_link_to_this_computer_is_called_out_when_the_console_is_elsewhere` |
 | Confirms are in the page | `confirm()` blocks a phone and looks like an error | `test_closing_a_task_asks_first_and_returns_to_the_list`, `test_settings_lists_devices_and_signs_one_out_after_asking` |
 | The settings meter uses the server's rules and limits | A meter that says "Fair" for a password the server refuses | `test_the_settings_meter_scores_passwords_exactly_as_the_server_does` |
 | Settings shows what is set up and the share's address from `GET /v1/status` | On this computer the console's own address opens nowhere else; the owner needs the share's | `test_settings_says_what_is_set_up_and_gives_the_share_address` |

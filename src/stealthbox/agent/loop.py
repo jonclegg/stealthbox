@@ -20,7 +20,7 @@ from patchright.sync_api import Error as PlaywrightError
 from patchright.sync_api import Page
 
 from stealthbox.agent import input, progress, prompt, signin
-from stealthbox.agent.actions import BY_NAME, KEPT_ASIDE, REPLY, Decision, Run, check, outside
+from stealthbox.agent.actions import BY_NAME, KEPT_ASIDE, PASSWORD_FIELD_REFUSED, REPLY, Decision, Run, check, outside
 from stealthbox.agent.model import parse_answer
 from stealthbox.agent.notebook import Notebook, note_site, reflect
 from stealthbox.agent.page import (
@@ -369,8 +369,9 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
         run.memory.append(decision.remember)
     if decision.note:
         job.notebook.add_note(note_site(decision.note.get("site"), url), decision.note["text"].strip(), job.task_id)
-    taken.action, taken.x, taken.y, taken.text = decision.action, decision.x, decision.y, decision.text
+    taken.action, taken.x, taken.y = decision.action, decision.x, decision.y
     if decision.action in KEPT_ASIDE:
+        taken.text = decision.text
         record(decision, f"{decision.action}: kept", cost, thinking)
         return None
     action_started = time.time()
@@ -400,6 +401,8 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     except (PlaywrightError, SurfaceError) as error:
         # One bad action does not end the run; the next step looks again.
         did = f"action failed: {first_line(error)}"
+    if did == PASSWORD_FIELD_REFUSED:
+        taken.text = None
     if progress.repeats(run.history, taken):
         # Two sites were lost this way: the same click 20 times over.
         did += REPEATED

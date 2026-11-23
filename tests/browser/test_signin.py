@@ -47,3 +47,14 @@ def test_a_password_field_in_a_shadow_root_is_found(harness):
     outcome = harness.run(typing("Shadow password", "hunter2"))
     assert outcome.kind == ASK_USER and outcome.text == HAND_OFF
     assert page.locator("#shadow-password").input_value() == ""
+
+
+def test_a_click_on_a_label_that_focuses_a_password_field_types_nothing(harness):
+    """The check before the click sees the label; the field it focuses is caught after it."""
+    page = harness.open("/signin/label.html")
+    box = page.locator("label").bounding_box()
+    x, y = round(box["x"] + box["width"] / 2), round(box["y"] + box["height"] / 2)
+    harness.run(lambda request: {"action": "type", "x": x, "y": y, "text": "hunter2"}, reply())
+    assert page.input_value("#secret") == ""
+    steps = (harness.folder / "steps.jsonl").read_text()
+    assert "hunter2" not in steps and "type refused: the field that took focus is a password field" in steps
