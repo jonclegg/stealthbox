@@ -1,9 +1,11 @@
 """Human input: what a person's hand does, as the action lists `Surface.send` takes.
 
-Every function here returns the box's /input actions (move, path, down, up, click,
-wheel, type, key, sleep) and nothing else: no I/O. A path is [x, y, ms] points, each
-`ms` after the one before, in viewport CSS pixels. Moves start from where the pointer
-really is (the caller passes the Surface's cursor).
+Every function here returns the box's /input actions that send exactly what they say
+(path, down, up, click with no point, wheel, type, key, sleep) and nothing else: no I/O.
+A path is [x, y, ms] points, each `ms` after the one before, in viewport CSS pixels.
+Moves start from where the pointer really is (the caller passes the Surface's cursor).
+The box moves an outside caller's click, move, hold and drag at a point with these same
+functions (box/input.py by_hand), so the agent and a bot driving the browser have one hand.
 
 The numbers below were measured against people and against what bot-check vendors
 score; docs/lessons/agent.md lists each with the test that guards it.

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from stealthbox.box import patchright_fixes
+from stealthbox.box import input as native_input, patchright_fixes
 from stealthbox.client import EXIT_CODES
 from stealthbox.client.commands import DEFAULT_WAIT_SECONDS
 
@@ -29,6 +29,9 @@ VALUES = {"working", "waiting", "stopped", "done", "failed", "cancelled", "user"
           "installing", "starting", "ready", "stopping", "true", "false", "null",
           "reported", "stuck", "step_cap", "cost_cap", "model", "browser", "interrupted", "error"}
 LAUNCHER_COMMANDS = {"start", "stop", "update"}
+# The box's POST /input: its actions, what they carry, and its answer's cursor.
+INPUT_WORDS = native_input.INPUT_ACTION_TYPES | {name for names in native_input.NUMBERS.values() for name in names} | {
+    "type", "button", "clicks", "delay_ms", "direction", "keys", "points", "text", "cursor"}
 
 
 def read(name: str) -> str:
@@ -217,7 +220,7 @@ def field_references(text: str) -> set[str]:
 @pytest.mark.parametrize("document", DOCUMENTS)
 def test_every_json_field_a_document_names_exists(document, real_fields, launcher_fields, commands):
     known = real_fields | launcher_fields
-    allowed_words = VALUES | NOT_FIELDS | set(commands)
+    allowed_words = VALUES | NOT_FIELDS | INPUT_WORDS | set(commands)
     unknown = sorted(span for span in field_references(read(document))
                      if span not in known and span not in allowed_words)
     assert not unknown, (f"{document} names fields the client and the launcher never print: {unknown}. "

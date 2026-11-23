@@ -22,6 +22,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from stealthbox.agent import input as human_input
+
 PERSONAS = Path(__file__).resolve().parent / "personas" / "personas.json"
 # What Fury's catalogue persona does not carry and a real Mac reports: WebGL2 limits,
 # shader precision, the WebGL2 extension list and the voice list, measured from Chrome
@@ -390,8 +392,9 @@ def catalogue_config(machine: dict, request: Request, host: Host, catalogue: Cat
     # (measured: HTMLAnchorElement has 33 members on a Mac, 32 without).
     config["translate"] = {"serviceAvailable": True}
     # A mouse wheel notch scrolls 40 px in Chrome on a Mac and 100 on Windows (patch
-    # 0056), where X11's is 120: wheelDeltaY / deltaY was -1, Linux's.
-    config["input"] = {"wheelNotchPixels": 40 if request.platform == "macos" else 100}
+    # 0056), where X11's is 120: wheelDeltaY / deltaY was -1, Linux's. The agent's own
+    # scrolling counts in the same notches.
+    config["input"] = {"wheelNotchPixels": human_input.notch_pixels(config["navigator"]["platform"])}
     # The catalogue captured its machines on an older Chrome; they present the core's.
     config["clientHints"]["brands"], config["clientHints"]["fullVersionList"] = chrome_brands(CHROME_FULL_VERSION)
     config["clientHints"]["fullVersion"] = CHROME_FULL_VERSION

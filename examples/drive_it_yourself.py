@@ -5,9 +5,11 @@ sign-ins), reached over CDP on this computer. Three rules keep it looking like a
 
   - Patchright 1.63.0 with Stealthbox's six driver fixes, never stock Playwright or
     Puppeteer (they send Runtime.enable, which sites detect).
-  - Mouse and keyboard go to the box's POST /input, which sends them as real X11 events.
-    Never page.mouse, page.keyboard, fill, press or click: those are CDP's input, which a
-    site can tell from a hand's.
+  - Mouse and keyboard go to the box's POST /input, which sends them as real X11 events
+    and moves as a hand does: a click at a point reaches it from where the pointer is,
+    along a curved path, and presses after a moment; typing keeps a typist's pace. Never
+    page.mouse, page.keyboard, fill, press or click: those are CDP's input, which a site
+    can tell from a hand's.
   - A site is entered at its front page and searched with its own search box, as a person
     who typed its address would.
 
@@ -44,8 +46,9 @@ def target_id(page: Page) -> str:
 
 
 def send_input(box: str, page: Page, actions: list[dict]) -> dict:
-    """Real mouse and keyboard events for the tab. Points are the page's CSS pixels; the
-    answer's `cursor` is where the pointer really is now."""
+    """Real mouse and keyboard events for the tab, moved as a hand moves. Points are the
+    page's CSS pixels; the answer's `cursor` is where the pointer really is now. The answer
+    comes once the hand is done: a reach is a few hundred ms, a hold its ms."""
     request = urllib.request.Request(f"{box}/input", method="POST", headers={"Content-Type": "application/json"},
                                      data=json.dumps({"target": target_id(page), "actions": actions}).encode())
     with urllib.request.urlopen(request, timeout=120) as answer:
@@ -74,7 +77,7 @@ def main() -> None:
         x, y = a_point_inside(page, "input[type=search], input[name=q], [role=searchbox]")
         send_input(arguments.box, page, [
             {"type": "click", "x": x, "y": y},
-            {"type": "type", "text": arguments.words, "delay_ms": 110},
+            {"type": "type", "text": arguments.words},
             {"type": "key", "keys": "Return"},
         ])
         page.wait_for_load_state("domcontentloaded", timeout=LOAD_SECONDS * 1000)
