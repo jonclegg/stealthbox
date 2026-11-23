@@ -45,7 +45,7 @@ def test_locked_out_says_for_how_long(console, server):
 
 
 def test_the_password_page_shows_strength_and_match_as_you_type(console, server):
-    link = server.context.links.issue(PASSWORD, None)
+    link = server.context.links.issue(PASSWORD)
     page = console.page
     page.goto(f"/link/{link.code}")
     expect(page.get_by_role("heading", name="Choose a new console password")).to_be_visible()
@@ -74,7 +74,7 @@ def test_the_password_page_shows_strength_and_match_as_you_type(console, server)
 
 
 def test_the_key_page_says_it_is_checking_then_that_it_is_saved(console, server):
-    link = server.context.links.issue(KEY, None)
+    link = server.context.links.issue(KEY)
     page = console.page
     page.goto(f"/link/{link.code}")
     key = page.get_by_label("OpenRouter key")

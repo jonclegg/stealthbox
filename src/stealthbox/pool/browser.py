@@ -37,7 +37,6 @@ from stealthbox.agent.page import Watcher, deliver_events, page_url, site_of, ta
 from stealthbox.agent.types import ASK_CALLER, ASK_USER, CANCELLED, DONE, FAILED, Controls, Model, Outcome
 from stealthbox.config import Config
 from stealthbox.data import Data
-from stealthbox.logins import Logins
 from stealthbox.pool.box import Box, BoxError, Opened
 from stealthbox.pool.surface import TabSurface
 from stealthbox.tasks.log import BROWSER, CALLER, ERROR, USER, WAITING
@@ -96,9 +95,7 @@ class Services:
     box: Box
     model: Model
     surfaces: SurfaceFactory
-    logins: Logins
     notebook: Notebook
-    login_link: Callable[[str], str]        # a one-time link where the user saves a site's login
     console_link: Callable[[str], str]      # the console, open at a task
 
 
@@ -531,9 +528,8 @@ class TaskBrowser:
             job = Job(task_id=task_id, message=text, sender=sender, message_seq=message,
                       conversation=conversation(entries, message), remembered=store.remembered(task_id),
                       page=page, watcher=self.watcher, surface=self.surface, model=services.model,
-                      config=services.config,
-                      controls=controls, folder=services.data.task(task_id), logins=services.logins,
-                      login_link=services.login_link, notebook=services.notebook, close_tab=self.close_tab,
+                      config=services.config, controls=controls, folder=services.data.task(task_id),
+                      notebook=services.notebook, close_tab=self.close_tab,
                       # Each step is in the steps file already; the store wakes whoever waits on the task.
                       on_step=lambda step: store.step_recorded(task_id),
                       # The main browser never moves to another way out under its caller.

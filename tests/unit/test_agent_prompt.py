@@ -28,7 +28,7 @@ def situation(**changes) -> prompt.Situation:
 def test_the_sections_come_in_order():
     text = prompt.build(situation())
     marks = ["You are Stealthbox.", "Today is Saturday 21 November 2026.", "Conversation so far:", "Caller's latest message: Find a kettle",
-             "Your notebook", "Your working memory", "Step 1.", "Current URL:", "Actions:", "To sign in,",
+             "Your notebook", "Your working memory", "Step 1.", "Current URL:", "Actions:", "A password is the user's",
              "If a bot check is on screen, work it", "Detected from the DOM right now:", "Reply with ONLY a JSON object"]
     positions = [text.index(mark) for mark in marks]
     assert positions == sorted(positions)
@@ -129,9 +129,9 @@ def test_the_answer_format_is_made_from_the_table():
     assert '"x": <int px>,  (for click, hover, type, select, hold, drag, save_images)' in text
 
 
-def test_the_rules_give_the_placeholders_and_the_payment_rule():
+def test_the_rules_leave_passwords_and_payments_to_the_user():
     rules = prompt.rules()
-    assert "{login.username}" in rules and "{login.password}" in rules and "{login.new_password}" in rules
+    assert "{login." not in rules and "never type" in rules and "needs_user" in rules
     assert "A payment is the user's" in rules and "{card." not in rules and "{profile." not in rules
 
 

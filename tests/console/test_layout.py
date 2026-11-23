@@ -94,12 +94,12 @@ def test_dark_mode_has_its_own_colours(devices, server):
 
 
 def test_sign_in_and_one_time_pages_fit(console, server):
-    from stealthbox.api.links import KEY, LOGIN, PASSWORD
+    from stealthbox.api.links import KEY, PASSWORD
     page = console.page
     page.goto("/console")
     console.assert_fits()
-    for kind, site in ((KEY, None), (PASSWORD, None), (LOGIN, "a-very-long-site-name-for-testing-it.example.com")):
-        link = server.context.links.issue(kind, site)
+    for kind in (KEY, PASSWORD):
+        link = server.context.links.issue(kind)
         page.goto(f"/link/{link.code}")
         expect(page.locator("h1")).to_be_visible()
         console.assert_fits()

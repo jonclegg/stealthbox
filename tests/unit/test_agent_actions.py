@@ -50,8 +50,8 @@ def test_a_reply_status_maps_to_an_ending():
     ({"action": "reply", "text": "Done.", "status": "Needs_User"}, Decision(action="reply", text="Done.",
                                                                           status="needs_user")),
     ({"action": "save_images"}, Decision(action="save_images")),
-    ({"action": "type", "text": "{login.new_password}", "username": "a@b.example", "x": 1, "y": 2},
-     Decision(action="type", text="{login.new_password}", username="a@b.example", x=1, y=2)),
+    ({"action": "type", "text": "kettle", "username": "a@b.example", "x": 1, "y": 2},
+     Decision(action="type", text="kettle", x=1, y=2)),
 ])
 def test_an_answer_becomes_a_decision_with_only_its_actions_arguments(answer, expected):
     assert check(answer) == expected

@@ -87,16 +87,6 @@ def test_waiting_for_the_user_with_no_link(run, api, fixed_ids):
         "in the console the task carries on by itself." + PASSWORD_NOTE)
 
 
-def test_a_question_about_saving_a_login_says_how_to_get_a_fresh_link(run, api, fixed_ids):
-    """The link in the question lasts 15 minutes and the question stays open as long as it takes."""
-    body = run("chat", "ask user login", "--json").json
-    assert body["task"]["site"] == "shop.example.com"
-    assert ("then run `stealthbox wait " + TASK_ID + "`. The save-login link in the text expires after 15 minutes: "
-            "if it has, run `stealthbox login-link shop.example.com` for a new one and send that.") in body["next"]
-    plain = run("chat", "ask user", "--json").json
-    assert "login-link" not in plain["next"]
-
-
 def test_waiting_for_the_caller_then_the_answer(run, api, fixed_ids):
     body = run("chat", "ask caller", "--json").json
     assert body["task"]["waiting"]["for"] == "caller"

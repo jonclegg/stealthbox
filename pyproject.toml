@@ -10,14 +10,13 @@ requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
     "aiohttp>=3.11,<4",
-    "cryptography>=44",
     "patchright==1.63.0",
     "pillow>=11",
 ]
 
 [project.optional-dependencies]
 box = ["mss>=10", "geoip2>=5", "httpx[socks]>=0.28"]
-test = ["pytest>=8", "pytest-asyncio>=0.25", "pytest-aiohttp>=1.1", "pyyaml>=6"]
+test = ["cryptography>=44", "pytest>=8", "pytest-asyncio>=0.25", "pytest-aiohttp>=1.1", "pyyaml>=6"]
 
 [project.scripts]
 stealthbox-client = "stealthbox.cli:main"

@@ -31,8 +31,6 @@ DOCUMENTED = {
     ("POST", "/v1/links", "token"),
     ("GET", "/link/{code}", "code"),
     ("POST", "/link/{code}", "code"),
-    ("GET", "/v1/logins", "device"),
-    ("DELETE", "/v1/logins/{site}", "device"),
     ("POST", "/v1/share", "token"),
     ("DELETE", "/v1/share", "token"),
     ("POST", "/v1/smoke", "token"),

@@ -127,10 +127,6 @@ def test_share_without_a_console_password_gives_the_owner_a_link_through_it_to_c
     assert "has no password yet" in text and "Give the owner this link to choose it: https://example.trycloudflare.com/link/" in text
 
 
-def test_a_login_link_says_how_to_get_one_through_the_share(run, api):
-    assert "then `stealthbox login-link shop.example.com` again" in run("login-link", "shop.example.com", "--json").json["next"]
-
-
 def test_unshare(run, api):
     """The client answers `shared: false` whatever the API said; the API's own `stopped` is in tests/api/test_share.py."""
     result = run("unshare", "--json")
@@ -168,36 +164,6 @@ def test_key_has_no_wait_one_way_to_check_is_status(run, api):
     result = run("key", "--wait", "5", "--json")
     assert result.code == 2 and "--wait" in result.json["error"]
     assert "stealthbox status" in run("key", "--json").json["next"]
-
-
-def test_login_link(run, api):
-    result = run("login-link", "shop.example.com", "--json")
-    assert api.link_requests == [{"kind": "login", "site": "shop.example.com"}]
-    assert "never ask for the password in chat" in result.json["next"]
-
-
-def test_logins(run, api):
-    body = run("logins", "--json").json
-    assert body["logins"] == [{"site": "example.com", "username": "amy@example.com", "when": 1_700_000_000.0}]
-    assert "password" not in str(body)
-    assert "example.com  amy@example.com  saved 2023-11-14 22:13 UTC" in run("logins").out
-    api.logins.forget("example.com")
-    assert run("logins").out.startswith("No saved logins.")
-
-
-def test_forgetting_a_login_that_is_not_saved_passes_the_apis_refusal_through(run, api):
-    result = run("forget-login", "nowhere.example.com", "--json")
-    assert result.code == 1
-    assert result.json == {"ok": False, "error": "no login is saved for nowhere.example.com",
-                           "next": "stealthbox logins"}
-
-
-def test_forget_login(run, api):
-    result = run("forget-login", "example.com", "--json")
-    assert (result.code, result.json) == (0, {"ok": True, "site": "example.com", "forgotten": True})
-    assert api.logins.list() == []
-    api.logins.save("example.com", "amy@example.com", "never shown")
-    assert run("forget-login", "example.com").out == "Forgot the saved login for example.com.\n"
 
 
 # smoke -------------------------------------------------------------------------------------------------
@@ -243,7 +209,7 @@ def test_help_json_lists_every_command(run):
     body = run("help", "--json").json
     names = [command["name"] for command in body["commands"]]
     assert names == ["status", "chat", "wait", "task", "tasks", "stop-task", "close", "share", "unshare", "key",
-                     "password", "logins", "login-link", "forget-login", "smoke", "help"]
+                     "password", "smoke", "help"]
     assert all(command["description"] and "arguments" in command for command in body["commands"])
     assert body["launcher_commands"] == ["start", "stop", "update"]
 
@@ -255,8 +221,8 @@ def test_help_needs_no_token_and_no_data_folder(run):
 
 EVERY_COMMAND = [
     ["status"], ["chat", "finish"], ["wait", "donetask", "--seconds", "0"], ["task", "donetask"], ["tasks"],
-    ["stop-task", "donetask"], ["close", "donetask"], ["share"], ["unshare"], ["key"], ["password"], ["logins"],
-    ["login-link", "example.com"], ["forget-login", "example.com"], ["smoke", "example.com"], ["help"],
+    ["stop-task", "donetask"], ["close", "donetask"], ["share"], ["unshare"], ["key"], ["password"],
+    ["smoke", "example.com"], ["help"],
 ]
 
 

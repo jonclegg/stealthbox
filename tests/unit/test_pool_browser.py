@@ -18,7 +18,6 @@ from stealthbox.agent.notebook import Notebook
 from stealthbox.agent.types import ASK_CALLER, ASK_USER, CANCELLED, DONE, FAILED, Outcome
 from stealthbox.config import Config
 from stealthbox.data import Data
-from stealthbox.logins import Logins
 from stealthbox.pool import browser as browser_module
 from stealthbox.pool.box import BoxError
 from stealthbox.pool.browser import NEW_TAB, Services, TabUnreachable, TaskBrowser, report, site_in_message
@@ -102,7 +101,7 @@ def store(tmp_path):
 def browser(tmp_path, store, monkeypatch):
     data = store.data
     services = Services(config=Config(data_dir=data.root), data=data, store=store, box=Box(), model=None,
-                        surfaces=None, logins=Logins(data), notebook=Notebook(data), login_link=lambda site: "",
+                        surfaces=None, notebook=Notebook(data),
                         console_link=console_link)
     made = TaskBrowser("s_task-one", "task-one", None, services, Owner())
     made.surface = Surface()
@@ -306,7 +305,7 @@ WORKER_THAT_DIES = textwrap.dedent("""
     store = FullDisk(data)
     store.create("task-one", "Buy a kettle", "caller")
     services = Services(config=Config(data_dir=data.root), data=data, store=store, box=None, model=None,
-                        surfaces=None, logins=None, notebook=None, login_link=None, console_link=None)
+                        surfaces=None, notebook=None, console_link=None)
     browser = TaskBrowser("s_task-one", "task-one", None, services, Owner())
     browser.start()
     browser.put(RunMessage(2))
@@ -389,7 +388,7 @@ TAB = "4F1C0A2B9D8E7F6A5B4C3D2E1F0A9B8C"
 def helper(tmp_path, store, monkeypatch):
     data = store.data
     services = Services(config=Config(data_dir=data.root), data=data, store=store, box=Box(), model=None,
-                        surfaces=None, logins=Logins(data), notebook=Notebook(data), login_link=lambda site: "",
+                        surfaces=None, notebook=Notebook(data),
                         console_link=console_link)
     made = TaskBrowser("s_task-one", "task-one", TAB, services, Owner())
     made.surface = Surface()

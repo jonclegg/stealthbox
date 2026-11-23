@@ -90,7 +90,6 @@ class Config:
     read_links: int = 60
     image_candidates: int = 150              # save_images: the addresses a page offers that are tried
     image_load_seconds: float = 30.0         # save_images: the page loading the photos it had not loaded yet
-    username_min_length: int = 3             # a username a person gave, for a new password: "den" is in every message
     pause_scale: float = 1.0                 # the pauses between actions (agent/input.py); tests set 0
 
     # Browsers

@@ -15,7 +15,7 @@ from aiohttp import web
 
 from stealthbox.api.auth import ApiToken, ConsolePassword, Devices, SignInRefused, origin_allowed
 from stealthbox.api.context import CONTEXT, Context
-from stealthbox.api.handlers import console, logins, smoke, status, tasks, viewer
+from stealthbox.api.handlers import console, smoke, status, tasks, viewer
 from stealthbox.api.handlers import links as link_handlers
 from stealthbox.api.handlers import share as share_handlers
 from stealthbox.api.http import ANYONE, CALLER_KEY, DEVICE, LINK, TOKEN, ApiError, Caller, LinkGone, failure
@@ -25,7 +25,6 @@ from stealthbox.api.pages import page
 from stealthbox.api.protocols import Smoke
 from stealthbox.config import Config
 from stealthbox.data import Data
-from stealthbox.logins import Logins
 from stealthbox.pool.types import Pool
 from stealthbox.share import Share, ShareFailed
 from stealthbox.tasks.store import NoSuchTask, Refused, TaskStore
@@ -66,8 +65,6 @@ ROUTES = (
     Route("POST", "/v1/links", BY_TOKEN, link_handlers.make_link),
     Route("GET", "/link/{code}", BY_CODE, link_handlers.show_link),
     Route("POST", "/link/{code}", BY_CODE, link_handlers.submit_link),
-    Route("GET", "/v1/logins", BY_DEVICE, logins.list_logins),
-    Route("DELETE", "/v1/logins/{site}", BY_DEVICE, logins.forget_login),
     Route("POST", "/v1/share", BY_TOKEN, share_handlers.start_share),
     Route("DELETE", "/v1/share", BY_TOKEN, share_handlers.stop_share),
     Route("POST", "/v1/smoke", BY_TOKEN, smoke.start_smoke),
@@ -160,11 +157,11 @@ async def headers(request: web.Request, handler: Handler) -> web.StreamResponse:
     return response
 
 
-def create_app(config: Config, data: Data, store: TaskStore, pool: Pool, share: Share, logins: Logins, smoke: Smoke,
+def create_app(config: Config, data: Data, store: TaskStore, pool: Pool, share: Share, smoke: Smoke,
                *, validate_key: Callable[[str, float], None] = check_key,
                clock: Callable[[], float] = time.time) -> web.Application:
     context = Context(
-        config=config, data=data, store=store, pool=pool, share=share, logins=logins, smoke=smoke,
+        config=config, data=data, store=store, pool=pool, share=share, smoke=smoke,
         token=ApiToken(data), password=ConsolePassword(data, config, clock), devices=Devices(data, config, clock),
         links=Links(config.link_seconds, clock), validate_key=validate_key,
         waiters=ThreadPoolExecutor(max_workers=config.waiting_threads, thread_name_prefix="waiting"),

@@ -1,8 +1,8 @@
 """One-time links: the single way a person types a secret that must not pass through an agent.
 
 A link is a random code good for `link_seconds` and for one use, however many requests
-race for it. Three kinds share the mechanism: `key` (paste the OpenRouter key), `password`
-(set or reset the console password) and `login` (save one site's username and password).
+race for it. Two kinds share the mechanism: `key` (paste the OpenRouter key) and `password`
+(set or reset the console password).
 """
 
 from __future__ import annotations
@@ -12,15 +12,14 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
-KEY, PASSWORD, LOGIN = "key", "password", "login"
-KINDS = (KEY, PASSWORD, LOGIN)
+KEY, PASSWORD = "key", "password"
+KINDS = (KEY, PASSWORD)
 
 
 @dataclass(frozen=True)
 class Link:
     code: str
     kind: str
-    site: str | None            # the one site a login link is for
     expires: float
 
 
@@ -31,12 +30,10 @@ class Links:
         self.lock = threading.Lock()
         self.links: dict[str, Link] = {}
 
-    def issue(self, kind: str, site: str | None) -> Link:
+    def issue(self, kind: str) -> Link:
         if kind not in KINDS:
             raise ValueError(f"a link is one of {', '.join(KINDS)}")
-        if (kind == LOGIN) != (site is not None):
-            raise ValueError("a login link names its site, and the others do not")
-        link = Link(code=secrets.token_urlsafe(16), kind=kind, site=site, expires=self.clock() + self.seconds)
+        link = Link(code=secrets.token_urlsafe(16), kind=kind, expires=self.clock() + self.seconds)
         with self.lock:
             self._forget_expired()
             self.links[link.code] = link

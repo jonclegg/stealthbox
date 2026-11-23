@@ -176,8 +176,7 @@ def test_usage_error_in_text_mode(run_process, api):
 
 @pytest.mark.parametrize("arguments", [
     [], ["frobnicate"], ["chat", ""], ["chat", "hi", "--wait", "-5"], ["chat", "hi", "--wait", "soon"],
-    ["chat", "hi", "--bogus"], ["wait"], ["task"], ["stop-task"], ["close", "a", "b"], ["login-link"],
-    ["forget-login"], ["smoke"], ["smoke", "a.com", "--run", "x"], ["status", "extra"], ["help", "nothing"],
+    ["chat", "hi", "--bogus"], ["wait"], ["task"], ["stop-task"], ["close", "a", "b"], ["smoke"], ["smoke", "a.com", "--run", "x"], ["status", "extra"], ["help", "nothing"],
     ["key", "--wait", "5"],
 ])
 def test_wrong_usage_exits_2_and_says_so_as_json(run, api, arguments):
@@ -193,15 +192,15 @@ def test_abbreviated_flags_are_not_guessed(run, api):
 
 
 def test_a_bug_in_the_client_is_still_one_answer(run, api, monkeypatch):
-    # First run in the image: a login's time the client could not format ended `stealthbox
-    # logins --json` in a traceback, with nothing on stdout for the bot to read.
+    # First run in the image: a time the client could not format ended `stealthbox tasks
+    # --json` in a traceback, with nothing on stdout for the bot to read.
     def broken(seconds):
         raise TypeError("'str' object cannot be interpreted as an integer")
     monkeypatch.setattr(render, "clock", broken)
-    api.logins.save("example.com", "amy@example.com", "never shown")
-    result = run("logins", "--json")
+    api.seed("done-task", ("message", "caller", {"id": "m", "text": "Find shoes."}))
+    result = run("tasks", "--json")
     assert result.code == 1
     assert result.json["ok"] is False and result.json["error"].startswith("the stealthbox client hit a bug: TypeError")
     assert "Traceback" in result.err
-    text = run("logins")
+    text = run("tasks")
     assert text.code == 1 and text.out == "" and "Error: the stealthbox client hit a bug" in text.err

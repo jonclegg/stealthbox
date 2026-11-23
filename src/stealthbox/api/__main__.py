@@ -17,11 +17,8 @@ from stealthbox.agent.model import OpenRouter
 from stealthbox.agent.notebook import Notebook
 from stealthbox.agent.types import Model
 from stealthbox.api.app import create_app
-from stealthbox.api.context import CONTEXT
-from stealthbox.api.links import LOGIN
 from stealthbox.config import Config
 from stealthbox.data import Data
-from stealthbox.logins import Logins
 from stealthbox.pool.box import Box
 from stealthbox.pool.browser import Services, SurfaceFactory, TaskBrowser
 from stealthbox.pool.pool import TaskPool, cgroup_memory
@@ -40,20 +37,14 @@ def assemble(config: Config, data: Data, *, model: Model, surfaces: Callable[[Bo
     for task_id in store.recover():
         logger.info("Task %s was cut off by the restart: its run ends as failed (interrupted)", task_id)
     share = Share(config)
-    logins = Logins(data)
     box = Box(box_url, data.api_token, config)
 
-    def login_link(site: str) -> str:
-        # The app's own one-time links, so the page it opens is the one `POST /v1/links` makes.
-        link = application[CONTEXT].links.issue(LOGIN, site)
-        return f"{share.base_url()}/link/{link.code}"
-
     services = Services(config=config, data=data, store=store, box=box, model=model, surfaces=surfaces(box, config),
-                        logins=logins, notebook=Notebook(data), login_link=login_link,
+                        notebook=Notebook(data),
                         console_link=share.console_link)
     pool = TaskPool(config, store, box,
                     lambda key, task_id, tab, owner: TaskBrowser(key, task_id, tab, services, owner), cgroup_memory())
-    application = create_app(config, data, store, pool, share, logins, Smoke(services, pool))
+    application = create_app(config, data, store, pool, share, Smoke(services, pool))
 
     async def start_pool(app: web.Application) -> None:
         pool.start()

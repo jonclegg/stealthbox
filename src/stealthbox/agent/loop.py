@@ -19,7 +19,7 @@ import stealthbox_botcheck as botcheck
 from patchright.sync_api import Error as PlaywrightError
 from patchright.sync_api import Page
 
-from stealthbox.agent import input, progress, prompt, secrets
+from stealthbox.agent import input, progress, prompt, signin
 from stealthbox.agent.actions import BY_NAME, KEPT_ASIDE, REPLY, Decision, Run, check, outside
 from stealthbox.agent.model import parse_answer
 from stealthbox.agent.notebook import Notebook, note_site, reflect
@@ -33,7 +33,6 @@ from stealthbox.agent.types import (
     Outcome, Screenshot, Step, Surface, SurfaceError,
 )
 from stealthbox.config import Config
-from stealthbox.logins import Logins
 from stealthbox.tasks.log import BROWSER, COST_CAP, MODEL, REPORTED, STEP_CAP, STUCK, StepsFile
 
 logger = logging.getLogger("stealthbox.agent")
@@ -95,8 +94,6 @@ class Job:
     config: Config
     controls: Controls                  # set from other threads; read between steps
     folder: Path                        # the task's folder: steps.jsonl, shots/, files/
-    logins: Logins
-    login_link: Callable[[str], str]    # a one-time link where the user saves a login for a site
     notebook: Notebook
     # Closes a tab by its CDP target id without Patchright (the browser's /json/close/<id>).
     # Called from the watchdog's thread while the job's thread is stuck in a hung call.
@@ -378,7 +375,7 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
         return None
     action_started = time.time()
     try:
-        decision = secrets.settle(run, decision)
+        decision = signin.settle(run, decision)
     except PlaywrightError as error:  # the page navigated or closed under the check; the next step looks again
         record(decision, f"action failed: {first_line(error)}", cost, thinking)
         return None

@@ -27,8 +27,8 @@ what is written here.
 
 ## What is in and what is out
 
-In: the box, the agent, tasks, the CLI, the console (watch, take over, answer), saved
-logins, `stealthbox share` (a Cloudflare quick tunnel), the installers, the smoke test, one
+In: the box, the agent, tasks, the CLI, the console (watch, take over, answer),
+`stealthbox share` (a Cloudflare quick tunnel), the installers, the smoke test, one
 document for bots.
 
 Out (they stay in Stealthbox 1): site tools and the `/mcp` endpoint, MCP servers the agent
@@ -68,8 +68,7 @@ src/stealthbox/
   api/app.py                   the HTTP application and its route table
   api/auth.py                  API token, console password, devices
   api/links.py                 one-time links
-  api/handlers/*.py            tasks, console, links, logins, share, smoke, status, viewer
-  logins.py                    saved logins, encrypted
+  api/handlers/*.py            tasks, console, links, share, smoke, status, viewer
   share.py                     the quick tunnel
   smoke.py                     visit sites, screenshot each, report
   cli.py, client/              the client: commands, the next sentence for each state, text output
@@ -221,9 +220,8 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 | `GET /v1/changes?after=<n>&wait=25` | device | a counter that moves whenever any task changes, for the console's list |
 | `GET /viewer/{id}` (WebSocket) | device | the task's live browser (RFB over WebSocket), opening its browser if it has none |
 | `GET /viewer/{id}` (no upgrade) | device | whether a view would work, opening nothing and keeping no connection: 200 `{"browser_open": bool}`, 503 no browser can be opened, 502 its screen does not answer |
-| `POST /v1/links` | token | `{"kind": "key" or "password" or "login", "site": "..."}`: a one-time link, good 15 minutes |
+| `POST /v1/links` | token | `{"kind": "key" or "password"}`: a one-time link, good 15 minutes |
 | `GET /link/{code}`, `POST /link/{code}` | code | the page behind a one-time link, and its form |
-| `GET /v1/logins`, `DELETE /v1/logins/{site}` | device | saved logins: site, username, when; never a password |
 | `POST /v1/share`, `DELETE /v1/share` | token | start or stop the quick tunnel. With no console password yet it starts all the same (nobody can sign in) and answers a one-time link through it to choose one |
 | `POST /v1/smoke`, `GET /v1/smoke/{id}` | token | visit sites and report: `state` and one result per site |
 | `GET /console`, `POST /console/sign-in`, `POST /console/sign-out` | none | the console or its sign-in page |
@@ -246,9 +244,8 @@ GET /v1/status       {"ready": true, "browser": {"ready": true, "browsers": 0, "
                       "console_url": "http://127.0.0.1:8423/console", "version": "2.0.0.dev0"}
                      (`browser` is what the pool reports; `share_url` is the tunnel's address while shared;
                       `console_url` is the link the owner opens: STEALTHBOX_URL's, else the share's, else this computer's)
-POST /v1/links       201 {"url": "http://127.0.0.1:8423/link/<code>", "kind": "key", "site": null,
-                          "expires_in_seconds": 900}            (`site` is set for kind `login`)
-GET /v1/logins       {"logins": [{"site": "example.com", "username": "amy@example.com", "when": 1700000000.0}]}
+POST /v1/links       201 {"url": "http://127.0.0.1:8423/link/<code>", "kind": "key",
+                          "expires_in_seconds": 900}
 POST /v1/share       {"url": "https://<name>.trycloudflare.com", "console_url": "https://<name>.trycloudflare.com/console",
                       "password_url": null}
                      (with no console password yet: "console_url": null and "password_url":
@@ -346,14 +343,13 @@ All in `config.py`: 12 steps in a row with no change on the page ends the run `s
 8 a message; a cost cap a message; 3 model failures in a row; a 120-second watchdog on
 every browser call of the agent's (never while the user has taken over). The no-progress check runs before the model call, not after.
 
-### Secrets
+### Sign-ins and payments
 
-The model never sees a password. It types `{login.username}` and `{login.password}`, and
-Stealthbox types the saved values. Anything headed for a password field becomes the saved
-password, or an `ask_user` with a link to save one. A new account's password is made by
-Stealthbox, only for a username a caller's or user's message gave whole, and never over a
-login saved for another account (the user is asked instead). Payments are the user's:
-the agent asks the user to pay in the console.
+The agent never types a password and Stealthbox keeps none. A `type` headed for a
+password field (masked, or one the page labels a password) becomes a hand-off: the user
+signs in, or makes the account, in the console and tells the run to carry on. The
+profile keeps the session. Payments are the user's too: the agent asks the user to pay in
+the console.
 
 ## The pool
 
@@ -492,7 +488,7 @@ all on one stylesheet.
   **Take over**, **Hand back**, **Stop**, a message box.
 - When a task waits on the user: what it needs, a link that can be tapped, and
   **Done, carry on**.
-- Settings: password, devices, saved logins, what is set up (browser, model key, share,
+- Settings: password, devices, what is set up (browser, model key, share,
   version) and the address for other devices (the share's while shared).
 
 Its addresses: `/console` (the list), `/console#<task>` (a task), `/console#/settings`, and
@@ -501,7 +497,7 @@ Its addresses: `/console` (the list), `/console#<task>` (a task), `/console#/set
 `after`, `steps_after` and a wait, and `GET /v1/tasks/{id}/steps` only when the task counts
 more steps than it has, so the line of what it is doing now follows each step. The live
 view is the WebSocket `/viewer/{id}`; when it fails to open, one plain `GET /viewer/{id}`
-says why. Settings reads `GET /v1/status`, `GET /v1/devices` and `GET /v1/logins` when it
+says why. Settings reads `GET /v1/status` and `GET /v1/devices` when it
 opens. There is no other channel and nothing polls faster than its wait. A link it shows
 always opens from where the person is: when the console is reached through a share, links
 use the share's address.
@@ -521,7 +517,6 @@ object: `{"ok": true, ...}` or `{"ok": false, "error": "...", "next": "..."}`.
 | `stop-task <task>`, `close <task>` | |
 | `share`, `unshare` | the console link for other devices; with no console password yet, a one-time link through it to choose one. `unshare --json` answers `{"shared": false}` (the API's own answer is `{"stopped": ...}`, above) |
 | `key`, `password` | one-time pages for the model key and the console password |
-| `logins`, `login-link <site>`, `forget-login <site>` | |
 | `smoke <site> ... [--seconds <n>]`, `smoke --run <id>` | prove it reaches the sites named; waits 75 seconds unless told, then says how to keep waiting |
 | `help [<command>]` | usage; `help --json` is the command list |
 
@@ -536,8 +531,8 @@ computer.
 
 | Folder | What runs | Needs |
 |---|---|---|
-| `tests/unit` | pure logic: the log, progress, answers, prompt, auth, links, logins, input timing, persona assembly, the pool's rules, the box's code with fakes | nothing |
-| `tests/api` | the HTTP API black-box, with the real saved logins and share and a fake pool and smoke test | nothing |
+| `tests/unit` | pure logic: the log, progress, answers, prompt, auth, links, input timing, persona assembly, the pool's rules, the box's code with fakes | nothing |
+| `tests/api` | the HTTP API black-box, with the real share and a fake pool and smoke test | nothing |
 | `tests/cli` | every command's output and exit code; `AGENTS.md` and `README.md` checked against the client and the launcher | nothing |
 | `tests/install` (`test_*.py`) | the launcher and the installers run for real against fake docker, curl and engine installers; the Windows scripts read as text | a POSIX shell |
 | `tests/browser` | the loop on a real Chromium against the local test sites, with a scripted model | Chromium |

@@ -19,7 +19,7 @@ async def start_share(request: web.Request) -> web.Response:
     address = await context.share.start()
     if context.password.is_set():
         return reply({"url": address, "console_url": f"{address}/console", "password_url": None})
-    link = context.links.issue(PASSWORD, None)
+    link = context.links.issue(PASSWORD)
     return reply({"url": address, "console_url": None, "password_url": f"{address}/link/{link.code}"})
 
 

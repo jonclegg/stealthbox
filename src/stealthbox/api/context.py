@@ -17,7 +17,6 @@ from stealthbox.box.guards import host_is_loopback
 from stealthbox.api.protocols import Smoke
 from stealthbox.config import Config
 from stealthbox.data import Data
-from stealthbox.logins import Logins
 from stealthbox.pool.types import Pool
 from stealthbox.share import Share
 from stealthbox.tasks.store import TaskStore
@@ -34,7 +33,6 @@ class Context:
     store: TaskStore
     pool: Pool
     share: Share
-    logins: Logins
     smoke: Smoke
     token: ApiToken
     password: ConsolePassword

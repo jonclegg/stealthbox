@@ -9,8 +9,8 @@ from aiohttp import web
 
 from stealthbox.api.auth import GUESSABLE, password_refusal
 from stealthbox.api.handlers.console import form_text, html_response
-from stealthbox.api.http import CALLER_KEY, ApiError, LinkGone, context_of, read_object, reply, checked_site
-from stealthbox.api.links import KEY, KINDS, LOGIN, PASSWORD, Link
+from stealthbox.api.http import CALLER_KEY, ApiError, LinkGone, context_of, read_object, reply
+from stealthbox.api.links import KEY, KINDS, PASSWORD, Link
 from stealthbox.api.openrouter import KeyRejected
 from stealthbox.api.pages import Markup, page, problem
 from stealthbox.data import write_private
@@ -24,8 +24,8 @@ async def make_link(request: web.Request) -> web.Response:
     kind = body.get("kind")
     if kind not in KINDS:
         raise ApiError(400, f'"kind" is one of {", ".join(KINDS)}', None)
-    link = context.links.issue(kind, checked_site(body.get("site")) if kind == LOGIN else None)
-    return reply({"url": f"{context.share.base_url()}/link/{link.code}", "kind": kind, "site": link.site,
+    link = context.links.issue(kind)
+    return reply({"url": f"{context.share.base_url()}/link/{link.code}", "kind": kind,
                   "expires_in_seconds": int(context.config.link_seconds)}, 201)
 
 
@@ -45,12 +45,7 @@ def password_form(request: web.Request, link: Link, message: str | None = None) 
                 guessable=Markup(json.dumps(GUESSABLE)))
 
 
-def login_form(request: web.Request, link: Link, message: str | None = None, username: str = "") -> str:
-    return page(f"Save your {link.site} login", "login", code=link.code, site=link.site, username=username,
-                message=problem(message))
-
-
-FORMS = {KEY: key_form, PASSWORD: password_form, LOGIN: login_form}
+FORMS = {KEY: key_form, PASSWORD: password_form}
 
 
 async def show_link(request: web.Request) -> web.Response:
@@ -89,25 +84,13 @@ async def save_password(request: web.Request, link: Link, form) -> web.Response:
     return response
 
 
-async def save_login(request: web.Request, link: Link, form) -> web.Response:
-    context = context_of(request)
-    username, password = form_text(form, "username").strip(), form_text(form, "password")
-    if not username or not password:
-        return html_response(login_form(request, link, "Both the username and the password are needed.",
-                                        username), 400)
-    use_up(context, link)
-    await asyncio.to_thread(context.logins.save, link.site, username, password)
-    return html_response(page("Saved", "saved", detail=f"Stealthbox will sign in to {link.site} with this login.",
-                              after=GO_BACK))
-
-
 def use_up(context, link: Link) -> None:
     """The form was right: the link is spent. Of any number of requests racing for it, one gets here."""
     if context.links.take(link.code) is None:
         raise LinkGone
 
 
-SAVERS = {KEY: save_key, PASSWORD: save_password, LOGIN: save_login}
+SAVERS = {KEY: save_key, PASSWORD: save_password}
 
 
 async def submit_link(request: web.Request) -> web.Response:
