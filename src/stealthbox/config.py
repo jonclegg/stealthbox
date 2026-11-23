@@ -112,6 +112,7 @@ class Config:
     window_min_width: int = 800              # a window shrunk below this is maximized again
     window_min_height: int = 500
     window_restore_seconds: tuple[float, float] = (0.4, 0.8)   # a window coming back on screen once restored
+    flat_screenshot_stddev: float = 1.0      # a screenshot no channel of which varies more is one flat colour
     smoke_check_steps: int = 12              # steps the agent gets to work one site's bot check
     smoke_most_sites: int = 20               # sites one smoke test may visit
     # A front page's own scripts settling, and a check that shows a moment after the load.

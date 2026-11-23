@@ -23,6 +23,7 @@ Stealthbox 2: a clean rewrite. It runs beside an older Stealthbox (its container
 - The date the agent is told is the browser's own, whose timezone is the way out's, not the box's clock.
 - On a Linux host the API token (`~/.stealthbox2/data/api-token`) is yours, not root's, so a program of yours on that computer can call the task API with it (found 2026-11-22 running an owner's program on a Linux laptop). It is handed over at every start, so an install gets it on its next `stealthbox start`; nothing to do, no cost.
 - Driving the browser yourself: `examples/drive_it_yourself.py`, and the Patchright fixes run as `python3 ~/.stealthbox2/app/src/stealthbox/box/patchright_fixes.py`.
+- On a Mac host (and wherever the Mac or Windows persona runs without a GPU) the agent's screenshots and the console's live view show the browser: they were a flat grey, and the agent worked from page text alone. A screenshot of one flat colour of a page that has content is no longer handed to the agent as the page; it is retried, and the run ends if it stays that way. Nothing to do; it costs nothing.
 
 **Operators.**
 - Install: `curl -fsSL https://raw.githubusercontent.com/jonclegg/stealthbox/main/install.sh | sh` (macOS, Linux) or `install.ps1` (Windows). Without a container engine the installer changes nothing and exits 3 until `STEALTHBOX_INSTALL_DOCKER=yes` is set.
