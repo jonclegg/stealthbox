@@ -53,7 +53,7 @@ def clock():
 @pytest.fixture
 def config(tmp_path):
     return Config(data_dir=tmp_path / "data", longest_wait_seconds=0.4, password_scrypt_n=2 ** 10,
-                  screen_answer_seconds=0.3, agents_document=tmp_path / "AGENTS.md")
+                  screen_answer_seconds=0.3, open_check_seconds=0.05, agents_document=tmp_path / "AGENTS.md")
 
 
 @pytest.fixture

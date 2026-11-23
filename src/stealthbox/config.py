@@ -126,6 +126,7 @@ class Config:
 
     # Waiting
     longest_wait_seconds: float = 25.0       # under a Cloudflare tunnel's 100-second limit
+    open_check_seconds: float = 1.0          # the console's list of what is open: how often a wait looks again
     link_seconds: float = 900.0              # a one-time link
     waiting_threads: int = 256               # one thread per request waiting on a task or the change counter
     viewer_threads: int = 64                 # one per live view waiting for its browser to open

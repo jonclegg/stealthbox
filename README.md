@@ -51,9 +51,9 @@ And the rest of your list: *"Tell me if Denver to Lisbon in May drops under $700
 
 ## Watch it, or step in
 
-When a site needs you, like a sign-in, Stealthbox stops and your agent sends you a link to the console. You sign in on the page from your phone or any computer, tap **Done, carry on**, and it carries on.
+When a site needs you, like a sign-in, Stealthbox stops and your agent sends you a link to the console. You sign in on the page from your phone or any computer, tell your agent you're done, and it carries on.
 
-The console is a private link behind a password you choose. In it you can see every task and what it is doing right now, watch the live browser, take over the mouse, type in it, hand it back, send a task a message, or stop it.
+The console is a private link behind a password you choose. It lists what is open (the browser's tabs, and any task's own browser) and shows the one you pick, live: click and type in it, or make it full screen.
 
 ## Saved logins
 

@@ -64,8 +64,9 @@ def test_waiting_for_the_user_with_a_local_link(run, api, fixed_ids):
     assert body["task"]["state"] == "waiting"
     assert body["task"]["waiting"]["for"] == "user"
     assert body["next"] == (
-        "Send the owner task.waiting.text and task.waiting.url in the same message, now; when they press Done in "
-        f"the console the task carries on by itself; then run `stealthbox wait {TASK_ID}`."
+        "Send the owner task.waiting.text and task.waiting.url in the same message, now: the link opens the task's "
+        f"browser in the console, where they do it; when they tell you it is done, send `stealthbox chat --task {TASK_ID} "
+        f"--message-id <new-message-id> \"<Done, carry on>\"` and then run `stealthbox wait {TASK_ID}`."
         + PASSWORD_NOTE + " " + LOCAL_NOTE.format(id=TASK_ID))
 
 
@@ -76,15 +77,16 @@ def test_waiting_for_the_user_with_a_link_that_works_anywhere(run, api, fixed_id
     body = run("task", TASK_ID, "--json").json
     assert body["task"]["waiting"]["url"] == f"https://example.trycloudflare.com/console#{TASK_ID}"
     assert body["next"] == (
-        "Send the owner task.waiting.text and task.waiting.url in the same message, now; when they press Done in "
-        f"the console the task carries on by itself; then run `stealthbox wait {TASK_ID}`." + PASSWORD_NOTE)
+        "Send the owner task.waiting.text and task.waiting.url in the same message, now: the link opens the task's "
+        f"browser in the console, where they do it; when they tell you it is done, send `stealthbox chat --task {TASK_ID} "
+        f"--message-id <new-message-id> \"<Done, carry on>\"` and then run `stealthbox wait {TASK_ID}`." + PASSWORD_NOTE)
 
 
 def test_waiting_for_the_user_with_no_link(run, api, fixed_ids):
     body = run("chat", "ask user nolink", "--json").json
     assert body["next"] == (
-        "Send the owner task.waiting.text now, then run `stealthbox wait " + TASK_ID + "`; when they have done it "
-        "in the console the task carries on by itself." + PASSWORD_NOTE)
+        f"Send the owner task.waiting.text now; when they tell you it is done, send `stealthbox chat --task {TASK_ID} "
+        f"--message-id <new-message-id> \"<Done, carry on>\"` and then run `stealthbox wait {TASK_ID}`." + PASSWORD_NOTE)
 
 
 def test_a_question_about_saving_a_login_says_how_to_get_a_fresh_link(run, api, fixed_ids):

@@ -1,4 +1,4 @@
-"""Layout: a hundred tasks and long text fit, nothing scrolls sideways at 375px, every tap
+"""Layout: a hundred tabs and long text fit, nothing scrolls sideways at 375px, every tap
 target is at least 44px on a phone, and dark mode has its own colours."""
 
 from __future__ import annotations
@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 from patchright.sync_api import expect
 
-from stealthbox.tasks.log import USER
+from tests.support.console_server import FRONT_TAB, tab
 
 pytestmark = pytest.mark.browser
 
@@ -16,74 +16,69 @@ LONG_TEXT = ("Find every 12-cup programmable coffee maker under $50 with at leas
 
 
 def crowd(server):
-    for number in range(100):
+    tabs = [tab(f"{number:08x}", LONG_WORD if number % 3 else f"https://shop-{number}.example.com/path?q=1",
+                LONG_TEXT if number % 2 else "") for number in range(100)]
+    server.tabs(*tabs)
+    for number in range(5):
         task_id = f"task-{number:03d}"
-        server.create(task_id, LONG_TEXT if number % 3 else LONG_WORD)
-        server.started(task_id)
-        if number % 4 == 0:
-            server.ask(task_id, USER, f"Sign in at {LONG_WORD} then press Done, carry on. " + LONG_TEXT,
-                       site=f"a-very-long-site-name-for-testing-{number}.example.com")
-        elif number % 4 == 1:
-            server.finish(task_id, LONG_TEXT, site="shop.example")
-    server.step("task-002", LONG_WORD, LONG_TEXT, LONG_TEXT)
+        server.create(task_id, LONG_TEXT)
+        server.started(task_id, site=f"a-very-long-site-name-for-testing-{number}.example.com")
+    server.browsers(*(f"task-{number:03d}" for number in range(5)))
 
 
-def test_a_hundred_tasks_and_long_text_fit(console, server):
+def test_a_hundred_tabs_and_long_text_fit(console, server):
     crowd(server)
     page = console.sign_in()
-    expect(page.locator(".row")).to_have_count(100)
+    expect(page.locator(".row")).to_have_count(105)
     console.assert_fits()
     heights = page.locator(".row").evaluate_all("rows => rows.map((row) => row.getBoundingClientRect().height)")
     assert max(heights) < 150, max(heights)
     # The list scrolls, not the page.
     assert page.evaluate("document.scrollingElement.scrollHeight <= innerHeight + 1", isolated_context=False)
-    for task_id in ("task-000", "task-002"):
-        console.open_task(task_id)
-        expect(page.locator("#task-title")).not_to_have_text("Loading…")
-        console.show_conversation()
-        expect(page.locator("#thread .said").first).to_be_visible()
-        console.assert_fits()
-        console.show_browser()
+    for key in ("tab/00000001", "tab/00000063", "task-000"):
+        console.open_browser(key)
+        expect(page.locator("#browser-title")).not_to_have_text("")
         console.assert_fits()
 
 
 @pytest.mark.parametrize("size", ["phone"])
 def test_every_tap_target_is_at_least_44px_on_a_phone(console, server):
     server.create("task-taps", "Find a coffee maker")
-    server.started("task-taps")
-    server.step("task-taps", 'click (10,20) "Search"', "The front page", "Search for it.")
-    server.ask("task-taps", USER, "Sign in at https://example.com/login, then press Done, carry on.")
+    server.started("task-taps", site="shop.example")
+    server.browsers("task-taps")
     page = console.sign_in()
     small = []
 
     def measure(where):
         small.extend(page.evaluate("""(where) => [...document.querySelectorAll(
-            'button, a.button, a.row, a.back, a.brand, .topbar nav a, summary, .files a, input, textarea')]
+            'button, a.button, a.row, a.back, a.brand, .topbar nav a, summary, input, textarea')]
             .filter((node) => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden'
                     && !node.classList.contains('view-keys') && node.type !== 'hidden')
             .map((node) => [where, node.id || node.textContent.trim().slice(0, 30), node.getBoundingClientRect().height])
             .filter(([, , height]) => height < 44)""", where, isolated_context=False))
 
     measure("list")
-    console.open_task("task-taps")
+    console.open_browser(f"tab/{FRONT_TAB}")
+    measure("browser")
+    console.open_browser("task-taps")
     measure("task browser")
-    console.show_conversation()
-    page.get_by_role("group").locator("summary").first.click()
-    measure("task conversation")
     page.goto("/console#/settings")
     expect(page.locator("#devices .item")).to_have_count(1)
     measure("settings")
+    console.allow(404)
+    page.goto("/console#task-nowhere")
+    expect(page.locator("#missing-screen")).to_be_visible()
+    measure("not open")
     assert small == [], small
 
 
 def test_dark_mode_has_its_own_colours(devices, server):
-    server.create("task-dark", "Find a coffee maker")
-    server.started("task-dark")
     colours = {}
     for scheme in ("light", "dark"):
         console = devices(scheme)
-        page = console.sign_in("task-dark")
-        colours[scheme] = page.evaluate("""() => ['body', '.task-head', '#task-state', '.side', '#take-over']
+        page = console.sign_in()
+        console.open_browser()
+        colours[scheme] = page.evaluate("""() => ['body', '.browser-bar', '#browser-title', '.rail', '#full-screen']
             .map((selector) => {
               const style = getComputedStyle(document.querySelector(selector));
               return [style.backgroundColor, style.color];

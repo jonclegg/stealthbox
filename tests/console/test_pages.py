@@ -90,7 +90,7 @@ def test_the_key_page_says_it_is_checking_then_that_it_is_saved(console, server)
     expect(page.get_by_role("heading", name="Saved")).to_be_visible()
     expect(page.locator("body")).to_contain_text("OpenRouter accepted the key.")
     expect(page.locator(".next-step")).to_have_text(
-        "You can close this tab. If a task is waiting on you, go back to the console and press “Done, carry on”.")
+        "You can close this tab. If a task is waiting on you, tell the agent that asked that it is done.")
     expect(page.locator("body")).not_to_contain_text("only you can read")
     assert page.evaluate("JSON.parse(sessionStorage.getItem('seen'))", isolated_context=False) == ["Checking the key…", True]
     assert server.data.model_key.read_text() == "sk-or-v1-new\n"

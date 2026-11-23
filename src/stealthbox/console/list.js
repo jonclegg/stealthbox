@@ -1,30 +1,33 @@
-// The task list (Needs you, Working, Earlier) and the box that starts a task. It reads
-// GET /v1/changes, a counter that moves whenever any task changes, and fetches the list
-// again only when the counter moved.
+// What is open: the main browser's tabs (the browser agents drive over CDP), then any task
+// with a browser of its own. It reads GET /v1/open, which the API holds until something
+// listed changes (or 25 seconds pass), so the list follows tabs opening, closing and moving.
+// Chrome lists the tab in front first, so its order changes with every switch; the list
+// keeps the order it first saw each tab in, and the first tab of the listing is `front`.
 
-import { act } from './action.js';
 import { request } from './api.js';
-import { byId, element, newId, timeElement } from './dom.js';
+import { byId, element } from './dom.js';
 import { LongPoll } from './poll.js';
-import { GROUPS, NEEDS_YOU, pill, stateOf } from './states.js';
 
 const WAIT_SECONDS = 25;
 
-export class TaskList {
-  constructor(onTasks) {
-    this.onTasks = onTasks;
-    this.tasks = null;
-    this.openId = null;
-    this.rows = new Map();
-    this.counter = 0;
-    this.groups = GROUPS.map((group) => {
-      const list = element('ul');
-      const section = element('section', { className: 'group', hidden: true }, element('h2', { text: group.title }), list);
-      byId('task-list').append(section);
-      return { ...group, section, list };
-    });
-    this.poll = new LongPoll('changes', (signal, fresh) => this.turn(signal, fresh));
-    this.wireStart();
+// A tab's address, as a person reads it: the host, without "www.".
+export function siteOf(url) {
+  if (!URL.canParse(url)) return url;
+  const address = new URL(url);
+  if (address.protocol === 'chrome:' && address.host === 'newtab') return 'New tab';
+  if (!address.host) return url;
+  return address.host.replace(/^www\./, '');
+}
+
+export class OpenList {
+  constructor(onShown) {
+    this.onShown = onShown;
+    this.listing = null;
+    this.version = null;
+    this.openKey = null;
+    this.front = null;            // the id of the main browser's tab in front
+    this.seen = new Map();        // tab id -> when the list first saw it, for a steady order
+    this.poll = new LongPoll('open', (signal, fresh) => this.turn(signal, fresh));
   }
 
   start() {
@@ -32,110 +35,64 @@ export class TaskList {
   }
 
   async turn(signal, fresh) {
-    const { changes } = await request('GET', `/v1/changes?after=${this.counter}&wait=${fresh ? 0 : WAIT_SECONDS}`,
-                                      { signal });
-    // A restart starts the counter again from nothing, so any difference means "look again".
-    if (fresh || changes !== this.counter) {
-      const { tasks } = await request('GET', '/v1/tasks', { signal });
-      this.counter = changes;
-      this.show(tasks);
+    const seen = fresh || this.version === null ? '' : `&seen=${this.version}`;
+    const listing = await request('GET', `/v1/open?wait=${fresh ? 0 : WAIT_SECONDS}${seen}`, { signal });
+    // A wait that ended with nothing changed redraws nothing, so a row being pointed at or
+    // holding the keyboard stays put.
+    if (listing.version === this.version && this.listing !== null) return;
+    this.version = listing.version;
+    this.show(listing);
+  }
+
+  // The entry an address names ("tab/<id>" or a task id); null when it is not open.
+  find(key) {
+    if (this.listing === null) return null;
+    if (key.startsWith('tab/')) {
+      const tab = this.listing.tabs.find((listed) => listed.id === key.slice(4));
+      return tab ? { kind: 'tab', ...tab } : null;
+    }
+    const task = this.listing.tasks.find((listed) => listed.id === key);
+    return task ? { kind: 'task', ...task } : null;
+  }
+
+  setOpen(key) {
+    this.openKey = key;
+    for (const row of byId('open-list').querySelectorAll('.row')) {
+      if (row.dataset.key === key) row.setAttribute('aria-current', 'page');
+      else row.removeAttribute('aria-current');
     }
   }
 
-  // Tell the list what an action just returned, before the next poll would.
-  update(task) {
-    if (this.tasks === null) return;
-    const others = this.tasks.filter((listed) => listed.id !== task.id);
-    this.show([task, ...others].sort((one, other) => other.updated - one.updated));
-  }
-
-  show(tasks) {
-    this.tasks = tasks;
-    const seen = new Set();
-    for (const group of this.groups) {
-      const members = tasks.filter((task) => group.states.includes(stateOf(task)));
-      group.section.hidden = members.length === 0;
-      let previous = null;
-      for (const task of members) {
-        const row = this.row(task);
-        seen.add(task.id);
-        // Moved only when out of place, so a row under the pointer or the keyboard stays put.
-        const expected = previous === null ? group.list.firstChild : previous.nextSibling;
-        if (row !== expected) group.list.insertBefore(row, expected);
-        previous = row;
-      }
+  show(listing) {
+    this.listing = listing;
+    this.front = listing.tabs[0]?.id ?? null;
+    for (const tab of listing.tabs) if (!this.seen.has(tab.id)) this.seen.set(tab.id, this.seen.size);
+    const steady = [...listing.tabs].sort((one, other) => this.seen.get(one.id) - this.seen.get(other.id));
+    const tabRows = steady.map((tab) => this.row(`tab/${tab.id}`, siteOf(tab.url), tab.title || tab.url));
+    const taskRows = listing.tasks.map((task) => this.row(task.id, task.site || 'No site yet', task.message, task.state));
+    const parts = [];
+    if (tabRows.length) parts.push(element('ul', { 'aria-label': 'Browser tabs' }, ...tabRows));
+    if (taskRows.length) {
+      parts.push(element('h2', { className: 'rail-title', text: 'Stealthbox tasks' }),
+                 element('ul', { 'aria-label': 'Stealthbox tasks' }, ...taskRows));
     }
-    for (const [id, row] of this.rows) {
-      if (!seen.has(id)) {
-        row.remove();
-        this.rows.delete(id);
-      }
+    if (!parts.length) {
+      parts.push(element('p', { className: 'list-empty', id: 'list-empty',
+                                 text: 'Nothing open. Tabs your agents open in the browser show up here.' }));
     }
-    byId('list-empty').hidden = tasks.length > 0;
-    byId('list-empty').textContent = 'No tasks yet.';
-    this.onTasks(tasks);
+    const focused = document.activeElement?.closest?.('.row')?.dataset.key;
+    byId('open-list').replaceChildren(...parts);
+    this.setOpen(this.openKey);
+    if (focused) byId('open-list').querySelector(`.row[data-key="${CSS.escape(focused)}"]`)?.focus();
+    this.onShown(listing);
   }
 
-  row(task) {
-    let item = this.rows.get(task.id);
-    if (item === undefined) {
-      item = element('li', {}, element('a', { className: 'row', href: `#${task.id}` }));
-      this.rows.set(task.id, item);
-    }
-    const link = item.firstChild;
-    const state = stateOf(task);
-    link.replaceChildren(
-      element('span', { className: task.site ? 'row-site' : 'row-site none', text: task.site || 'No site yet' }),
-      element('span', { className: 'row-time' }, timeElement(task.updated)),
-      element('span', { className: 'row-message', text: task.message }),
-      pill(element('span'), state));
-    link.dataset.state = state.key;
-    if (task.id === this.openId) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
-    return item;
-  }
-
-  setOpen(id) {
-    this.openId = id;
-    for (const [taskId, item] of this.rows) {
-      if (taskId === id) item.firstChild.setAttribute('aria-current', 'page');
-      else item.firstChild.removeAttribute('aria-current');
-    }
-  }
-
-  needsYou(exceptId) {
-    return (this.tasks || []).filter((task) => task.id !== exceptId && stateOf(task) === NEEDS_YOU).length;
-  }
-
-  wireStart() {
-    const form = byId('start-form'), text = byId('start-text'), button = byId('start-button');
-    const error = byId('start-error');
-    // The same words again reuse the id, so a retry after a dropped answer cannot start a second task.
-    let pending = null;
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const message = text.value.trim();
-      if (!message) {
-        error.textContent = 'Write what Stealthbox should do first.';
-        text.focus();
-        return;
-      }
-      if (pending === null || pending.message !== message) pending = { id: newId('task'), message };
-      const task = await act(button, error, 'Starting…',
-                             () => request('PUT', `/v1/tasks/${pending.id}`, { body: { message } }));
-      if (task !== undefined) {
-        pending = null;
-        text.value = '';
-        this.update(task);
-        location.hash = task.id;
-      }
-    });
-    text.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-        event.preventDefault();
-        form.requestSubmit();
-      }
-    });
-    text.addEventListener('input', () => { error.textContent = ''; });
+  row(key, site, detail, state = null) {
+    const link = element('a', { className: 'row', href: `#${key}` },
+      element('span', { className: 'row-site', text: site }),
+      element('span', { className: 'row-detail', text: detail }),
+      state ? element('span', { className: 'row-state', text: state }) : null);
+    link.dataset.key = key;
+    return element('li', {}, link);
   }
 }

@@ -100,14 +100,13 @@ async def test_the_key_page_says_what_is_true_on_every_host_about_where_the_key_
     assert "only you can read" not in page
 
 
-async def test_a_good_key_is_checked_saved_privately_and_the_page_says_go_back_to_the_console(
+async def test_a_good_key_is_checked_saved_privately_and_the_page_says_to_tell_the_agent(
         api, bearer, data, key_checks):
     path = path_of(await make(api, bearer, KEY))
     response = await api.post(path, data={"key": "sk-or-v1-good"})
     page = await response.text()
     assert response.status == 200 and "OpenRouter accepted the key." in page
-    assert "If a task is waiting on you, go back to the console and press “Done, carry on”." in page
-    assert "tell your agent" not in page.lower() and "tell the agent" not in page.lower()
+    assert "If a task is waiting on you, tell the agent that asked that it is done." in page
     assert key_checks.asked == ["sk-or-v1-good"]
     assert data.model_key.read_text() == "sk-or-v1-good\n"
     assert stat.S_IMODE(data.model_key.stat().st_mode) == 0o600

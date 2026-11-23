@@ -99,8 +99,19 @@ class Box:
 
     def tabs(self) -> dict[str, str]:
         """The main browser's open tabs: each one's target id and address, from one listing."""
+        return {tab["id"]: tab["url"] for tab in self.open_tabs()}
+
+    def open_tabs(self) -> list[dict]:
+        """The main browser's open tabs in the browser's own order, from one listing: each
+        one's target id, address and title. Attaches to none of them."""
         targets = self._request("GET", "/json/list", None, self.call_seconds)
-        return {target["id"]: target["url"] for target in targets if target["type"] == "page"}
+        return [{"id": target["id"], "url": target["url"], "title": target["title"]}
+                for target in targets if target["type"] == "page"]
+
+    def show_tab(self, target: str) -> None:
+        """Bring a tab of the main browser to the front, so the main display shows it. A
+        browser command: it attaches to no page."""
+        self._run(self._commands(None, [("Target.activateTarget", {"targetId": target})]))
 
     def sessions(self) -> dict[str, str]:
         """The task browsers the box has running: each key's egress."""

@@ -231,6 +231,23 @@ class TaskPool:
         """Whether the main browser has the tab open. Asks the box, never under the lock."""
         return tab in self.box.tabs()
 
+    def open_tabs(self) -> list[dict]:
+        """The main browser's open tabs. Asks the box, never under the lock."""
+        return self.box.open_tabs()
+
+    def show_tab(self, tab: str) -> None:
+        self.box.show_tab(tab)
+
+    def main_screen(self) -> str:
+        return self.box.main_browser().rfb_socket
+
+    def open_browsers(self) -> list[str]:
+        """Tasks whose own browser is open (a smoke test's is no task's; a task in the
+        caller's tab has none of its own)."""
+        with self.lock:
+            return [browser.task_id for browser in self._own_browsers()
+                    if browser.task_id is not None and not browser.closing and browser.opened.is_set()]
+
     def status(self) -> dict:
         ready = self.box.ready()
         use = self._memory_use()

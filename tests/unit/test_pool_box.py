@@ -122,10 +122,13 @@ def test_the_main_browser_its_tabs_and_holding_it_awake(server, box):
     server.answers["/"] = (200, {"processes": {"main": {"egress": "direct", "display": ":99",
                                                         "rfb_socket": "/run/stealthbox/screens/99"}}})
     assert box.main_browser() == Opened(display=":99", rfb_socket="/run/stealthbox/screens/99", egress="direct")
-    server.answers["/json/list"] = (200, [{"id": "ABCDEF0123", "type": "page", "url": "https://a.example/"},
-                                          {"id": "0123ABCDEF", "type": "iframe", "url": "https://b.example/"},
-                                          {"id": "FEDCBA9876", "type": "page", "url": "about:blank"}])
+    server.answers["/json/list"] = (200, [{"id": "ABCDEF0123", "type": "page", "url": "https://a.example/", "title": "A"},
+                                          {"id": "0123ABCDEF", "type": "iframe", "url": "https://b.example/", "title": ""},
+                                          {"id": "FEDCBA9876", "type": "page", "url": "about:blank", "title": ""}])
     assert box.tabs() == {"ABCDEF0123": "https://a.example/", "FEDCBA9876": "about:blank"}
+    # The console's list: pages only, in the browser's order, with their titles.
+    assert box.open_tabs() == [{"id": "ABCDEF0123", "url": "https://a.example/", "title": "A"},
+                               {"id": "FEDCBA9876", "url": "about:blank", "title": ""}]
     server.answers["/awake"] = (200, {"awake": False})
     box.awake(None, False)
     assert server.requests[-1]["path"] == "/awake" and server.requests[-1]["body"] == {"awake": False}

@@ -4,39 +4,40 @@ the live view, and small fakes where the API meets saved logins, the smoke test 
 OpenRouter. It can be stopped and started again on the same port and data, as a restart.
 
     server = ConsoleServer(tmp_path, screen.path)
-    server.create("task-one", "Find a coffee maker under $50")
-    server.started("task-one")
-    server.step("task-one", "Clicked Search", observation="The shop's front page")
-    server.ask("task-one", USER, "Sign in to example.com, please.")
+    server.tabs(tab("a1b2c3d4", "https://example.com/", "Example"))   # the main browser's tabs, front first
+    server.create("task-one", "Find a coffee maker under $50", tab="a1b2c3d4")
+    server.browsers("task-two")                                        # tasks with a browser of their own
 """
 
 from __future__ import annotations
 
 import asyncio
 import gc
-import io
-import json
 import socket
 import threading
 import time
 from pathlib import Path
 
 from aiohttp import web
-from PIL import Image
 
 from stealthbox.api.app import create_app
 from stealthbox.api.context import CONTEXT
 from stealthbox.config import Config
-from stealthbox.data import Data, append_private_line, write_private
+from stealthbox.data import Data, write_private
 from stealthbox.logins import Logins
 from stealthbox.share import Share
-from stealthbox.tasks.log import CALLER, DONE
+from stealthbox.tasks.log import CALLER
 from stealthbox.tasks.store import TaskStore
 from tests.support.fake_pool import FakePool
 from tests.support.fakes import fake_cloudflared
 
 PASSWORD = "correct horse battery staple"
 LONGEST_WAIT_SECONDS = 1.5
+FRONT_TAB, SECOND_TAB = "a1b2c3d4", "e5f6a7b8"
+
+
+def tab(tab_id: str, url: str, title: str = "") -> dict:
+    return {"id": tab_id, "url": url, "title": title}
 
 
 class FakeSmoke:
@@ -51,14 +52,6 @@ def accept_key(key: str, timeout_seconds: float) -> None:
     """Stands in for asking OpenRouter: every key is good."""
 
 
-def jpeg(colour: tuple[int, int, int] = (230, 230, 228), size: tuple[int, int] = (1280, 800),
-         image: Image.Image | None = None) -> bytes:
-    picture = image.convert("RGB") if image is not None else Image.new("RGB", size, colour)
-    output = io.BytesIO()
-    picture.save(output, "JPEG", quality=80)
-    return output.getvalue()
-
-
 class ConsoleServer:
     def __init__(self, folder: Path, screen_socket: str | None):
         self.folder = folder
@@ -68,6 +61,11 @@ class ConsoleServer:
         write_private(self.data.model_key, b"sk-or-v1-test\n")
         self.screen_socket = screen_socket
         self.logins = Logins(self.data)
+        # What the main browser has open, and the tasks with a browser of their own; they
+        # survive a restart() (the browser does not stop with the API).
+        self.tab_list = [tab(FRONT_TAB, "https://www.example.com/shop", "Example shop"),
+                         tab(SECOND_TAB, "https://news.example.org/today", "Today's news")]
+        self.browser_tasks: list[str] = []
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -84,6 +82,9 @@ class ConsoleServer:
         self.store.recover()
         self.pool = FakePool(self.store)
         self.pool.viewer_socket = self.screen_socket
+        self.pool.main_socket = self.screen_socket
+        self.pool.listed_tabs = [dict(listed) for listed in self.tab_list]
+        self.pool.browsers = list(self.browser_tasks)
         self.app = create_app(self.config, self.data, self.store, self.pool,
                               Share(self.config, command=[str(fake_cloudflared(self.folder))]), self.logins,
                               FakeSmoke(), validate_key=accept_key)
@@ -144,44 +145,25 @@ class ConsoleServer:
 
     # Playing a run
 
-    def create(self, task_id: str, text: str, sender: str = CALLER) -> None:
-        accepted = self.store.create(task_id, text, sender)
+    def tabs(self, *listed: dict) -> None:
+        """The main browser's tabs, front first."""
+        self.tab_list = [dict(each) for each in listed]
+        self.pool.listed_tabs = [dict(each) for each in listed]
+
+    def browsers(self, *task_ids: str) -> None:
+        """The tasks that have a browser of their own open."""
+        self.browser_tasks = list(task_ids)
+        self.pool.browsers = list(task_ids)
+
+    def create(self, task_id: str, text: str, sender: str = CALLER, tab: str | None = None) -> None:
+        accepted = self.store.create(task_id, text, sender, tab=tab)
         self.pool.run(task_id, accepted.run)
 
-    def message(self, task_id: str, message_id: str, text: str, sender: str = CALLER, answers: int | None = None):
-        accepted = self.store.message(task_id, message_id, text, sender, answers)
-        self.pool.run(task_id, accepted.run)
-        return accepted
+    def started(self, task_id: str, site: str | None = None) -> int:
+        return self.pool.started(task_id, site=site)
 
-    def started(self, task_id: str) -> int:
-        return self.pool.started(task_id)
-
-    def step(self, task_id: str, did: str, observation: str = "", reason: str = "", shot: bytes | None = None) -> dict:
-        """One step of the run in progress, written as the agent writes it, with its screenshot."""
-        folder = self.data.task(task_id)
-        steps = folder / "steps.jsonl"
-        number = (len(steps.read_text().splitlines()) if steps.exists() else 0) + 1
-        shot_name = f"{number:05d}.jpg"
-        (folder / "shots").mkdir(exist_ok=True)
-        (folder / "shots" / shot_name).write_bytes(shot if shot is not None else jpeg())
-        step = {"number": number, "time": time.time(), "url": "https://example.com/", "observation": observation,
-                "action": "click", "did": did, "reason": reason, "model": "fake/model", "cost_usd": 0.001,
-                "seconds": {"screenshot": 0.3, "model": 1.9}, "shot": shot_name,
-                "message": self.store.state(task_id).running, "x": 10, "y": 20, "text": "", "thinking": ""}
-        append_private_line(steps, json.dumps(step))
-        # As the pool does once a step is on disk.
-        self.store.step_recorded(task_id)
-        return step
-
-    def ask(self, task_id: str, who: str, text: str, url: str | None = None, site: str = "example.com") -> None:
-        self.pool.ask(task_id, who, text, url=url, site=site)
-
-    def finish(self, task_id: str, text: str, outcome: str = DONE, why: str | None = None,
-               files: dict[str, bytes] | None = None, site: str = "example.com") -> None:
-        folder = self.data.folder("tasks", task_id, "files")
-        for name, content in (files or {}).items():
-            (folder / name).write_bytes(content)
-        self.pool.finish(task_id, text, outcome=outcome, why=why, files=list(files or {}), site=site)
+    def finish(self, task_id: str, text: str, site: str = "example.com") -> None:
+        self.pool.finish(task_id, text, site=site)
 
     def entries(self, task_id: str) -> list[dict]:
         return self.store.entries(task_id)

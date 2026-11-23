@@ -1,4 +1,4 @@
-"""The task's live browser: a WebSocket bridged to the RFB server showing it. Asked without
+"""A live browser, a task's or the main one: a WebSocket bridged to the RFB server showing it. Asked without
 the upgrade, the same address says whether a view would work, opening nothing: a browser's
 WebSocket cannot read the status that refused it."""
 
@@ -10,6 +10,7 @@ from aiohttp import WSMsgType, web
 
 from stealthbox.api.context import Context
 from stealthbox.api.http import ApiError, context_of, reply
+from stealthbox.pool.box import BoxError
 from stealthbox.tasks.store import Refused
 
 READ_BYTES = 65536
@@ -41,25 +42,44 @@ async def view_task(request: web.Request) -> web.StreamResponse:
         raise no_browser()  # no watcher was counted
     # Watched until this ends, whichever way it ends: a watched task keeps its browser.
     try:
-        try:
-            reader, writer = await asyncio.open_unix_connection(screen)
-        except OSError as error:
-            raise no_screen() from error
-        try:
-            await socket.prepare(request)
-            pumps = [asyncio.ensure_future(pump)
-                     for pump in (browser_to_screen(socket, writer), screen_to_browser(socket, reader))]
-            try:
-                await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                for pump in pumps:
-                    pump.cancel()
-                await socket.close()
-        finally:
-            writer.close()
-        return socket
+        return await bridge(request, socket, screen)
     finally:
         context.pool.viewer_closed(task_id)
+
+
+async def view_main(request: web.Request) -> web.StreamResponse:
+    """The main browser's live view: the tab in front of its display. The box keeps the main
+    browser running, so nothing opens and no watcher is counted."""
+    context = context_of(request)
+    socket = web.WebSocketResponse(protocols=("binary",))
+    try:
+        screen = await asyncio.to_thread(context.pool.main_screen)
+    except BoxError as error:
+        raise ApiError(503, f"the main browser is not running: {error}", "stealthbox status") from None
+    if not socket.can_prepare(request).ok:
+        return await greeted(context, screen)
+    return await bridge(request, socket, screen)
+
+
+async def bridge(request: web.Request, socket: web.WebSocketResponse, screen: str) -> web.WebSocketResponse:
+    """Carry the console's WebSocket to the RFB server on `screen` until either side ends."""
+    try:
+        reader, writer = await asyncio.open_unix_connection(screen)
+    except OSError as error:
+        raise no_screen() from error
+    try:
+        await socket.prepare(request)
+        pumps = [asyncio.ensure_future(pump)
+                 for pump in (browser_to_screen(socket, writer), screen_to_browser(socket, reader))]
+        try:
+            await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for pump in pumps:
+                pump.cancel()
+            await socket.close()
+    finally:
+        writer.close()
+    return socket
 
 
 async def probe(context: Context, task_id: str) -> web.Response:
@@ -70,6 +90,11 @@ async def probe(context: Context, task_id: str) -> web.Response:
         if not await asyncio.to_thread(context.pool.can_open, task_id):
             raise no_browser()
         return reply({"browser_open": False})
+    return await greeted(context, screen)
+
+
+async def greeted(context: Context, screen: str) -> web.Response:
+    """200 `{"browser_open": true}` when the RFB server on `screen` greets, 502 otherwise."""
     try:
         reader, writer = await asyncio.open_unix_connection(screen)
     except OSError as error:

@@ -3,8 +3,9 @@
 Stealthbox is a browser with its own agent, in a box (a Docker container) on the owner's
 computer. A caller (a coding agent, a script, the owner) gives it a goal in a sentence. It
 works the goal in a real browser that websites treat like a person's, and answers. When a
-page needs the owner (a sign-in, a payment, a check it could not clear) it stops and the
-owner does that one step in the console, from any device.
+page needs the owner (a sign-in, a payment, a check it could not clear) it stops, the
+owner does that one step in the console's live browser, from any device, and tells the
+caller, which tells the task to carry on.
 
 This document is the contract between the parts. Each part is built and tested against
 what is written here.
@@ -27,13 +28,13 @@ what is written here.
 
 ## What is in and what is out
 
-In: the box, the agent, tasks, the CLI, the console (watch, take over, answer), saved
+In: the box, the agent, tasks, the CLI, the console (what is open, used directly), saved
 logins, `stealthbox share` (a Cloudflare quick tunnel), the installers, the smoke test, one
 document for bots.
 
 Out (they stay in Stealthbox 1): site tools and the `/mcp` endpoint, MCP servers the agent
 calls, wallet and profiles, recordings, Google sign-in to the console, agent keys, the
-hosted tunnel, the main-browser tab manager.
+hosted tunnel, opening or closing the main browser's tabs from the console.
 
 Reused as prebuilt downloads, never rebuilt here: the patched browser core, the bot-check
 module (`stealthbox_botcheck`), the patched llvmpipe.
@@ -178,7 +179,7 @@ log keeps the one it had then. `entries` are there only when `after` was given.
   message's. The same request again does nothing the second time and answers as the first
   did, so a caller retries freely.
 - **A message to a waiting task answers its question. The first answer wins**; the second
-  gets `409` naming who answered. The console's **Done, carry on** is such an answer.
+  gets `409` naming who answered. The caller's "Done, carry on" after a hand-off is such an answer.
 - A message to a working task queues behind the run in progress. A message to a stopped
   task starts a new run in the same browser.
 - A caller's sentences telling Stealthbox to leave bot checks alone (ones that name a bot check
@@ -219,6 +220,9 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 | `POST /v1/tasks/{id}/pause`, `/resume` | device | the user takes over; the agent holds after its current step, and looks again when handed back |
 | `POST /v1/tasks/{id}/close` | device | |
 | `GET /v1/changes?after=<n>&wait=25` | device | a counter that moves whenever any task changes, for the console's list |
+| `GET /v1/open?seen=<version>&wait=25` | device | what is open, for the console: `tabs` (the main browser's, in its own order: `id`, `url`, `title`), `tasks` (those with a browser of their own open: `id`, `site`, `state`, `message`) and `version`; with `seen`, held until the version differs or the wait is over |
+| `POST /v1/open/tabs/{tab}/front` | device | bring a tab of the main browser to the front, so the main live view shows it; `404` when it is not open |
+| `GET /viewer/main` (WebSocket) | device | the main browser's live view (RFB over WebSocket): the tab in front. Without the upgrade: 200 `{"browser_open": true}`, 502 its screen does not answer, 503 the main browser is not running |
 | `GET /viewer/{id}` (WebSocket) | device | the task's live browser (RFB over WebSocket), opening its browser if it has none |
 | `GET /viewer/{id}` (no upgrade) | device | whether a view would work, opening nothing and keeping no connection: 200 `{"browser_open": bool}`, 503 no browser can be opened, 502 its screen does not answer |
 | `POST /v1/links` | token | `{"kind": "key" or "password" or "login", "site": "..."}`: a one-time link, good 15 minutes |
@@ -373,7 +377,8 @@ message names) and when each step is on disk. `docs/lessons/pool.md` has every r
 its test.
 
 The main browser (the saved profile, on CDP port 9222) is for callers who drive the
-browser themselves. The console shows it only as the live view of a task in a caller's tab.
+browser themselves. The console lists its tabs and shows the one in front, live, for the
+owner to use directly; choosing another brings that one to the front.
 
 ### A task in the caller's tab
 
@@ -433,6 +438,10 @@ class Pool(Protocol):
     def screen(self, task_id: str) -> str | None: ...              # its open browser's RFB socket, opening nothing
     def can_open(self, task_id: str) -> bool: ...                  # whether a view could have a browser now
     def tab_open(self, tab: str) -> bool: ...                      # whether the main browser has that tab open
+    def open_tabs(self) -> list[dict]: ...                         # the main browser's tabs: id, url, title
+    def show_tab(self, tab: str) -> None: ...                      # bring one to the front of its display
+    def main_screen(self) -> str: ...                              # the main browser's RFB socket
+    def open_browsers(self) -> list[str]: ...                      # tasks with a browser of their own open
     def status(self) -> dict: ...                                  # {"ready", "browsers", "waiting", "memory"}
 ```
 
@@ -487,21 +496,25 @@ device's bus address, which Windows cannot check out) for the mount on `/sys/bus
 One page application with no build step, plus the sign-in page and the one-time pages,
 all on one stylesheet.
 
-- A list of tasks in three groups: **Needs you**, **Working**, **Earlier**.
-- A task: the live browser, what it is doing now, the conversation, the steps, and
-  **Take over**, **Hand back**, **Stop**, a message box.
-- When a task waits on the user: what it needs, a link that can be tapped, and
-  **Done, carry on**.
+- **Open**: the main browser's tabs (the browser callers drive over CDP), then any task with
+  a browser of its own. Chrome lists the tab in front first; that one is highlighted, and the
+  list keeps the order it first saw each tab in.
+- The chosen one, live: the main browser at its front tab, or a task's own browser. The
+  person clicks and types in it directly; there is no take-over and nothing view-only.
+  **Full screen** fills the window with it (and the screen, where the browser allows); Esc
+  leaves.
+- No alerts, banners, task states or conversation: a caller hands a step to the owner in its
+  own words, with the link to the task, and carries the task on when the owner says.
 - Settings: password, devices, saved logins, what is set up (browser, model key, share,
   version) and the address for other devices (the share's while shared).
 
-Its addresses: `/console` (the list), `/console#<task>` (a task), `/console#/settings`, and
-`/console?signed-out#<task>` after a 401. The list reads `GET /v1/changes` with waits (and
-`GET /v1/tasks` when the counter moves); the open task reads `GET /v1/tasks/{id}` with
-`after`, `steps_after` and a wait, and `GET /v1/tasks/{id}/steps` only when the task counts
-more steps than it has, so the line of what it is doing now follows each step. The live
-view is the WebSocket `/viewer/{id}`; when it fails to open, one plain `GET /viewer/{id}`
-says why. Settings reads `GET /v1/status`, `GET /v1/devices` and `GET /v1/logins` when it
+Its addresses: `/console` (the list, beside the main browser on a wide screen),
+`/console#tab/<id>` (a tab of the main browser, brought to the front), `/console#<task>` (a
+task's browser: its own, or the main browser at the task's tab), `/console#/settings`, and
+`/console?signed-out#<task>` after a 401. The list reads `GET /v1/open` with `seen` and a
+wait, so it follows tabs opening, closing and coming to the front. The live view is the
+WebSocket `/viewer/main` or `/viewer/{id}`; when it fails to open, one plain `GET` of the same
+address says why. Settings reads `GET /v1/status`, `GET /v1/devices` and `GET /v1/logins` when it
 opens. There is no other channel and nothing polls faster than its wait. A link it shows
 always opens from where the person is: when the console is reached through a share, links
 use the share's address.

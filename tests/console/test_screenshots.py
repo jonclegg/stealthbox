@@ -16,9 +16,8 @@ from patchright.sync_api import expect
 from PIL import Image
 
 from stealthbox.api.links import PASSWORD
-from stealthbox.tasks.log import USER
 from tests.console.conftest import Console
-from tests.support.console_server import ConsoleServer, jpeg
+from tests.support.console_server import FRONT_TAB, SECOND_TAB, ConsoleServer, tab
 from tests.support.fake_rfb import FakeScreen
 
 pytestmark = pytest.mark.browser
@@ -40,31 +39,20 @@ SHOP = """<!doctype html><html><body style="margin:0;font:16px system-ui;backgro
 
 @pytest.fixture
 def photographed(browser, tmp_path):
-    """A fake screen showing a made-up sign-in page, and an API with one task in each main state."""
+    """A fake screen showing a made-up sign-in page, an API with tabs open in the main browser
+    and one task with a browser of its own."""
     page = browser.new_page(viewport={"width": 1280, "height": 800})
     page.set_content(SHOP)
     picture = Image.open(io.BytesIO(page.screenshot(type="png")))
     page.close()
     screen = FakeScreen(image=picture)
     server = ConsoleServer(tmp_path, screen.path)
-    shot = jpeg(image=picture)
+    server.tabs(tab(FRONT_TAB, "https://northgate.example/account/sign-in", "Sign in to My Account"),
+                tab(SECOND_TAB, "https://www.kettlebrook.example/coffee-makers?under=50", "12 cup coffee makers"),
+                tab("c9d8e7f6", "https://maplecountylibrary.example/renew", "Renew items"))
     server.create("task-coffee", "Find a 12-cup coffee maker under $50 with good reviews")
-    server.started("task-coffee")
-    for did, saw, why in (('open kettlebrook.example', "A new tab", "Go to the shop."),
-                          ('type "12 cup coffee maker" + Enter', "The shop's front page, with a search box",
-                           "Search the store for it."),
-                          ('click (45,355) "Under $50"', "48 results; filters on the left", "Only makers under $50.")):
-        server.step("task-coffee", did, saw, why, shot=shot)
-    server.create("task-bills", "Download my last 12 power bills as PDFs.")
-    server.started("task-bills")
-    server.step("task-bills", 'click (1180,40) "Sign in"', "Northgate's front page", "The bills are behind the sign-in.",
-                shot=shot)
-    server.ask("task-bills", USER, "Northgate wants you to sign in. Sign in on the page, or save your login at "
-                                   f"{server.url}/link/a1b2c3, then press Done, carry on.", site="northgate.example")
-    server.create("task-library", "Renew my library books that are due this week")
-    server.started("task-library")
-    server.finish("task-library", "Renewed 3 books. They are now due December 4.", site="maplecountylibrary.example",
-                  files={"renewal-receipt.pdf": b"%PDF-1.4"})
+    server.started("task-coffee", site="kettlebrook.example")
+    server.browsers("task-coffee")
     server.logins.save("northgate.example", "amy@example.com", "x")
     yield server
     server.stop()
@@ -89,26 +77,25 @@ def test_every_main_screen_fits_and_is_photographed(browser, photographed, size,
     page.wait_for_timeout(300)
     photograph("sign-in")
     console.sign_in()
-    photograph("list")
-    console.open_task("task-coffee")
-    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
-    page.locator("#task-title").blur()
-    photograph("task-working")
-    console.open_task("task-bills")
-    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
-    page.locator("#task-title").blur()
-    photograph("task-needs-you")
-    console.open_task("task-coffee")
-    console.tap(page.get_by_role("button", name="Take over"))
-    expect(page.locator("#view-tag")).to_have_text("You have control")
-    photograph("task-taken-over")
-    console.open_task("task-library")
-    console.show_conversation()
-    page.locator("#task-title").blur()
-    photograph("task-finished-conversation")
+    photograph("open")
+    console.open_browser(f"tab/{FRONT_TAB}")
+    page.locator("#browser-title").blur()
+    photograph("tab")
+    console.open_browser("task-coffee")
+    page.locator("#browser-title").blur()
+    photograph("task")
+    console.tap(page.get_by_role("button", name="Full screen"))
+    expect(page.locator("#app")).to_have_attribute("data-full", "")
+    photograph("full-screen")
+    page.keyboard.press("Escape")
     page.goto("/console#/settings")
     expect(page.locator("#devices .item")).to_have_count(1)
     photograph("settings")
+    server.tabs()
+    server.browsers()
+    page.goto("/console")
+    expect(page.locator("#open-list")).to_contain_text("Nothing open")
+    photograph("nothing-open")
     link = server.context.links.issue(PASSWORD, None)
     page.goto(f"/link/{link.code}")
     page.get_by_label("New password").fill("Blue-Kettle-9")

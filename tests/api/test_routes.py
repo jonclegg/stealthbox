@@ -27,6 +27,9 @@ DOCUMENTED = {
     ("POST", "/v1/tasks/{id}/resume", "device"),
     ("POST", "/v1/tasks/{id}/close", "device"),
     ("GET", "/v1/changes", "device"),
+    ("GET", "/v1/open", "device"),
+    ("POST", "/v1/open/tabs/{tab}/front", "device"),
+    ("GET", "/viewer/main", "device"),
     ("GET", "/viewer/{id}", "device"),
     ("POST", "/v1/links", "token"),
     ("GET", "/link/{code}", "code"),
@@ -49,7 +52,7 @@ DOCUMENTED = {
     ("GET", "/console/{path:.+}", "none"),
 }
 SAMPLES = {"{id}": "task-one", "{name}": "step.jpg", "{path:.+}": "note.txt", "{site}": "example.com",
-           "{code}": "no-such-code"}
+           "{code}": "no-such-code", "{tab}": "TAB0NE"}
 
 
 def sample(path: str) -> str:

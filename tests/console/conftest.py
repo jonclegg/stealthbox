@@ -18,7 +18,7 @@ import re
 import pytest
 from patchright.sync_api import Page, expect
 
-from tests.support.console_server import PASSWORD, ConsoleServer
+from tests.support.console_server import FRONT_TAB, PASSWORD, ConsoleServer
 from tests.support.fake_rfb import FakeScreen
 
 SIZES = {
@@ -38,9 +38,8 @@ addEventListener('unhandledrejection', (event) => window.__problems.push('unhand
 
 ELSEWHERE = "console.test"
 
-# A long poll or a steps request the console itself abandoned (it opened another task, or
-# the page navigated): not a failure.
-ABANDONED = re.compile(r"(wait=\d+|/steps\?after=\d+)$")
+# A long poll the console itself abandoned (the page navigated): not a failure.
+ABANDONED = re.compile(r"wait=\d+(&seen=\w+)?$")
 
 
 class Console:
@@ -61,11 +60,13 @@ class Console:
         self.allowed: set[int] = set()
         self.network_may_fail = False
         self.failures: list[str] = []
+        self.sockets: list[str] = []            # the live views the page opened, as paths
         self.watch(self.page)
 
     def watch(self, page: Page) -> None:
         page.on("response", lambda response: self._answered(response))
         page.on("requestfailed", lambda request: self._failed(request))
+        page.on("websocket", lambda socket: self.sockets.append(socket.url.split(str(self.server.port))[1]))
 
     def _answered(self, response) -> None:
         if response.status >= 400 and response.status not in self.allowed:
@@ -96,27 +97,25 @@ class Console:
         expect(page.get_by_role("heading", name="Sign in to the console")).to_be_visible()
         page.get_by_label("Console password").fill(password)
         page.get_by_role("button", name="Sign in").click()
-        self.wait_until_loaded(task)
+        self.wait_until_loaded()
         return page
 
-    def wait_until_loaded(self, task: str | None = None) -> None:
-        """The console has its script and its first answers."""
-        expect(self.page.locator("#list-empty")).not_to_have_text("Loading…")
-        if task:
-            expect(self.page.locator("#task-title")).not_to_have_text("Loading…")
+    def wait_until_loaded(self) -> None:
+        """The console has its script and its first list of what is open."""
+        expect(self.page.locator("#open-list")).not_to_contain_text("Loading…")
 
-    def open_task(self, task_id: str) -> None:
-        self.page.evaluate(f"location.hash = {task_id!r}", isolated_context=False)
-        expect(self.page.locator("#task-screen")).to_be_visible()
+    def go(self, where: str) -> None:
+        """Change the address the way a link or the back button does: to `#where`."""
+        self.page.evaluate(f"location.hash = {where!r}", isolated_context=False)
 
-    def show_conversation(self) -> None:
-        """On a phone the conversation is a tab away; on a desktop it is beside the browser."""
-        if self.phone:
-            self.page.get_by_role("tab", name="Conversation").click()
+    def row(self, key: str):
+        """A row of the list: `tab/<id>` or a task id."""
+        return self.page.locator(f'.row[data-key="{key}"]')
 
-    def show_browser(self) -> None:
-        if self.phone:
-            self.page.get_by_role("tab", name="Browser").click()
+    def open_browser(self, key: str = f"tab/{FRONT_TAB}") -> None:
+        """Open a tab (or task) and wait for its live view."""
+        self.go(key)
+        expect(self.page.locator("#view")).to_have_attribute("data-mode", "live")
 
     def tap(self, locator) -> None:
         """A tap on a phone, a click on a desktop."""

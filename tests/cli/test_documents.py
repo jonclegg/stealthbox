@@ -396,7 +396,7 @@ def test_the_command_the_document_says_is_safe_to_run_twice_is(run, api):
     text = read("AGENTS.md")
     assert "To make a command safe to run twice (your shell may stop it), give it `--task` and `--message-id`" in text
     [words] = [words for _, words in command_lines(text)
-               if "--message-id" in words and "--task" in words and "--tab" not in words]
+               if "--message-id" in words and "<goal>" in words and "--tab" not in words]
     values = {"<goal>": "finish", "<your-task-id>": "doc-errand", "<your-message-id>": "doc-goal-1"}
     filled = [values.get(word, word) for word in words]
     assert filled != words
@@ -419,3 +419,20 @@ def test_the_getting_unstuck_command_works_in_the_callers_tab_and_is_safe_to_run
         assert result.code == 0 and result.json["task"]["tab"] == tab
     assert api.pool.runs("doc-unstuck") == [2]
     assert "Do not touch the tab until `task.state` is `stopped`" in text
+
+
+def test_the_hand_off_command_carries_a_task_waiting_on_the_owner_on(run, api):
+    """The console has no "Done" button: the owner tells the caller, which sends this line."""
+    text = read("AGENTS.md")
+    [words] = [words for _, words in command_lines(text) if "Done, carry on" in words]
+    api.store.create("doc-hand-off", "Buy the tickets", "caller")
+    api.pool.started("doc-hand-off")
+    api.pool.ask("doc-hand-off", "user", "Sign in to the shop in the console, please.")
+    values = {"<task>": "doc-hand-off", "<new-message-id>": "doc-done-1"}
+    filled = [values.get(word, word) for word in words]
+    assert filled != words and "<" not in " ".join(filled)
+    for _ in range(2):
+        assert run(*filled).code == 0
+    # It answered the owner's question and started one run, though sent twice.
+    assert len(api.pool.runs("doc-hand-off")) == 1
+    assert api.store.state("doc-hand-off").waiting is None

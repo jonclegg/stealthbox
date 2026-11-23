@@ -15,7 +15,7 @@ from aiohttp import web
 
 from stealthbox.api.auth import ApiToken, ConsolePassword, Devices, SignInRefused, origin_allowed
 from stealthbox.api.context import CONTEXT, Context
-from stealthbox.api.handlers import console, logins, smoke, status, tasks, viewer
+from stealthbox.api.handlers import browsers, console, logins, smoke, status, tasks, viewer
 from stealthbox.api.handlers import links as link_handlers
 from stealthbox.api.handlers import share as share_handlers
 from stealthbox.api.http import ANYONE, CALLER_KEY, DEVICE, LINK, TOKEN, ApiError, Caller, LinkGone, failure
@@ -62,6 +62,9 @@ ROUTES = (
     Route("POST", "/v1/tasks/{id}/resume", BY_DEVICE, tasks.resume_task),
     Route("POST", "/v1/tasks/{id}/close", BY_DEVICE, tasks.close_task),
     Route("GET", "/v1/changes", BY_DEVICE, tasks.get_changes),
+    Route("GET", "/v1/open", BY_DEVICE, browsers.get_open),
+    Route("POST", "/v1/open/tabs/{tab}/front", BY_DEVICE, browsers.show_tab),
+    Route("GET", "/viewer/main", BY_DEVICE, viewer.view_main),
     Route("GET", "/viewer/{id}", BY_DEVICE, viewer.view_task),
     Route("POST", "/v1/links", BY_TOKEN, link_handlers.make_link),
     Route("GET", "/link/{code}", BY_CODE, link_handlers.show_link),

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from stealthbox.pool.box import BoxError
 from stealthbox.tasks.log import CANCELLED, DONE
 from stealthbox.tasks.store import TaskStore
 
@@ -26,6 +27,10 @@ class FakePool:
         self.browser_open = True                # False: it has none open yet, and a view would open one
         self.ready = True
         self.tabs: set[str] = set()             # the main browser's open tabs
+        # The main browser's tabs as the console lists them, in order: {"id", "url", "title"}.
+        self.listed_tabs: list[dict] = []
+        self.main_socket: str | None = None     # the main browser's screen; None: the box does not answer
+        self.browsers: list[str] = []           # tasks with a browser of their own open
         self.on_run: Callable[[str, int], None] | None = None   # plays a run itself, as `ScriptedRuns` does
 
     # What the API asks
@@ -65,6 +70,21 @@ class FakePool:
 
     def tab_open(self, tab: str) -> bool:
         return tab in self.tabs
+
+    def open_tabs(self) -> list[dict]:
+        return [dict(tab) for tab in self.listed_tabs]
+
+    def show_tab(self, tab: str) -> None:
+        self.calls.append(("show_tab", tab))
+        self.listed_tabs.sort(key=lambda listed: listed["id"] != tab)   # Chrome lists the front tab first
+
+    def main_screen(self) -> str:
+        if self.main_socket is None:
+            raise BoxError("the main browser is not running")
+        return self.main_socket
+
+    def open_browsers(self) -> list[str]:
+        return list(self.browsers)
 
     def status(self) -> dict:
         return {"ready": self.ready, "browsers": 0, "waiting": 0, "memory": 0.0}

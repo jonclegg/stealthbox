@@ -50,6 +50,24 @@ class Pool(Protocol):
         Raises BoxError when the box does not answer."""
         ...
 
+    def open_tabs(self) -> list[dict]:
+        """The main browser's open tabs, in its own order: {"id", "url", "title"}. Raises
+        BoxError when the box does not answer."""
+        ...
+
+    def show_tab(self, tab: str) -> None:
+        """Bring a tab of the main browser to the front of its display."""
+        ...
+
+    def main_screen(self) -> str:
+        """The unix socket of the RFB server showing the main browser. Raises BoxError when
+        the box does not answer or the main browser is not running."""
+        ...
+
+    def open_browsers(self) -> list[str]:
+        """The tasks with a browser of their own open now, oldest first."""
+        ...
+
     def status(self) -> dict:
         """{"ready": bool, "browsers": int, "waiting": int, "memory": float}"""
         ...
