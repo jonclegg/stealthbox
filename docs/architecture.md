@@ -200,7 +200,7 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 `stealthbox tasks`), and never HTTP. Who may call a route is declared in the route table:
 
 - `none`: anyone who can reach the port.
-- `token`: `Authorization: Bearer <api token>` (the file `<data>/api-token`, mode 0600).
+- `token`: `Authorization: Bearer <api token>` (the file `<data>/api-token`, mode 0600, owned by the data folder's owner so their own programs on that computer can read it).
 - `device`: a console sign-in cookie. Device routes also accept the token.
 - `code`: a one-time link's code.
 

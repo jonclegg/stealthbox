@@ -311,6 +311,19 @@ def test_a_waiting_tasks_browser_is_connected_again_at_once_after_the_control_se
     assert stack.box.closed == []
 
 
+def test_a_waiting_tasks_browser_is_connected_again_after_a_slow_restart(make_stack):
+    """The first try at connecting again comes while the control server is still down: it is
+    tried again on the next idle round, not given up, or the box closes the browser the person
+    is signing in in (tried once only, a CI runner lost it, 22.11.2026)."""
+    stack = make_stack(unattended_seconds=30)
+    task = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
+    assert task["state"] == "waiting" and connected(stack, task["id"])
+    # Down for longer than an idle round (browser_check_seconds), so a try lands while it is down.
+    stack.box.restart(down_seconds=stack.config.browser_check_seconds + 2)
+    until(lambda: connected(stack, task["id"]), seconds=15, what="the waiting task's browser being connected again")
+    assert stack.box.closed == []
+
+
 def test_a_waiting_tasks_browser_is_connected_again_when_the_api_starts_again(make_stack):
     stack = make_stack(unattended_seconds=5)
     task = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]

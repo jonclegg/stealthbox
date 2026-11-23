@@ -110,10 +110,12 @@ class FakeBox:
     def open_keys(self) -> list[str]:
         return [key for key, browser in self.browsers.items() if key != "main" and browser.running]
 
-    def restart(self) -> None:
-        """The control server stops and starts again on its port: every CDP socket through it
-        ends, and the browsers stay up."""
+    def restart(self, down_seconds: float = 0.0) -> None:
+        """The control server stops and starts again on its port, after `down_seconds` with
+        nothing listening (a slow restart): every CDP socket through it ends, and the browsers
+        stay up."""
         self._call(self.runner.cleanup())
+        time.sleep(down_seconds)
         self._call(self._serve())
 
     def stop(self) -> None:
