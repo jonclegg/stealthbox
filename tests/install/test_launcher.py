@@ -297,6 +297,28 @@ def test_start_without_a_release_builds_the_image(installed):
     assert not docker_calls(installed, "pull")
 
 
+def test_a_built_image_is_built_again_at_every_start(installed):
+    """An update or a pull changes the source under an image that is already there; Docker's
+    cache makes the build a no-op when nothing changed. Only checking that the image existed
+    kept an updated install running the old code (23.11.2026)."""
+    (installed.app / ".release").unlink()
+    has_image(installed, "stealthbox2:local")
+    for _ in range(2):
+        outcome, body = start_json(installed)
+        assert outcome.code == 0 and body["state"] == "ready"
+    assert len(docker_calls(installed, "compose", "build")) == 2
+    assert not docker_calls(installed, "pull")
+
+
+def test_an_image_still_building_at_the_limit_says_building(installed):
+    (installed.app / ".release").unlink()
+    has_image(installed, "stealthbox2:local")
+    installed.script(docker={"compose build": {"sleep": 4}})
+    first = installed.launcher("start", "--json", extra_environment={"STEALTHBOX_START_SECONDS": "2"})
+    assert first.code == 0 and first.json()["state"] == "starting"
+    assert "still building" in first.json()["detail"]
+
+
 def test_an_image_of_the_owners_own_is_used_as_given(installed):
     installed.launcher("start", "--json", extra_environment={"STEALTHBOX_IMAGE": "registry.example/mine:3"})
     assert docker_calls(installed, "pull")[0]["argv"] == ["pull", "registry.example/mine:3"]
