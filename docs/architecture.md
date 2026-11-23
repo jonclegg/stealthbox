@@ -201,7 +201,7 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 `stealthbox tasks`), and never HTTP. Who may call a route is declared in the route table:
 
 - `none`: anyone who can reach the port.
-- `token`: `Authorization: Bearer <api token>` (the file `<data>/api-token`, mode 0600).
+- `token`: `Authorization: Bearer <api token>` (the file `<data>/api-token`, mode 0600, owned by the data folder's owner so their own programs on that computer can read it).
 - `device`: a console sign-in cookie. Device routes also accept the token.
 - `code`: a one-time link's code.
 
@@ -448,9 +448,19 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
 - CDP on 9222: `/json/*` and `/devtools/*`, byte for byte, with the socket address rewritten.
   It answers only a request that names this computer (a loopback `Host`), as Chrome's own
   CDP server does, and a POST or socket only from no page or the same loopback origin.
-- `POST /input`: `{"target": "<tab id>", "actions": [...]}` with `move`, `path`, `down`,
-  `up`, `click`, `wheel`, `type`, `key`, `sleep`, delivered as X11 events; answers with the
-  real cursor position.
+- `POST /input`: `{"target": "<tab id>", "actions": [...]}`, in the page's CSS pixels,
+  delivered as X11 events; answers with the real cursor position and takes as long as the
+  hand does. `click` (at `x`, `y`, or where the pointer is), `move`, `hold` (`ms`) and
+  `drag` (to `x2`, `y2`) move as a hand does, from where the pointer really is, with the
+  agent's own `agent/input.py` at the persona's mouse rate (`steady` for one near-straight
+  stroke). `type` (`delay_ms`, the agent's typist's pace by default), `key`, `wheel`
+  (`clicks` of the persona's notch), `down`, `up` and `sleep` as named. `path` (`points`
+  `[[x, y, ms], ...]`) is sent exactly as given, for callers that make their own human
+  paths; it is the only way to place the pointer exactly. A click or move within 2 px of
+  the pointer does not reach. Refused with 400 before anything is sent: a point more than
+  `input_margin_pixels` outside the viewport, a hold over `input_hold_max_ms`, a request
+  planned over `input_seconds`; xdotool still running `input_grace_seconds` later is
+  stopped (BoxConfig).
 - `POST /sessions/{key}/open`, `/close`, `/awake`: a task's browser on its own display. The
   open answer names the display's RFB server as `rfb_socket`, a unix socket in a folder only
   root may enter (`/run/stealthbox/screens`): it has no password, so it listens on no TCP

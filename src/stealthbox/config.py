@@ -118,6 +118,7 @@ class Config:
     window_min_width: int = 800              # a window shrunk below this is maximized again
     window_min_height: int = 500
     window_restore_seconds: tuple[float, float] = (0.4, 0.8)   # a window coming back on screen once restored
+    flat_screenshot_stddev: float = 1.0      # a screenshot no channel of which varies more is one flat colour
     smoke_check_steps: int = 12              # steps the agent gets to work one site's bot check
     smoke_most_sites: int = 20               # sites one smoke test may visit
     # A front page's own scripts settling, and a check that shows a moment after the load.
@@ -270,6 +271,20 @@ class BoxConfig:
     restart_delay_seconds: float = 2.0
     geoip_refresh_seconds: float = 30 * 86400.0
     stop_seconds: float = 50.0               # inside compose's 60 s stop grace
+    # One /input request: points at most this many CSS px beyond the viewport, a hold, a
+    # wheel turn, a path and a text at most this long, and all of it planned within
+    # input_seconds, or it is refused (400) before a step is built; xdotool still running
+    # input_grace_seconds after that is stopped and what it held let go. A caller that
+    # gave up cannot leave the display driven for hours. input_seconds plus the grace stays
+    # under the pool's own wait for /input (browser_open_seconds, 180): about 1,100
+    # characters typed at the agent's pace.
+    input_margin_pixels: float = 400.0
+    input_hold_max_ms: int = 30000           # press-and-hold checks want 8-10 s
+    input_wheel_clicks_max: int = 200        # the agent's longest scroll is a few dozen
+    input_path_points_max: int = 5000        # a 30 s hold drifts in ~400 points
+    input_text_characters_max: int = 2000
+    input_seconds: float = 150.0
+    input_grace_seconds: float = 10.0
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str] | None = None) -> BoxConfig:

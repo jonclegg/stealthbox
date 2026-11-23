@@ -180,6 +180,9 @@ class TaskBrowser:
         self.box_browser: Opened | None = None
         self.playwright: Playwright | None = None
         self.connection: Browser | None = None
+        # Its connection ended while someone needed the browser kept: connected again on every
+        # idle round until it is, not only once.
+        self.lost = False
         self.page: Page | None = None
         self.surface: TabSurface | None = None
         self.fresh = False                   # the box's browser is new since the last run: no page of before
@@ -278,6 +281,8 @@ class TaskBrowser:
         browser that quit (its last tab closed) or a control server that restarted shows here,
         and the next run connects again."""
         if self.connection is None:
+            if self.lost:
+                self._connect_again()
             return
         try:
             deliver_events(self.connection)
@@ -290,10 +295,20 @@ class TaskBrowser:
             # The box closes a task browser no client is connected to: the person finishing a
             # sign-in in it, or watching it, must not lose it.
             logger.info("Browser %s's connection ended (%s); connecting again now", self.key, first_line(error))
-            try:
-                self.connect(None)
-            except (BoxError, PlaywrightError, TabUnreachable) as again:
-                logger.warning("Browser %s could not be connected again: %s", self.key, first_line(again))
+            self.lost = True
+            self._connect_again()
+
+    def _connect_again(self) -> None:
+        """One try at connecting a lost browser again. A control server still starting refuses
+        it, so a failed try is tried again on the next idle round: tried once only, a slow
+        restart left the browser unconnected until the box closed it (a CI runner, 22.11.2026)."""
+        if not self._kept_for_someone():
+            self.lost = False          # nobody needs it kept now; the next run connects
+            return
+        try:
+            self.connect(None)
+        except (BoxError, PlaywrightError, TabUnreachable) as again:
+            logger.warning("Browser %s could not be connected again yet: %s", self.key, first_line(again))
 
     def _kept_for_someone(self) -> bool:
         """Whether its task waits on the user or the caller, or someone watches it."""
@@ -370,6 +385,7 @@ class TaskBrowser:
                 # Its driver dies after a connect cut short ("session closed" under it): a new one.
                 self._restart_driver()
                 raise TabUnreachable(CONNECT_STALLED.format(seconds=seconds)) from error
+        self.lost = False
         context: BrowserContext = self.connection.contexts[0]
         self.watcher.watch(context)
         if self.tab is not None:

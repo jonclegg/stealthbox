@@ -211,13 +211,14 @@ class TestResting:
             states.append((port, targets, state))
             return targets
 
-        async def show(found):
+        async def show(found, seconds):
+            assert seconds == 7.0
             states.append("shown")
 
         monkeypatch.setattr(cdp, "set_lifecycle_state", set_state)
         monkeypatch.setattr(resting, "show_windows", show)
-        await resting.wake(resting_browser)
-        await resting.wake(resting_browser)
+        await resting.wake(resting_browser, 7.0)
+        await resting.wake(resting_browser, 7.0)
         # Made active, then its windows shown again: active alone leaves the page hidden.
         assert states == [(5100, ["tab-a", "tab-b"], "active"), "shown"]
         assert resting_browser.frozen == [] and time.monotonic() - resting_browser.last_active < 1
@@ -238,7 +239,7 @@ class TestResting:
             events.append(state)
             return targets
 
-        async def show(found):
+        async def show(found, seconds):
             pass
 
         monkeypatch.setattr(cdp, "freeze_front_tabs", freeze)
@@ -248,7 +249,7 @@ class TestResting:
         rest = asyncio.create_task(resting.rest_idle_browsers(found))
         while "freezing" not in events:
             await asyncio.sleep(0)
-        await resting.wake(idle)
+        await resting.wake(idle, 7.0)
         await rest
         assert events == ["freezing", "frozen", "active"] and idle.frozen == []
 
@@ -270,7 +271,7 @@ class TestResting:
             frozen.append(port)
             return ["tab-s"]
 
-        async def show(found):
+        async def show(found, seconds):
             pass
 
         monkeypatch.setattr(cdp, "set_lifecycle_state", set_state)
@@ -289,12 +290,13 @@ class TestResting:
             assert display == ":100"
             return {"search": "11\n22\n33\n", "getactivewindow": "22\n"}[argv[0]]
 
-        async def script(steps, display):
+        async def script(steps, display, seconds):
+            assert seconds == 7.0
             scripts.append(steps)
 
         monkeypatch.setattr(resting.native_input, "run_xdotool", xdotool)
         monkeypatch.setattr(resting.native_input, "run_script", script)
-        await resting.show_windows(found)
+        await resting.show_windows(found, 7.0)
         assert [argv for _, argv in scripts[0] if argv] == [
             ["windowminimize", "11"], ["windowminimize", "22"], ["windowminimize", "33"],
             ["windowactivate", "11"], ["windowactivate", "33"], ["windowactivate", "22"]]

@@ -4,15 +4,18 @@ computed for the same windows (its arithmetic, run line for line on these cases)
 
 from __future__ import annotations
 
+import base64
+import io
 from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
+from stealthbox.agent.types import SurfaceError
 from stealthbox.box.geometry import GeometryError
 from stealthbox.config import Config
 from stealthbox.pool import surface
-from stealthbox.pool.surface import ScreenSurface, crop, to_css_pixels
+from stealthbox.pool.surface import ScreenSurface, crop, flat, to_css_pixels
 
 
 def metrics(device_width, device_height, css_width, css_height, zoom=1):
@@ -99,7 +102,13 @@ class ShrunkWindow:
 
 
 @pytest.fixture
-def grabbed(monkeypatch) -> list:
+def display() -> dict:
+    """What the fake display shows: a page's varied pixels, or one flat colour."""
+    return {"flat": None}
+
+
+@pytest.fixture
+def grabbed(monkeypatch, display) -> list:
     """The regions grabbed from the display, in order, among whatever else the test records."""
     grabbed = []
 
@@ -115,8 +124,9 @@ def grabbed(monkeypatch) -> list:
 
         def grab(self, region):
             grabbed.append(region)
-            return SimpleNamespace(size=(region["width"], region["height"]),
-                                   bgra=bytes(4 * region["width"] * region["height"]))
+            pixels = region["width"] * region["height"]
+            bgra = bytes(display["flat"]) * pixels if display["flat"] else bytes(range(256)) * (4 * pixels // 256 + 1)
+            return SimpleNamespace(size=(region["width"], region["height"]), bgra=bgra[:4 * pixels])
 
     monkeypatch.setattr(surface.mss, "MSS", Screen)
     return grabbed
@@ -162,3 +172,57 @@ def test_the_wait_for_a_restored_window_is_the_configs(grabbed):
     page = MinimizedWindow(grabbed)
     ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data", window_restore_seconds=(1.0, 1.0))).screenshot()
     assert grabbed[1] == 1000
+
+
+def test_only_an_image_of_essentially_one_colour_is_flat():
+    assert flat(Image.new("RGB", (1440, 688), (245, 244, 242)), 1.0)
+    page = Image.new("RGB", (1440, 688), (245, 244, 242))
+    page.paste((0, 0, 0), (600, 300, 840, 330))      # one line of text
+    assert not flat(page, 1.0)
+
+
+class RenderedPage(ShrunkWindow):
+    """A maximized tab that Chrome renders (Page.captureScreenshot) with content, or as one
+    colour."""
+
+    def __init__(self, has_content: bool):
+        super().__init__()
+        self.maximized, self.has_content, self.rendered = True, has_content, []
+
+    def send(self, method, params=None):
+        if method != "Page.captureScreenshot":
+            return super().send(method, params)
+        self.rendered.append(params)
+        width, height = round(params["clip"]["width"] * params["clip"]["scale"]), \
+            round(params["clip"]["height"] * params["clip"]["scale"])
+        image = Image.new("RGB", (width, height), (255, 255, 255))
+        if self.has_content:
+            image.paste((0, 0, 0), (width // 3, height // 3, width // 2, height // 2))
+        out = io.BytesIO()
+        image.save(out, "PNG")
+        return {"data": base64.b64encode(out.getvalue()).decode()}
+
+
+def test_a_flat_grab_of_a_page_with_content_is_refused(grabbed, display):
+    # The window stayed a light grey on a Mac host while the page had content: six such
+    # screenshots went to the model as the page (22.11.2026). A new tab not drawn yet
+    # looked the same.
+    display["flat"] = (242, 244, 245, 255)
+    page = RenderedPage(has_content=True)
+    with pytest.raises(SurfaceError, match="flat colour"):
+        ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data")).screenshot()
+    assert page.rendered[0]["clip"] == {"x": 0, "y": 0, "width": 1920, "height": 968, "scale": surface.RENDER_SCALE}
+
+
+def test_a_flat_grab_of_a_page_of_one_colour_is_the_page(grabbed, display):
+    # An empty page, or a white page of invisible controls: refusing every page that laid
+    # out elements failed the in-image screen tests, whose pages are just that (22.11.2026).
+    display["flat"] = (255, 255, 255, 255)
+    shot = ScreenSurface(None, lambda: ":100", RenderedPage(has_content=False), Config(data_dir="/data")).screenshot()
+    assert (shot.width, shot.height) == (1920, 968)
+
+
+def test_a_grab_with_content_is_not_rendered_again(grabbed, display):
+    page = RenderedPage(has_content=True)
+    ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data")).screenshot()
+    assert page.rendered == []

@@ -4,7 +4,7 @@
     GET  /ready                                200 once the main browser answers, else 503
     GET  /json/version, /json/list, /json      the main browser's, socket addresses rewritten
     GET  /devtools/<path>                      the main browser's CDP sockets, frame for frame
-    POST /input {"target", "actions"}          native input to a tab (input.py)
+    POST /input {"target", "actions"}          native input to a tab, moved as a hand moves (input.py)
     POST /awake {"awake": bool}                the API holds the main browser awake, or lets it rest
     POST /sessions/<key>/open [{"egress"} | {"site"}]   a task's browser on its own display
     POST /sessions/<key>/close                 close it and delete its profile copy
@@ -27,6 +27,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from stealthbox.agent.types import Cursor
 from stealthbox.box import cdp, egress as egress_module, geometry, input as native_input, resting
 from stealthbox.box.browsers import IMAGE_FONTS, RENDER_NODE, Browser, BrowserError, Browsers, Launcher
 from stealthbox.box.egress import Egress, EgressError
@@ -132,7 +133,7 @@ async def proxy_devtools(request: web.Request, browser: Browser) -> web.WebSocke
     browsers.connect(browser)
     try:
         await cdp.proxy_socket(client, f"ws://127.0.0.1:{browser.port}/devtools/{request.match_info['path']}",
-                               lambda: resting.wake(browser))
+                               lambda: resting.wake(browser, browsers.config.input_grace_seconds))
     finally:
         browsers.disconnect(browser)
     return client
@@ -192,7 +193,7 @@ async def handle_awake(request: web.Request) -> web.Response:
             return error("the main browser is not running", 404)
     browser.kept_awake = awake
     # Let go, it rests rest_seconds from now, as after any other use.
-    await resting.wake(browser)
+    await resting.wake(browser, request.app[BROWSERS].config.input_grace_seconds)
     return web.json_response({"awake": awake})
 
 
@@ -207,15 +208,24 @@ async def handle_input(request: web.Request) -> web.Response:
     # The browser that has the tab, and so the display its input goes to.
     browser = await request.app[BROWSERS].browser_for_target(target)
     # A frozen page would take the input without drawing it.
-    await resting.wake(browser)
+    await resting.wake(browser, request.app[BROWSERS].config.input_grace_seconds)
     async with cdp.session(cdp.page_url(browser.port, target)) as session:
         await session.send("Page.bringToFront")
         window = await session.send("Browser.getWindowForTarget")
         metrics = await session.send("Page.getLayoutMetrics")
-        inner_width = await cdp.isolated_inner_width(session)
-    viewport = geometry.viewport(window["bounds"], metrics, inner_width)
-    steps = [step for action in actions for step in native_input.xdotool_steps(action, viewport.origin, viewport.zoom)]
-    await native_input.run_script(steps, browser.display.name)
+        page = await cdp.isolated_page_values(session)
+    viewport = geometry.viewport(window["bounds"], metrics, page["innerWidth"])
+    config = request.app[BROWSERS].config
+    limits = native_input.Limits(page["innerWidth"], page["innerHeight"], config.input_margin_pixels,
+                                 config.input_hold_max_ms, config.input_seconds, config.input_wheel_clicks_max,
+                                 config.input_path_points_max, config.input_text_characters_max)
+    native_input.check_limits(actions, limits)
+    # A reach starts where the pointer really is, as the hand's last one left it.
+    start = Cursor(*await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name))
+    steps = [step for action in native_input.by_hand(actions, start, page["platform"])
+             for step in native_input.xdotool_steps(action, viewport.origin, viewport.zoom)]
+    native_input.check_duration(steps, limits)
+    await native_input.run_script(steps, browser.display.name, config.input_seconds + config.input_grace_seconds)
     cursor = await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name)
     return web.json_response({"ok": True, "origin": list(viewport.origin), "zoom": viewport.zoom,
                               "actions": len(actions), "cursor": cursor})
