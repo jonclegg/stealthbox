@@ -137,7 +137,8 @@ function Start-Detached([string]$name, [string[]]$arguments) {
     Remove-Item -Force -ErrorAction SilentlyContinue $status, (Join-Path $script:JobsDirectory "$name.pid")
     $quoted = ($arguments | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join " "
     $command = "& '$($script:Docker -replace "'", "''")' $quoted *> '$log'; Set-Content -Path '$status' -Value `$LASTEXITCODE"
-    $process = Start-Process -FilePath powershell.exe -ArgumentList "-NoProfile -Command `"$command`"" -WindowStyle Hidden -PassThru
+    $process = Start-Process -FilePath powershell.exe -ArgumentList "-NoProfile -Command `"$command`"" -WindowStyle Hidden -PassThru `
+        -WorkingDirectory $script:BoxDirectory
     Set-Content -Path (Join-Path $script:JobsDirectory "$name.pid") -Value $process.Id
 }
 
@@ -264,10 +265,15 @@ function Select-Image {
     $env:STEALTHBOX_IMAGE = $script:Image
 }
 
+# A pulled image is fetched once. A built one is built at every start: the copy of the
+# source may have changed (an update, a pull), and with nothing changed Docker's cache makes
+# it a no-op of about a second. Only checking that an image exists kept an updated install
+# running the old code.
 function Assert-Image {
     $statusFile = Join-Path $script:JobsDirectory "image.status"
-    if ((Invoke-Limited @("image", "inspect", $script:Image) $script:CommandSeconds).Code -eq 0) {
-        Remove-Item -Force -ErrorAction SilentlyContinue $statusFile, (Join-Path $script:JobsDirectory "image.pid")
+    $pidFile = Join-Path $script:JobsDirectory "image.pid"
+    if ($script:ImageSource -eq "pull" -and (Invoke-Limited @("image", "inspect", $script:Image) $script:CommandSeconds).Code -eq 0) {
+        Remove-Item -Force -ErrorAction SilentlyContinue $statusFile, $pidFile
         return
     }
     $state = Get-DetachedState "image"
@@ -275,6 +281,9 @@ function Assert-Image {
         $tail = Get-DetachedLogTail "image"
         Test-LogForOwnerProblems $tail
         Remove-Item -Force $statusFile
+        if ($script:ImageSource -eq "build") {
+            Stop-Failed "could not build the image $($script:Image): $tail" "Fix what the error says (the internet connection, disk space, or the copy of the source), then run stealthbox start again."
+        }
         Stop-Failed "could not get the image $($script:Image): $tail" "Check the internet connection, then run stealthbox start again to retry."
     }
     if ($state -ne "running") {
@@ -282,15 +291,21 @@ function Assert-Image {
             Say "Downloading the Stealthbox image $($script:Image) (about 2 GB the first time)..."
             Start-Detached "image" @("pull", $script:Image)
         } else {
-            Say "Building the Stealthbox image on this computer (several minutes the first time)..."
+            Say "Building the Stealthbox image on this computer (several minutes the first time, seconds after)..."
             Start-Detached "image" @("compose", "build")
         }
     }
     Wait-Detached "image"
-    if ((Get-DetachedState "image") -eq "running") {
-        Stop-StillGoing "the image $($script:Image) is still downloading" "Run stealthbox start again in a minute; it returns as soon as the box is ready."
+    $state = Get-DetachedState "image"
+    if ($state -eq "running") {
+        $doing = if ($script:ImageSource -eq "build") { "building" } else { "downloading" }
+        Stop-StillGoing "the image $($script:Image) is still $doing" "Run stealthbox start again in a minute; it returns as soon as the box is ready."
     }
-    Assert-Image
+    if ($state -eq "failed") { Assert-Image }
+    if ((Invoke-Limited @("image", "inspect", $script:Image) $script:CommandSeconds).Code -ne 0) {
+        Stop-Failed "the image $($script:Image) is not on this computer after its download ended" "Run stealthbox start again to retry."
+    }
+    Remove-Item -Force -ErrorAction SilentlyContinue $statusFile, $pidFile
 }
 
 function Wait-UntilReady {

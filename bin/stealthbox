@@ -441,9 +441,13 @@ still_going() {
 Next: $2" "\"state\": \"starting\", \"detail\": $(json_string "$1"), \"next\": $(json_string "$2")"
 }
 
-# Makes the image exist on this computer, or returns the "still going" answer.
+# Makes the image exist on this computer, or returns the "still going" answer. A pulled
+# image is fetched once. A built one is built at every start: the copy of the source may
+# have changed (an update, a pull), and with nothing changed Docker's cache makes it a
+# no-op of about a second. Only checking that an image exists kept an updated install
+# running the old code.
 ensure_image() {
-  if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  if [ "$IMAGE_SOURCE" = pull ] && docker image inspect "$IMAGE" >/dev/null 2>&1; then
     rm -f "$JOBS_DIR"/image.status "$JOBS_DIR"/image.pid
     return 0
   fi
@@ -452,6 +456,10 @@ ensure_image() {
     check_log_for_owner_problems "$JOBS_DIR/image.log"
     log_tail=$(job_log_tail image)
     rm -f "$JOBS_DIR/image.status"
+    if [ "$IMAGE_SOURCE" = build ]; then
+      fail "could not build the image $IMAGE: $log_tail" \
+        "Fix what the error says (the internet connection, disk space, or the copy of the source), then run stealthbox start again."
+    fi
     fail "could not get the image $IMAGE: $log_tail" \
       "Check the internet connection, then run stealthbox start again to retry."
   fi
@@ -461,18 +469,21 @@ ensure_image() {
         progress "Downloading the Stealthbox image $IMAGE (about 2 GB the first time)..."
         job_start image docker pull "$IMAGE" ;;
       build)
-        progress "Building the Stealthbox image on this computer (several minutes the first time)..."
+        progress "Building the Stealthbox image on this computer (several minutes the first time, seconds after)..."
         job_start image docker compose build ;;
     esac
   fi
   job_wait image
   case "$(job_state image)" in
-    running) still_going "the image $IMAGE is still downloading" \
-      "Run stealthbox start again in a minute; it returns as soon as the box is ready." ;;
+    running)
+      if [ "$IMAGE_SOURCE" = build ]; then doing=building; else doing=downloading; fi
+      still_going "the image $IMAGE is still $doing" \
+        "Run stealthbox start again in a minute; it returns as soon as the box is ready." ;;
     failed) ensure_image ;;
   esac
   docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "the image $IMAGE is not on this computer after its download ended" \
     "Run stealthbox start again to retry."
+  rm -f "$JOBS_DIR"/image.status "$JOBS_DIR"/image.pid
 }
 
 container_state() {
