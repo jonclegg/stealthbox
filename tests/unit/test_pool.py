@@ -44,8 +44,8 @@ class LockProbe:
 
 
 class FakeBrowser:
-    def __init__(self, key, task_id, owner, probe):
-        self.key, self.task_id, self.owner, self.probe = key, task_id, owner, probe
+    def __init__(self, key, task_id, tab, owner, probe):
+        self.key, self.task_id, self.tab, self.owner, self.probe = key, task_id, tab, owner, probe
         self.closing = False
         self.shutting_down = False
         self.working = False
@@ -120,14 +120,15 @@ class World:
         self.pool = TaskPool(self.config, self.store, self.box, self.make, memory, self.clock)
         self.probe.pool = self.pool
 
-    def make(self, key, task_id, owner):
-        browser = FakeBrowser(key, task_id, owner, self.probe)
+    def make(self, key, task_id, tab, owner):
+        browser = FakeBrowser(key, task_id, tab, owner, self.probe)
         self.made.append(browser)
         return browser
 
-    def task(self, task_id: str, state: str = "working") -> None:
-        """A task with a message; its run started, and then stopped or waiting as asked."""
-        self.store.create(task_id, f"Find {task_id}", CALLER)
+    def task(self, task_id: str, state: str = "working", tab: str | None = None) -> None:
+        """A task with a message (in the caller's `tab` of the main browser, when given); its run
+        started, and then stopped or waiting as asked."""
+        self.store.create(task_id, f"Find {task_id}", CALLER, tab=tab)
         self.pool.run(task_id, 2)
         if state in ("working", "stopped", "waiting"):
             self.store.started(task_id, 2, None)
@@ -440,3 +441,44 @@ def test_no_view_can_open_a_browser_above_the_no_new_browser_mark(tmp_path):
     world = World(tmp_path, memory=Memory(0.71))
     world.store.create("task-one", "Find one", CALLER)
     assert not world.pool.can_open("task-one")
+
+
+# A task in the caller's own tab of the main browser
+
+TAB = "4F1C0A2B9D8E7F6A5B4C3D2E1F0A9B8C"
+
+
+def test_a_task_in_a_tab_works_in_the_main_browser_at_once_and_takes_no_place(world):
+    world.task("task-one")
+    world.task("task-two")
+    world.task("task-three", tab=TAB)
+    helper = world.browser("task-three")
+    assert helper.tab == TAB and helper.items == [RunMessage(2)], "at the cap, and still not made to wait"
+    assert world.made[0].tab is None and not any(browser.closing for browser in world.made)
+    assert world.pool.status()["browsers"] == 2 and world.pool.status()["waiting"] == 0
+    world.task("task-four", state="queued")
+    assert "s_task-four" not in world.pool.browsers, "the helper took no task browser's place"
+    assert world.pool.can_open("task-three")
+
+
+def test_a_task_in_a_tab_opens_in_the_main_browser_above_the_no_new_browser_mark(tmp_path):
+    world = World(tmp_path, memory=Memory(0.9))
+    world.task("task-one", tab=TAB)
+    assert world.browser("task-one").items == [RunMessage(2)] and world.pool.can_open("task-one")
+
+
+def test_an_idle_task_in_a_tab_is_never_closed_to_make_room(world):
+    world.task("task-one", state="stopped", tab=TAB)
+    world.later(10)
+    world.task("task-two", state="stopped")
+    world.task("task-three")
+    world.task("task-four", state="queued")
+    helper, two, three = world.made
+    assert two.closing and not helper.closing, "closing the main browser's helper frees no place"
+
+
+def test_the_main_browsers_service_workers_are_not_the_pools_to_close(world):
+    world.task("task-one")
+    world.task("task-two", tab=TAB)
+    world.pool.tick()
+    assert world.box.service_worker_checks == ["s_task-one"]

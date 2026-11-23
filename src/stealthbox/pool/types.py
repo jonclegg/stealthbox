@@ -45,6 +45,11 @@ class Pool(Protocol):
         """Whether `viewer` could show the task now, without opening anything to find out."""
         ...
 
+    def tab_open(self, tab: str) -> bool:
+        """Whether the main browser has this tab (a CDP target id) open, for a task to work in.
+        Raises BoxError when the box does not answer."""
+        ...
+
     def status(self) -> dict:
         """{"ready": bool, "browsers": int, "waiting": int, "memory": float}"""
         ...

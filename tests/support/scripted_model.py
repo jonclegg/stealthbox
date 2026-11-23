@@ -15,14 +15,16 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
+from stealthbox.agent.prompt import DIALOG_QUESTION
 from stealthbox.agent.types import ModelAnswer, ModelRequest
 
 HINTS_HEADING = "Interactive elements found in the DOM"
 
 
 class ScriptedModel:
-    """Steps (requests with a screenshot) go to the script. A request without one is the
-    lesson-writing call after a troubled message: it gets `reflection`, and is kept apart."""
+    """Steps (requests with a screenshot) and questions about a dialog open in the caller's
+    tab go to the script. Any other request without a screenshot is the lesson-writing call
+    after a troubled message: it gets `reflection`, and is kept apart."""
 
     def __init__(self, script: Callable[[ModelRequest], object], cost_usd: float = 0.001,
                  reflection: object = '{"notes": []}'):
@@ -33,7 +35,7 @@ class ScriptedModel:
         self.reflections: list[ModelRequest] = []
 
     def complete(self, request: ModelRequest) -> ModelAnswer:
-        if request.image_jpeg is None:
+        if request.image_jpeg is None and DIALOG_QUESTION not in request.text:
             self.reflections.append(request)
             answer = self.reflection
         else:

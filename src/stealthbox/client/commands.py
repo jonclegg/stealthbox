@@ -99,16 +99,20 @@ def chat(context: Context, arguments: argparse.Namespace) -> Result:
     api = context.api
     task_id = arguments.task or str(uuid.uuid4())
     current = existing(api, task_id) if arguments.task is not None else None
+    tab = {"tab": arguments.tab} if arguments.tab is not None else {}
+    if current is not None and arguments.tab is not None and current["tab"] != arguments.tab:
+        where = f"in tab {current['tab']}" if current["tab"] is not None else "in a browser of its own"
+        raise ClientError(f"task {task_id} works {where}, not in tab {arguments.tab}")
     if current is None:
         body = {"message": arguments.message}
         if arguments.message_id is not None:
             body["message_id"] = arguments.message_id
-        api.put(f"/v1/tasks/{quoted(task_id)}", body)
+        api.put(f"/v1/tasks/{quoted(task_id)}", {**body, **tab})
     elif arguments.message_id is not None or not repeats_the_create(current, arguments.message):
         body = {"id": arguments.message_id or str(uuid.uuid4()), "text": arguments.message}
         if current["state"] == "waiting":
             body["answers"] = current["waiting"]["seq"]
-        api.post(f"/v1/tasks/{quoted(task_id)}/messages", body)
+        api.post(f"/v1/tasks/{quoted(task_id)}/messages", {**body, **tab})
     return task_result(watch(context, task_id, arguments.wait))
 
 
@@ -281,6 +285,7 @@ def chat_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("message")
     parser.add_argument("--task")
     parser.add_argument("--message-id")
+    parser.add_argument("--tab")
     parser.add_argument("--wait", type=non_negative_seconds, default=DEFAULT_WAIT_SECONDS)
 
 
@@ -305,9 +310,10 @@ def help_arguments(parser: argparse.ArgumentParser) -> None:
 
 COMMANDS = {command.name: command for command in [
     Command("status", "", "Is Stealthbox ready, what is set up, where the console is.", no_arguments, status),
-    Command("chat", "\"<message>\" [--task <id>] [--message-id <id>] [--wait <seconds>]",
-            f"Start a task (under --task's id when it is new) or send a message to one, wait up to --wait seconds "
-            f"(default {DEFAULT_WAIT_SECONDS:g}) and print the task.",
+    Command("chat", "\"<message>\" [--task <id>] [--message-id <id>] [--tab <target id>] [--wait <seconds>]",
+            f"Start a task (under --task's id when it is new; in --tab, your own tab of the main browser, to get you "
+            f"unstuck) or send a message to one, wait up to --wait seconds (default {DEFAULT_WAIT_SECONDS:g}) and "
+            f"print the task.",
             chat_arguments, chat),
     Command("wait", "<task> [--seconds <n>]",
             f"Keep waiting (default {DEFAULT_WAIT_SECONDS:g} seconds) for a task to stop or ask, and print it.",

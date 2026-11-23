@@ -74,6 +74,25 @@ def conversation_text(entries: list[dict]) -> str:
     return "\n".join(lines) or "(this is the first message)"
 
 
+DIALOG_QUESTION = "A dialog is open on the page in the caller's tab"
+
+
+def dialog_question(message: str, sender: str, conversation: list[dict], kind: str, text: str,
+                    suggested: str | None) -> str:
+    """The question about a dialog that was open in the caller's tab when the agent took it:
+    no screenshot (an open dialog blocks the page), just what it asks and what was asked of
+    the agent, answered OK or Cancel."""
+    who = "Caller" if sender == CALLER else "User"
+    asks = f"{text!r}" + (f", with the suggested answer {suggested!r}" if kind == "prompt" else "")
+    return (f"{identity()}\n\n"
+            f"Conversation so far:\n{conversation_text(conversation)}\n\n"
+            f"{who}'s latest message: {_filtered(message, sender)}\n\n"
+            f"{DIALOG_QUESTION}: a {kind} dialog, {asks}. It blocks the page until it is answered, and it may be "
+            f"what the caller needs help with. Answer it as the latest message wants, with one JSON object: "
+            f'{{"answer": "ok" or "cancel", "text": "<for a prompt dialog, your answer; leave out to keep the '
+            f'suggested one>", "reason": "<why>"}}')
+
+
 def identity() -> str:
     return ("You are Stealthbox. You operate a real Chrome browser for a caller (an agent or a program) "
             "and the user (the person it works for). Work through the latest message one browser action "

@@ -54,6 +54,12 @@ class Config:
     escalation_steps: int = 8                # steps a message may give to the stronger model
     message_cost_limit_usd: float = 0.50
     watchdog_seconds: float = 120.0          # the longest one browser call may take
+    # In the caller's tab, how long a call may stay stuck after the watchdog stopped the page's
+    # script before the run's connection is cut (the tab is never closed).
+    hung_call_grace_seconds: float = 20.0
+    # How long connecting to the main browser may take: Patchright's connect waits for ever
+    # while any of its tabs has a JavaScript dialog open (22.11.2026).
+    main_connect_seconds: float = 20.0
     dead_tabs_in_a_row: int = 5
     screenshot_tries: int = 5
     still_waits: int = 3                     # waits on an unchanged screen before the model is told; twice that escalates

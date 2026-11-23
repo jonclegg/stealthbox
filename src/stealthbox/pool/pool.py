@@ -1,5 +1,9 @@
 """The pool: a browser in the box for each task, within the limits.
 
+A task in the caller's own tab of the main browser (its `tab`) works there: its browser is
+the main browser, which the box keeps running, so it takes no place, waits for none and
+opens whatever the memory.
+
 At most Config.task_browsers browsers at once. A task with work and no browser waits;
 when the cap is reached the least recently used idle task gives its browser up, and a
 waiting task gets one when a browser closes. A task is idle when it is stopped (not
@@ -46,6 +50,7 @@ class PoolBrowser(Protocol):
 
     key: str
     task_id: str | None
+    tab: str | None
     closing: bool
     shutting_down: bool
     opened: threading.Event
@@ -66,7 +71,7 @@ class PoolBrowser(Protocol):
     def pause_run(self, paused: bool) -> None: ...
 
 
-BrowserFactory = Callable[[str, "str | None", Owner], PoolBrowser]
+BrowserFactory = Callable[[str, "str | None", "str | None", Owner], PoolBrowser]   # key, task, tab, owner
 
 
 def cgroup_memory(cgroup: Path = CGROUP) -> Callable[[], float] | None:
@@ -214,19 +219,23 @@ class TaskPool:
         use = self._memory_use()
         with self.lock:
             browser = self.browsers.get(key)
-            if browser is not None and not browser.closing:
+            if browser is not None and not browser.closing or self.store.state(task_id).tab is not None:
                 return True
             if use is not None and use > self.config.memory_no_new_browser:
                 return False
-            return (len(self.browsers) < self.config.task_browsers
+            return (len(self._own_browsers()) < self.config.task_browsers
                     or any(item.closing for item in self.browsers.values())
                     or self._least_recently_used_idle() is not None)
+
+    def tab_open(self, tab: str) -> bool:
+        """Whether the main browser has the tab open. Asks the box, never under the lock."""
+        return tab in self.box.tabs()
 
     def status(self) -> dict:
         ready = self.box.ready()
         use = self._memory_use()
         with self.lock:
-            return {"ready": ready, "browsers": len(self.browsers), "waiting": len(self.waiting),
+            return {"ready": ready, "browsers": len(self._own_browsers()), "waiting": len(self.waiting),
                     "memory": round(use, 3) if use is not None else 0.0}
 
     # Borrowed browsers
@@ -279,8 +288,9 @@ class TaskPool:
                 if browser is not None:
                     self._close(browser, f"memory is at {use:.0%} of the limit")
             self._dispatch(use)
+            # The main browser's service workers are the box's and its callers' business.
             open_browsers = [browser.key for browser in self.browsers.values()
-                             if not browser.closing and browser.opened.is_set()]
+                             if browser.tab is None and not browser.closing and browser.opened.is_set()]
         for key in open_browsers:
             try:
                 stopped = self.box.close_idle_service_workers(key)
@@ -370,27 +380,43 @@ class TaskPool:
             browser.put(AWAKE)
 
     def _dispatch(self, use: float | None) -> None:
-        """Give waiting tasks a browser, oldest first, while there is room and memory."""
+        """Give waiting tasks a browser, oldest first, while there is room and memory. A task in
+        the caller's tab needs neither, and never waits behind one that does."""
+        room = True
         for key in list(self.waiting):
             if key in self.browsers:
                 continue  # its last browser is still closing; it gets a new one once that is done
-            if len(self.browsers) >= self.config.task_browsers:
-                # One closing already frees a place; closing another would leave one spare.
-                if any(browser.closing for browser in self.browsers.values()):
-                    return
-                idle = self._least_recently_used_idle()
-                if idle is not None:
-                    self._close(idle, "a waiting task needs its place")
-                return
-            if use is not None and use > self.config.memory_no_new_browser:
-                return
+            task_id = self.tasks[key]
+            tab = self.store.state(task_id).tab if task_id is not None else None
+            if tab is None:
+                if not room:
+                    continue
+                if len(self._own_browsers()) >= self.config.task_browsers:
+                    room = False
+                    # One closing already frees a place; closing another would leave one spare.
+                    if not any(browser.closing for browser in self._own_browsers()):
+                        idle = self._least_recently_used_idle()
+                        if idle is not None:
+                            self._close(idle, "a waiting task needs its place")
+                    continue
+                if use is not None and use > self.config.memory_no_new_browser:
+                    room = False
+                    continue
             self.waiting.remove(key)
-            browser = self.make_browser(key, self.tasks[key], self)
+            browser = self.make_browser(key, task_id, tab, self)
             self.browsers[key] = browser
             browser.start()
             for item in self.pending.pop(key):
                 browser.put(item)
-            logger.info("Opened a browser for %s (%d of %d)", key, len(self.browsers), self.config.task_browsers)
+            if tab is None:
+                logger.info("Opened a browser for %s (%d of %d)", key, len(self._own_browsers()),
+                            self.config.task_browsers)
+            else:
+                logger.info("Working for %s in tab %s of the main browser", key, tab)
+
+    def _own_browsers(self) -> list[PoolBrowser]:
+        """The browsers that take a place: every one but a task's in the caller's tab."""
+        return [browser for browser in self.browsers.values() if browser.tab is None]
 
     def _idle(self) -> list[PoolBrowser]:
         """Browsers whose task is stopped, with no work queued, that nobody watches. A task
@@ -401,7 +427,9 @@ class TaskPool:
                 and not self.viewers.get(browser.key) and self.store.state(browser.task_id).state == STOPPED]
 
     def _least_recently_used_idle(self) -> PoolBrowser | None:
-        return min(self._idle(), key=lambda browser: self.last_used.get(browser.key, 0.0), default=None)
+        """The idle browser to close for a place or for memory: never the main browser's."""
+        return min((browser for browser in self._idle() if browser.tab is None),
+                   key=lambda browser: self.last_used.get(browser.key, 0.0), default=None)
 
     def _close(self, browser: PoolBrowser, why: str) -> None:
         logger.info("Closing the browser of %s: %s", browser.key, why)

@@ -514,3 +514,63 @@ async def test_the_token_creates_tasks_as_the_caller(api, bearer):
     await put(api, bearer, status=201)
     entries = (await (await api.get("/v1/tasks/task-one", headers=bearer)).json())["entries"]
     assert [entry["from"] for entry in entries] == [CALLER, CALLER]
+
+
+# A task in the caller's own tab of the main browser
+
+TAB = "4F1C0A2B9D8E7F6A5B4C3D2E1F0A9B8C"
+
+
+async def test_a_task_may_be_started_on_a_tab_of_the_main_browser(api, bearer, pool):
+    pool.tabs.add(TAB)
+    response = await api.put("/v1/tasks/task-one", json={"message": "Press and hold the button", "tab": TAB},
+                             headers=bearer)
+    assert response.status == 201, await response.text()
+    assert (await response.json())["tab"] == TAB and pool.runs("task-one") == [2]
+    again = await api.put("/v1/tasks/task-one", json={"message": "Press and hold the button", "tab": TAB},
+                          headers=bearer)
+    assert again.status == 200 and pool.runs("task-one") == [2]
+
+
+@pytest.mark.parametrize("tab", ["tab-one", "12345", 42, "../json/close/ABCDEF12"])
+async def test_a_tab_that_is_not_a_target_id_is_400(api, bearer, pool, tab):
+    response = await api.put("/v1/tasks/task-one", json={"message": "Tick the box", "tab": tab}, headers=bearer)
+    assert response.status == 400
+    assert "a tab is its CDP target id" in (await response.json())["error"] and pool.runs("task-one") == []
+
+
+async def test_a_tab_the_main_browser_does_not_have_open_is_404(api, bearer, pool, store):
+    response = await api.put("/v1/tasks/task-one", json={"message": "Tick the box", "tab": TAB}, headers=bearer)
+    assert response.status == 404
+    body = await response.json()
+    assert body["error"] == (f"the main browser has no tab {TAB} open: give the target id of the tab you are "
+                             f"driving, its `id` in the main browser's /json/list")
+    assert body["next"] is None and pool.runs("task-one") == [] and store.tasks() == []
+
+
+async def test_a_second_task_on_a_tab_another_works_in_is_409_and_says_which(api, bearer, pool):
+    pool.tabs.add(TAB)
+    await api.put("/v1/tasks/task-one", json={"message": "Press and hold the button", "tab": TAB}, headers=bearer)
+    response = await api.put("/v1/tasks/task-two", json={"message": "Tick the box", "tab": TAB}, headers=bearer)
+    assert response.status == 409
+    assert (await response.json())["error"] == (
+        f"task task-one is already working in tab {TAB}; wait for it to stop (stealthbox wait task-one) or stop it "
+        f"(stealthbox stop-task task-one)")
+    assert pool.runs("task-two") == []
+    pool.started("task-one")
+    pool.finish("task-one", "Held it.")
+    assert (await api.put("/v1/tasks/task-two", json={"message": "Tick the box", "tab": TAB},
+                          headers=bearer)).status == 201
+
+
+async def test_a_message_naming_another_tab_than_its_tasks_is_409(api, bearer, pool):
+    pool.tabs.add(TAB)
+    await api.put("/v1/tasks/task-one", json={"message": "Press and hold the button", "tab": TAB}, headers=bearer)
+    pool.started("task-one")
+    pool.finish("task-one", "Held it.")
+    response = await api.post("/v1/tasks/task-one/messages", json={"id": "message-2", "text": "Again",
+                                                                    "tab": "0123456789ABCDEF"}, headers=bearer)
+    assert response.status == 409 and "works in tab" in (await response.json())["error"]
+    response = await api.post("/v1/tasks/task-one/messages", json={"id": "message-2", "text": "Again", "tab": TAB},
+                              headers=bearer)
+    assert response.status == 201 and pool.runs("task-one") == [2, 5]

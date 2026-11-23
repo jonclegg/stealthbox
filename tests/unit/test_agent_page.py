@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from stealthbox.agent.page import hidden_frames, site_of, unique_file_name
+import pytest
+
+import threading
+import time
+
+from stealthbox.agent.page import TabLost, Tabs, Watchdog, hidden_frames, site_of, unique_file_name
 
 
 class Frame:
@@ -49,3 +54,77 @@ def test_a_download_name_is_made_safe_and_numbered(tmp_path):
     (tmp_path / "report.csv").write_text("x")
     assert unique_file_name(tmp_path, "report.csv") == "report-2.csv"
     assert unique_file_name(tmp_path, "...") == "download"
+
+
+class Context:
+    def __init__(self):
+        self.pages = []
+        self.made = 0
+
+    def new_page(self):
+        self.made += 1
+        raise AssertionError("a run in the caller's tab opened a tab")
+
+
+class TabPage:
+    def __init__(self, context, url, closed=False):
+        self.context, self.url, self.closed = context, url, closed
+        context.pages.append(self)
+
+    def is_closed(self):
+        return self.closed
+
+
+class ClosedNothing:
+    closed: set = set()
+
+
+def test_once_the_callers_tab_is_closed_no_other_tab_is_taken_and_the_run_is_told():
+    context = Context()
+    callers = TabPage(context, "https://shop.example/checkout")
+    TabPage(context, "https://shop.example/cart")
+    tabs = Tabs(callers, ClosedNothing(), callers)
+    callers.closed = True
+    with pytest.raises(TabLost):
+        tabs.usable(callers, "https://shop.example/checkout")
+    assert context.made == 0
+
+
+def until(condition, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+
+
+@pytest.mark.parametrize("frees", ["returns", "raises"])
+def test_a_call_still_stuck_after_the_callers_tab_was_freed_is_cut_off(frees):
+    """Stopping the page's script does not free every hang (a synchronous request, another
+    renderer, the compositor): after the grace the run's connection is cut, never the tab."""
+    stuck = threading.Event()
+
+    def free(target):
+        if frees == "raises":
+            raise TimeoutError("no answer")
+        return False
+    watchdog = Watchdog(free, 0.2, on_stuck=stuck.set, grace=0.2)
+    try:
+        watchdog.arm("CALLERS")
+        until(lambda: watchdog.hung)
+        until(stuck.is_set)
+        assert any("still not answering" in note for note in watchdog.take_notes())
+    finally:
+        watchdog.stop()
+
+
+def test_a_call_that_returns_after_its_tab_was_freed_is_not_cut_off():
+    stuck = threading.Event()
+    watchdog = Watchdog(lambda target: False, 0.2, on_stuck=stuck.set, grace=0.4)
+    try:
+        watchdog.arm("CALLERS")
+        until(lambda: watchdog.hung)
+        watchdog.disarm()   # the call returned
+        time.sleep(0.8)
+        assert not stuck.is_set()
+    finally:
+        watchdog.stop()

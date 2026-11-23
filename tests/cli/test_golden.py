@@ -139,7 +139,7 @@ GOLDEN = {
         '',
         'Commands:',
         '  status        Is Stealthbox ready, what is set up, where the console is.',
-        "  chat          Start a task (under --task's id when it is new) or send a message to one, wait up to --wait seconds (default 75) and print the task.",
+        "  chat          Start a task (under --task's id when it is new; in --tab, your own tab of the main browser, to get you unstuck) or send a message to one, wait up to --wait seconds (default 75) and print the task.",
         '  wait          Keep waiting (default 75 seconds) for a task to stop or ask, and print it.',
         '  task          Show one task: state, conversation, result or question, files, cost.',
         '  tasks         List the tasks: id, state, site, first message, when.',
@@ -161,9 +161,9 @@ GOLDEN = {
         'Run `stealthbox <command> --help` for one command.',
     ),
     ('chat', '--help'): (
-        'Usage: stealthbox chat "<message>" [--task <id>] [--message-id <id>] [--wait <seconds>] [--json]',
+        'Usage: stealthbox chat "<message>" [--task <id>] [--message-id <id>] [--tab <target id>] [--wait <seconds>] [--json]',
         '',
-        "Start a task (under --task's id when it is new) or send a message to one, wait up to --wait seconds (default 75) and print the task.",
+        "Start a task (under --task's id when it is new; in --tab, your own tab of the main browser, to get you unstuck) or send a message to one, wait up to --wait seconds (default 75) and print the task.",
     ),
     ('login-link', 'shop.example.com'): (
         'Give the owner this link: http://127.0.0.1:8423/link/code1',

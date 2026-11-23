@@ -105,7 +105,7 @@ nowhere else.** Entries carry `seq` (1, 2, 3 ... within the task), `time` (secon
 
 | kind | from | fields |
 |---|---|---|
-| `created` | caller, user | |
+| `created` | caller, user | `tab` (the caller's tab of the main browser the task works in), only when given |
 | `message` | caller, user | `id` (the sender's), `text`, `answers` (the question's seq, when it answers one) |
 | `started` | stealthbox | `message` (its seq), `site` (the site the message names, or null) |
 | `question` | stealthbox | `message`, `for` (`user` or `caller`), `text`, `url` (where the user acts, or null), `cost_usd`, `site`, `remembered` |
@@ -154,13 +154,14 @@ A task as the API gives it:
 
 ```json
 {"id": "...", "state": "waiting", "paused": false, "closed": false, "site": "example.com",
- "message": "<the first message>", "created": 1700000000.0, "updated": 1700000100.0, "seq": 7,
+ "message": "<the first message>", "tab": null, "created": 1700000000.0, "updated": 1700000100.0, "seq": 7,
  "steps": 12, "files_folder": "/Users/amy/.stealthbox2/data/tasks/<id>/files",
  "waiting": {"for": "user", "text": "...", "url": "https://.../console#<id>", "seq": 7},
  "result": null,
  "entries": [ ...the entries after `after`... ]}
 ```
 
+`tab` is null unless the task works in the caller's tab (see "A task in the caller's tab").
 `waiting` is null unless waiting; `result` (`outcome`, `why`, `text`, `files`, `cost_usd`)
 is null unless stopped after a run. `steps` is how many steps its runs have recorded.
 `files_folder` is where `result.files` are on the caller's computer (the data folder as the
@@ -208,8 +209,8 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 |---|---|---|
 | `GET /v1/health` | none | `{"ok": true}` once the API can take tasks |
 | `GET /v1/status` | device | ready, browser, model key set, console password set, share url, console url, version; no secret, so Settings shows it |
-| `PUT /v1/tasks/{id}` | device | `{"message": "...", "message_id": "..."}`: create the task and send its first message, whose id is `message_id` (optional; the task's id when not given); the sender is `caller` for the token and `user` for a device. `201`, or `200` if it already exists with that message (and that message id, when given). `412` while the model key is not set |
-| `POST /v1/tasks/{id}/messages` | device | `{"id": "...", "text": "...", "answers": 7}`. `412` while the model key is not set |
+| `PUT /v1/tasks/{id}` | device | `{"message": "...", "message_id": "...", "tab": "..."}`: create the task and send its first message, whose id is `message_id` (optional; the task's id when not given); the sender is `caller` for the token and `user` for a device. `tab` (optional): the CDP target id of a tab of the main browser the task works in; `400` when it is not a target id, `404` when the main browser has no such tab open, `409` while another task works or waits in it. `201`, or `200` if it already exists with that message (and that message id and tab, when given). `412` while the model key is not set |
+| `POST /v1/tasks/{id}/messages` | device | `{"id": "...", "text": "...", "answers": 7, "tab": "..."}`; a `tab` other than the task's is `409`, and so is any message to a task in a tab while another task works or waits in it. `412` while the model key is not set |
 | `GET /v1/tasks/{id}?after=12&steps_after=3&wait=25` | device | the task; waits up to `wait` seconds (at most 25) for an entry after `after` or, when `steps_after` is given, a step after that many |
 | `GET /v1/tasks` | device | every task not closed, newest first, without entries |
 | `GET /v1/tasks/{id}/steps?after=0` | device | the steps after a step number |
@@ -356,8 +357,9 @@ the agent asks the user to pay in the console.
 
 ## The pool
 
-Every task gets its own browser: its own display, a copy of the main profile, and its
-cookies copied back when a run ends and when it closes, so a sign-in made in one task is
+Every task but one in a caller's tab (below) gets its own browser: its own display, a copy
+of the main profile, and its cookies copied back when a run ends and when it closes, so a
+sign-in made in one task is
 there for the next (a new browser also gets the main browser's live cookies, which its copy
 of the profile on disk can lag). At most 3 at once; a fourth waits for the least recently
 used idle one to close. Idle means stopped and not watched: a task waiting on the user or
@@ -371,7 +373,52 @@ message names) and when each step is on disk. `docs/lessons/pool.md` has every r
 its test.
 
 The main browser (the saved profile, on CDP port 9222) is for callers who drive the
-browser themselves. The console does not show it.
+browser themselves. The console shows it only as the live view of a task in a caller's tab.
+
+### A task in the caller's tab
+
+The caller drives; Stealthbox's agent gets it unstuck. A caller driving the main browser over
+CDP that meets what it cannot do (a captcha, a press-and-hold, a control it cannot work)
+starts a task with `tab`, its tab's target id. That task's browser is the main browser and
+its page is that tab: the same `TaskBrowser`, worker and run, connected to the main browser
+(`box_key` None) instead of a browser of its own, so the run's Surface grabs the main
+display and input goes to that tab. Nothing opens, closes, copies or moves the main browser:
+no profile copy, no cookies copied back, no egress switch (`enter_site` is None), no tab
+closed before connecting. It takes no place under the cap and waits on no memory mark, and
+it is never the idle browser closed to make room. The run's `Job.tab` tells the loop: the
+model is told it works in the caller's tab and to do only what the message asks there; a
+window the tab opens is followed and left as usual, but no other of the caller's tabs is
+taken and no new one opened; and once the caller's tab is closed (or the main browser has
+gone) the run ends `failed` / `browser`, saying so. Its `Watcher` watches that tab and the
+windows it opens only: the caller's other tabs, their dialogs and downloads are the
+caller's. A dialog already open in the tab when the agent takes it is not dismissed: it may
+be what the caller is stuck on, so the model is asked (its kind and text, no screenshot,
+since it blocks the page) and it is answered OK or Cancel as the model says. That holds for a
+dialog that opened while Stealthbox was connected (a task waiting on someone, a takeover): a
+dialog already open when a run connects cannot be seen or answered by a new CDP client, and
+Patchright's connect waits for ever while any tab has one, so the connect is bounded
+(`main_connect_seconds`) and the run ends `failed` / `browser` telling the caller to answer
+it itself. A hung call
+never closes the caller's tab: the watchdog stops the page's running script through the box
+(`Runtime.terminateExecution`, on a socket the run holds on the tab from its start: a new
+one cannot attach to a hung renderer) so the call returns, and the run ends `failed` / `browser`
+saying the page stopped answering. Stopping the script does not free every hang (a
+synchronous request, another renderer, the compositor): a call still stuck
+`hung_call_grace_seconds` later has the run's Patchright driver killed, which fails the call
+without touching the tab, and the worker starts a new driver. The tab is found from one listing of the main browser's
+targets (its address), not a CDP session on each of the caller's tabs. Patchright's connect
+points the browser's downloads at a folder of its own; the connection sets them back to
+Chrome's default at once. When a run ends in a result the connection to the main browser is
+dropped (a question keeps it, for the person in the console), so nothing of Stealthbox's
+holds the caller's dialogs or pages afterwards. A result (not a question) ends with where the
+tab was left, and the client's `next` tells the caller to keep off the tab, and to send no
+input to any tab of the main browser, while the task works or waits, and to carry on in it
+once it stops. One task works or waits in a tab at a time, and one task in a tab works in the
+main browser at a time, whichever its tab (`409` otherwise): the main browser has one display
+and the box sends input to whatever tab is in front, so two runs would type into each
+other's tabs. A second is refused rather than queued: the caller is stuck either way, and the
+refusal names the task to wait for. The caller must not drive the browser meanwhile; the box
+does not enforce it.
 
 ```python
 class Pool(Protocol):
@@ -385,6 +432,7 @@ class Pool(Protocol):
     def viewer_closed(self, task_id: str) -> None: ...             # until that watcher has gone
     def screen(self, task_id: str) -> str | None: ...              # its open browser's RFB socket, opening nothing
     def can_open(self, task_id: str) -> bool: ...                  # whether a view could have a browser now
+    def tab_open(self, tab: str) -> bool: ...                      # whether the main browser has that tab open
     def status(self) -> dict: ...                                  # {"ready", "browsers", "waiting", "memory"}
 ```
 
@@ -467,7 +515,7 @@ object: `{"ok": true, ...}` or `{"ok": false, "error": "...", "next": "..."}`.
 |---|---|
 | `start`, `stop`, `update` | the container (these run on the host) |
 | `status` | is it ready, what is set up, where the console is |
-| `chat "<message>" [--task <id>] [--message-id <id>] [--wait <seconds>]` | start a task (under `--task`'s id when it does not exist yet, its first message under `--message-id`), or send a message to one; waits (75 seconds unless told) and prints the task. To make it safe to run twice, give it `--task` and `--message-id`: the same ids and text again send nothing. Without `--message-id`, the task's first message again is the create repeated while that message is at work or waits on its question, and a new message once it has a result or an answer |
+| `chat "<message>" [--task <id>] [--message-id <id>] [--tab <target id>] [--wait <seconds>]` | start a task (under `--task`'s id when it does not exist yet, its first message under `--message-id`; in `--tab`, the caller's own tab of the main browser, to get it unstuck), or send a message to one; waits (75 seconds unless told) and prints the task. To make it safe to run twice, give it `--task` and `--message-id`: the same ids and text again send nothing. Without `--message-id`, the task's first message again is the create repeated while that message is at work or waits on its question, and a new message once it has a result or an answer |
 | `wait <task> [--seconds <n>]` | wait (75 seconds unless told) for the task to stop or ask |
 | `task <task>`, `tasks` | show one, list all |
 | `stop-task <task>`, `close <task>` | |

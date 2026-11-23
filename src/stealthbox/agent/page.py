@@ -394,9 +394,14 @@ class Watcher:
     no listener at all the driver would dismiss it. One the person has not answered when the
     agent takes the browser back is dismissed, never accepted (a confirm left open may be
     "Pay $480?"), and the model is told so it can do the action again: an open dialog blocks
-    every script in its page. One watcher serves a browser across its runs."""
+    every script in its page. One watcher serves a browser across its runs.
 
-    def __init__(self) -> None:
+    A task in the caller's own tab of the main browser (`tab`, its target id) watches that tab
+    and the windows it opens, and nothing else: the caller's other tabs, their dialogs and
+    their downloads are the caller's."""
+
+    def __init__(self, tab: str | None) -> None:
+        self.tab = tab
         self.controls: Controls | None = None    # the run's, while the agent has the browser
         self.downloads: list[Download] = []
         self.dialogs: list[str] = []
@@ -406,14 +411,21 @@ class Watcher:
     def watch(self, context: BrowserContext) -> None:
         if context in self.contexts:
             return
-        for page in context.pages:
-            self._watch_page(page)
-        context.on("page", self._watch_page)
+        if self.tab is None:
+            for page in context.pages:
+                self._watch_page(page)
+            context.on("page", self._watch_page)
+        else:
+            for page in context.pages:
+                if not page.is_closed() and target_id(page) == self.tab:
+                    self._watch_page(page)
         self.contexts.append(context)
 
     def _watch_page(self, page: Page) -> None:
         page.on("download", self._download)
         page.on("dialog", self._dialog)
+        if self.tab is not None:
+            page.on("popup", self._watch_page)
 
     def _download(self, download: Download) -> None:
         self.downloads.append(download)
@@ -431,12 +443,21 @@ class Watcher:
     def take_back(self, page: Page, controls: Controls) -> list[str]:
         """The agent takes the browser (a run starts, or a takeover ends): a line for the model
         on each dialog that opened while it did not have it and was dismissed now. The round
-        trip first hands over the events of dialogs that opened while the person had it."""
+        trip first hands over the events of dialogs that opened while the person had it.
+
+        In the caller's tab none is dismissed: a dialog open there may be the very thing the
+        caller is stuck on, so it stays held for the model to answer (`open_dialogs`)."""
         deliver_events(page.context.browser)
-        held, self.held = self.held, []
-        lines = [self._dismiss(dialog) for dialog in held]
         self.controls = controls
-        return lines
+        if self.tab is not None:
+            return []
+        held, self.held = self.held, []
+        return [self._dismiss(dialog) for dialog in held]
+
+    def open_dialogs(self) -> list[Dialog]:
+        """The dialogs held open for the model to answer, handed over once."""
+        held, self.held = self.held, []
+        return held
 
     def let_go(self) -> None:
         """The run ends or the user takes over. What the run was told is its own: a line left
@@ -523,14 +544,27 @@ class Watchdog:
     browser, paused during model calls. Closing the tab, from outside Patchright, makes the
     blocked call fail; the next step replaces the tab. Patchright can hear of the close
     only later, so the tabs it closed are kept in `closed`.
+
+    `on_hang` frees the hung tab and says whether it closed it. The caller's own tab is never
+    closed: its page's running script is stopped instead, which lets the blocked call
+    return, and `hung` ends the run. Stopping the script does not free every hang (a
+    synchronous request, another renderer, the compositor): a call still stuck `grace`
+    seconds later, or one whose script could not be stopped, is cut off with `on_stuck`.
     """
 
-    def __init__(self, close_tab: Callable[[str], None], seconds: float):
-        self.close_tab = close_tab
+    def __init__(self, on_hang: Callable[[str], bool], seconds: float, on_stuck: Callable[[], None] | None = None,
+                 grace: float = 0.0):
+        self.on_hang = on_hang
+        self.on_stuck = on_stuck
+        self.grace = grace
+        self.hung = False
         self.seconds = seconds
         self.lock = threading.Lock()
         self.target: str | None = None
         self.since = 0.0
+        # Moves whenever the run arms or disarms: unmoved since a tab was freed, its call is still stuck.
+        self.generation = 0
+        self.freed: tuple[float, int] | None = None     # when a tab was freed, and the generation then
         self.closed: set[str] = set()
         self.notes: list[str] = []
         self.stopping = threading.Event()
@@ -540,44 +574,76 @@ class Watchdog:
     def arm(self, target: str) -> None:
         with self.lock:
             self.target, self.since = target, time.monotonic()
+            self.generation += 1
 
     def disarm(self) -> None:
         with self.lock:
             self.target = None
+            self.generation += 1
 
     @contextlib.contextmanager
     def paused(self) -> Iterator[None]:
         with self.lock:
             saved, self.target = self.target, None
+            self.generation += 1
         try:
             yield
         finally:
             with self.lock:
                 self.target, self.since = saved, time.monotonic()
+                self.generation += 1
 
     def stop(self) -> None:
         self.stopping.set()
         self.thread.join()
 
     def _watch(self) -> None:
-        while not self.stopping.wait(min(5.0, self.seconds / 4)):
+        interval = min(5.0, self.seconds / 4, self.grace / 4 if self.on_stuck is not None else 5.0)
+        while not self.stopping.wait(interval):
             with self.lock:
+                stuck = (self.freed is not None and self.freed[1] == self.generation
+                         and time.monotonic() - self.freed[0] > self.grace)
+                if stuck:
+                    self.freed = None
                 target = self.target if self.target and time.monotonic() - self.since > self.seconds else None
                 if target:
                     self.target = None
+                generation = self.generation
+            if stuck:
+                self.notes.append(f"the tab was still not answering {self.grace:.0f} s later, so Stealthbox let go "
+                                  f"of the browser")
+                try:
+                    self.on_stuck()
+                except Exception as error:  # noqa: BLE001 - the watchdog thread must outlive one failure
+                    self.notes.append(f"letting go of the browser failed: {error}")
+                continue
             if target is None:
                 continue
             try:
-                self.close_tab(target)
+                closed = self.on_hang(target)
             except Exception as error:  # noqa: BLE001 - the watchdog thread must outlive one failure
-                self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s and could not be closed: {error}")
-                continue
-            self.closed.add(target)
-            self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s, so Stealthbox closed it")
+                self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s and could not be freed: {error}")
+                if self.on_stuck is None:
+                    continue
+            else:
+                if closed:
+                    self.closed.add(target)
+                    self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s, so Stealthbox closed it")
+                    continue
+                self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s, so Stealthbox stopped the "
+                                  f"page's running script")
+            # The caller's tab: never closed; the run ends, and a call still stuck is cut off.
+            self.hung = True
+            with self.lock:
+                self.freed = (time.monotonic(), generation)
 
     def take_notes(self) -> list[str]:
         notes, self.notes = self.notes, []
         return notes
+
+
+class TabLost(Exception):
+    """The caller's tab a run works in has closed, or its browser has gone."""
 
 
 class Tabs:
@@ -587,15 +653,24 @@ class Tabs:
     the newest tab on the same site, else a new one. A window the page opened since the last
     step (a course player, a sign-in popup), maybe a moment after the click, is followed:
     bringing the opener back to the front instead hid a course player behind it.
+
+    A run in the caller's own tab (`callers`) never takes another of the caller's tabs or
+    opens one: a window closed takes it back to the caller's tab, and once the caller's tab
+    itself is closed (`lost`) the run is over.
     """
 
-    def __init__(self, page: Page, watchdog: Watchdog):
+    def __init__(self, page: Page, watchdog: Watchdog, callers: Page | None):
         self.watchdog = watchdog
         self.seen: set[Page] = set(page.context.pages)
         self.openers: dict[Page, Page] = {}
+        self.callers = callers
 
     def closed(self, page: Page) -> bool:
         return page.is_closed() or known_target_id(page) in self.watchdog.closed
+
+    def lost(self) -> bool:
+        """Whether the caller's tab the run works in has closed (or its browser gone)."""
+        return self.callers is not None and self.closed(self.callers)
 
     def opened(self, page: Page, new: Page) -> None:
         """A tab the run's own action opened from `page`."""
@@ -609,6 +684,11 @@ class Tabs:
         if self.closed(page) and opener is not None and not self.closed(opener):
             page = opener
             repairs.append(f"the window closed; back on {page_url(page)[:URL_SHOWN]}")
+        if self.lost():
+            raise TabLost("the caller's tab was closed")
+        if self.closed(page) and self.callers is not None:
+            page = self.callers
+            repairs.append(f"the window closed; back in the caller's tab, on {page_url(page)[:URL_SHOWN]}")
         if self.closed(page):
             site = site_of(last_url)
             same_site = [item for item in page.context.pages

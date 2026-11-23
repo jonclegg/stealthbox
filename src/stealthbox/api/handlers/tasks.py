@@ -23,8 +23,9 @@ from stealthbox.api.http import (
     reply,
     text_field,
 )
-from stealthbox.tasks.log import CALLER, TASK_ID, USER, State, StepsFile, view
-from stealthbox.tasks.store import Accepted
+from stealthbox.pool.box import BoxError
+from stealthbox.tasks.log import CALLER, TAB_ID, TASK_ID, USER, State, StepsFile, view
+from stealthbox.tasks.store import Accepted, NoSuchTask
 
 
 def sender_of(request: web.Request) -> str:
@@ -80,6 +81,32 @@ def check_id(value: object, what: str) -> str:
     return value
 
 
+def tab_of(body: dict) -> str | None:
+    """The caller's tab of the main browser a task works in, when the body names one."""
+    tab = body.get("tab")
+    if tab is not None and (not isinstance(tab, str) or not TAB_ID.match(tab)):
+        raise ApiError(400, "a tab is its CDP target id, 8 to 64 hex digits, as the main browser's /json/list "
+                            "gives it", None)
+    return tab
+
+
+def require_tab_open(context: Context, task_id: str, tab: str) -> None:
+    """A new task's tab must be open in the main browser; a create repeated later answers as
+    the first did, whatever became of the tab since."""
+    try:
+        context.store.state(task_id)
+        return
+    except NoSuchTask:
+        pass
+    try:
+        open_now = context.pool.tab_open(tab)
+    except BoxError as error:
+        raise ApiError(503, f"the main browser could not be asked for its tabs: {error}", "stealthbox status") from None
+    if not open_now:
+        raise ApiError(404, f"the main browser has no tab {tab} open: give the target id of the tab you are "
+                            f"driving, its `id` in the main browser's /json/list", None)
+
+
 async def create_task(request: web.Request) -> web.Response:
     context = context_of(request)
     task_id = check_id(request.match_info["id"], "task")
@@ -88,11 +115,14 @@ async def create_task(request: web.Request) -> web.Response:
     if message_id is not None:
         message_id = check_id(message_id, "message")
     text, left_out = message_text(request, body, "message")
+    tab = tab_of(body)
     sender = sender_of(request)
 
     def create() -> tuple[dict, bool]:
         require_model_key(context)
-        accepted = context.store.create(task_id, text, sender, message_id)
+        if tab is not None:
+            require_tab_open(context, task_id, tab)
+        accepted = context.store.create(task_id, text, sender, message_id, tab)
         return accepted_view(context, task_id, accepted, left_out), accepted.new
     task, new = await asyncio.to_thread(create)
     return reply(task, 201 if new else 200)
@@ -107,11 +137,12 @@ async def send_message(request: web.Request) -> web.Response:
     if answers is not None and (type(answers) is not int or answers < 1):
         raise ApiError(400, '"answers" is the number of the question entry, such as 7', None)
     text, left_out = message_text(request, body, "text")
+    tab = tab_of(body)
     sender = sender_of(request)
 
     def send() -> tuple[dict, bool]:
         require_model_key(context)
-        accepted = context.store.message(task_id, message_id, text, sender, answers)
+        accepted = context.store.message(task_id, message_id, text, sender, answers, tab)
         return accepted_view(context, task_id, accepted, left_out), accepted.new
     task, new = await asyncio.to_thread(send)
     return reply(task, 201 if new else 200)

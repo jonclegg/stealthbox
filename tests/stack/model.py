@@ -13,6 +13,10 @@ first message, that play against the local test sites as a model would.
     who <nonce>               read the members page and reply with who is signed in
     visit <nonce>             open the shop and reply done; a later message says whether it was
                               told it starts in a new tab
+    help <nonce>              in the caller's own tab (told so, or it fails): click "Show a notice"
+                              where the caller left the page, reply done
+    help-until <path> <nonce> in the caller's own tab: wait until the file at <path> exists
+    help-stuck <nonce>        in the caller's own tab: click "Load more", then keep waiting
     A bot check ...           the smoke test's own message: says it is done
 
 Each step a script answers can take a moment (`step_seconds`), as a model does, so a test
@@ -26,6 +30,7 @@ import threading
 import time
 from pathlib import Path
 
+from stealthbox.agent.loop import IN_CALLERS_TAB
 from stealthbox.agent.types import ModelAnswer, ModelRequest
 from tests.support.scripted_model import at, hint, reply, url_of
 
@@ -142,6 +147,26 @@ class StackModel:
                 return self._open("/shop/")
             return reply("Here is the shop.")
         return reply("Told it starts in a new tab." if NEW_TAB in request.text else "Not told of a new tab.")
+
+    def help(self, request, state, first, latest):
+        if IN_CALLERS_TAB not in request.text:
+            return reply("I was not told I work in the caller's tab.", "failed")
+        if state["phase"] == 0:
+            state["phase"] = 1
+            return at(hint(request, text="Show a notice"))
+        return reply("Showed the notice.")
+
+    def help_until(self, request, state, first, latest):
+        if Path(first.split()[1]).exists():
+            return reply("Released.")
+        self._tick()
+        return {"action": "wait", "reason": "waiting for the test"}
+
+    def help_stuck(self, request, state, first, latest):
+        if state["phase"] == 0:
+            state["phase"] = 1
+            return at(hint(request, text="Load more"))
+        return {"action": "wait", "reason": "loading"}
 
     def a(self, request, state, first, latest):
         return reply("Worked the check.")

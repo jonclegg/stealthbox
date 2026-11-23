@@ -1,6 +1,7 @@
 """A client for the box's control server (stealthbox.box.server): a task's browser opened,
-closed and held awake, its egress, input, readiness, and the few browser commands the pool
-sends beside Patchright (cookies, closing a tab, idle service workers).
+closed and held awake, its egress, input, readiness, the main browser and its tabs, and the
+few browser commands the pool sends beside Patchright (cookies, closing a tab, idle service
+workers). A key names a task's browser; None names the main browser.
 
 Every call has a timeout and fails as BoxError, saying what failed; nothing secret is in it.
 Calls block: the pool makes them from its worker and housekeeping threads, never on the
@@ -62,9 +63,9 @@ class Box:
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, name="box-commands", daemon=True).start()
 
-    def cdp_url(self, key: str) -> str:
-        """The address Patchright connects to a task's browser at."""
-        return f"{self.url}/sessions/{key}"
+    def cdp_url(self, key: str | None) -> str:
+        """The address Patchright connects to a browser at: a task's, or the main one (None)."""
+        return f"{self.url}/sessions/{key}" if key else self.url
 
     # The control server's routes
 
@@ -86,8 +87,20 @@ class Box:
     def close(self, key: str) -> bool:
         return self._request("POST", f"/sessions/{key}/close", {}, self.open_seconds)["terminated"]
 
-    def awake(self, key: str, awake: bool) -> None:
-        self._request("POST", f"/sessions/{key}/awake", {"awake": awake}, self.call_seconds)
+    def awake(self, key: str | None, awake: bool) -> None:
+        self._request("POST", f"/sessions/{key}/awake" if key else "/awake", {"awake": awake}, self.call_seconds)
+
+    def main_browser(self) -> Opened:
+        """The main browser, which the box keeps running: its display, its screen and its egress."""
+        main = self._request("GET", "/", None, self.call_seconds)["processes"].get("main")
+        if main is None:
+            raise BoxError("the main browser is not running")
+        return Opened(display=main["display"], rfb_socket=main["rfb_socket"], egress=main["egress"])
+
+    def tabs(self) -> dict[str, str]:
+        """The main browser's open tabs: each one's target id and address, from one listing."""
+        targets = self._request("GET", "/json/list", None, self.call_seconds)
+        return {target["id"]: target["url"] for target in targets if target["type"] == "page"}
 
     def sessions(self) -> dict[str, str]:
         """The task browsers the box has running: each key's egress."""
@@ -126,6 +139,15 @@ class Box:
         """Close a tab from the browser's side, which works when its renderer is hung and
         Patchright's own call on it is stuck."""
         self._run(self._commands(key, [("Target.closeTarget", {"targetId": target})]))
+
+    def hold_tab(self, key: str | None, target: str) -> TabHold:
+        """A CDP socket of its own on a tab, opened before the tab can hang, to stop the script
+        it runs later (`TabHold.stop_scripts`): for the caller's own tab, which is never
+        closed. Chrome answers Runtime.terminateExecution on a session attached before the
+        renderer hung, but attaching a new one to a hung renderer never completes (22.11.2026)."""
+        prefix = f"/sessions/{key}" if key else ""
+        address = f"{self.url.replace('http', 'ws', 1)}{prefix}/devtools/page/{target}"
+        return TabHold(self, self._run(TabHold.open(address)))
 
     def close_idle_service_workers(self, key: str) -> list[str]:
         """Stop the sites' service workers no open tab or frame of their site uses; their URLs.
@@ -243,6 +265,36 @@ class Box:
                         await asyncio.sleep(0.25)
                         going &= {target["targetId"] for target in (await browser.send("Target.getTargets"))["targetInfos"]}
                 return [target["url"] for target in closing]
+
+
+class TabHold:
+    """A tab's own CDP socket, held from the box client's loop."""
+
+    def __init__(self, box: Box, connected: tuple[aiohttp.ClientSession, aiohttp.ClientWebSocketResponse]):
+        self.box = box
+        self.http, self.socket = connected
+        self.commands = BrowserSocket(self.socket)
+
+    @staticmethod
+    async def open(address: str) -> tuple[aiohttp.ClientSession, aiohttp.ClientWebSocketResponse]:
+        http = aiohttp.ClientSession()
+        try:
+            return http, await http.ws_connect(address, max_msg_size=0)
+        except BaseException:
+            await http.close()
+            raise
+
+    def stop_scripts(self) -> None:
+        """Stop the script the tab is running; a Patchright call that hung behind it returns.
+        The page sees only its script end."""
+        self.box._run(self.commands.send("Runtime.terminateExecution"), self.box.config.tab_answer_seconds)
+
+    def close(self) -> None:
+        self.box._run(self._close())
+
+    async def _close(self) -> None:
+        await self.socket.close()
+        await self.http.close()
 
 
 class CommandFailed(Exception):

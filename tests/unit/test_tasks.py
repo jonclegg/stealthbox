@@ -436,8 +436,8 @@ def test_the_view_is_the_documented_shape(store):
     store.create("task-one", "Find the price", CALLER)
     finish(store, "task-one", 2, "It is $39.")
     task = view("task-one", store.state("task-one"), 4, store.entries("task-one", after=3))
-    assert set(task) == {"id", "state", "paused", "closed", "site", "message", "created", "updated", "seq", "steps",
-                         "waiting", "result", "entries"}
+    assert set(task) == {"id", "state", "paused", "closed", "site", "message", "tab", "created", "updated", "seq",
+                         "steps", "waiting", "result", "entries"}
     assert task["state"] == "stopped" and task["waiting"] is None and task["closed"] is False and task["steps"] == 4
     assert task["result"] == {"outcome": "done", "why": None, "text": "It is $39.", "files": [], "cost_usd": 0.01}
     assert [entry["kind"] for entry in task["entries"]] == ["result"]
@@ -470,3 +470,62 @@ def test_what_the_model_remembered_is_kept_with_each_question_and_result_and_rea
     assert store.entries("task-one")[3]["remembered"] == ["The kettle is $25"]
     assert store.remembered("task-one") == ["The kettle is $25", "Cart has 2 items"]
     assert TaskStore(Data(tmp_path)).recover() == [] and store.remembered("task-one")[0] == "The kettle is $25"
+
+
+# A task in the caller's own tab
+
+TAB = "4F1C0A2B9D8E7F6A5B4C3D2E1F0A9B8C"
+
+
+def test_a_task_started_on_a_tab_keeps_it_in_its_created_entry_and_its_state(store):
+    store.create("task-one", "Press and hold the button", CALLER, tab=TAB)
+    assert store.entries("task-one")[0]["tab"] == TAB
+    assert store.state("task-one").tab == TAB and view("task-one", store.state("task-one"), 0)["tab"] == TAB
+    store.create("task-two", "Find the price", CALLER)
+    assert store.state("task-two").tab is None and view("task-two", store.state("task-two"), 0)["tab"] is None
+
+
+def test_one_task_at_a_time_works_in_a_tab(store):
+    store.create("task-one", "Press and hold the button", CALLER, tab=TAB)
+    with pytest.raises(Refused, match=f"task task-one is already working in tab {TAB}"):
+        store.create("task-two", "Tick the box", CALLER, tab=TAB)
+    ask(store, "task-one", 2, who=CALLER)
+    with pytest.raises(Refused, match="already working in tab"):
+        store.create("task-two", "Tick the box", CALLER, tab=TAB)
+    store.message("task-one", "message-2", "The blue one", CALLER)
+    finish(store, "task-one", 5)
+    assert store.create("task-two", "Tick the box", CALLER, tab=TAB).new
+    with pytest.raises(Refused, match="task task-two is already working in tab"):
+        store.message("task-one", "message-3", "Once more", CALLER)
+
+
+def test_the_same_create_again_must_name_the_same_tab(store):
+    store.create("task-one", "Press and hold the button", CALLER, tab=TAB)
+    assert not store.create("task-one", "Press and hold the button", CALLER, tab=TAB).new
+    with pytest.raises(Refused, match="already exists in tab"):
+        store.create("task-one", "Press and hold the button", CALLER)
+
+
+def test_a_message_naming_a_tab_goes_only_to_the_task_in_that_tab(store):
+    store.create("task-one", "Press and hold the button", CALLER, tab=TAB)
+    finish(store, "task-one", 2)
+    assert store.message("task-one", "message-2", "Once more", CALLER, tab=TAB).new
+    finish(store, "task-one", 5)
+    with pytest.raises(Refused, match=f"task task-one works in tab {TAB}, not in tab 0123456789ABCDEF"):
+        store.message("task-one", "message-3", "Again", CALLER, tab="0123456789ABCDEF")
+    store.create("task-two", "Find the price", CALLER)
+    finish(store, "task-two", 2)
+    with pytest.raises(Refused, match="task task-two works in a browser of its own, not in tab"):
+        store.message("task-two", "message-2", "Again", CALLER, tab=TAB)
+
+
+def test_one_task_in_a_tab_works_in_the_main_browser_at_a_time(store):
+    """Input goes to whichever tab is in front of the main browser's one display."""
+    store.create("task-one", "Press and hold the button", CALLER, tab=TAB)
+    with pytest.raises(Refused, match="task task-one is working in the main browser, in tab"):
+        store.create("task-two", "Tick the box", CALLER, tab="0123456789ABCDEF")
+    store.create("task-three", "Find the price", CALLER)   # a browser of its own is no matter
+    finish(store, "task-one", 2)
+    assert store.create("task-two", "Tick the box", CALLER, tab="0123456789ABCDEF").new
+    with pytest.raises(Refused, match="task task-two is working in the main browser"):
+        store.message("task-one", "message-2", "Once more", CALLER)

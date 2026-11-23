@@ -28,6 +28,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import aiohttp
 from aiohttp import web
 
 from stealthbox.box import cdp
@@ -70,6 +71,7 @@ class FakeBrowser:
     connections: int = 0
     unattended: asyncio.Task | None = None
     awake: list[bool] = field(default_factory=list)
+    commands: list[dict] = field(default_factory=list)   # every CDP command a client sent it, in order
 
     @property
     def running(self) -> bool:
@@ -140,6 +142,7 @@ class FakeBox:
             app.router.add_get("/sessions/{key}/json/{endpoint:version|list}" + slash, self.task_json)
         app.router.add_get("/devtools/{path:.+}", self.main_devtools)
         app.router.add_post("/input", self.handle_input)
+        app.router.add_post("/awake", self.handle_awake)
         app.router.add_post("/sessions/{key}/open", self.handle_open)
         app.router.add_post("/sessions/{key}/close", self.handle_close)
         app.router.add_post("/sessions/{key}/awake", self.handle_awake)
@@ -176,9 +179,8 @@ class FakeBox:
                 await asyncio.sleep(0.1)
         browser = FakeBrowser(key=key, process=process, port=port, profile=profile, egress=egress,
                               display=f":{100 + len(self.browsers)}")
-        if key != "main":
-            browser.rfb_socket = str(self.screens / f"{len(self.browsers)}-{port}")
-            browser.screen = await asyncio.start_unix_server(self._screen, browser.rfb_socket)
+        browser.rfb_socket = str(self.screens / f"{len(self.browsers)}-{port}")
+        browser.screen = await asyncio.start_unix_server(self._screen, browser.rfb_socket)
         self.browsers[key] = browser
         return browser
 
@@ -220,8 +222,8 @@ class FakeBox:
 
     async def status(self, request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "processes": {
-            key: {"port": browser.port, "rfb_socket": browser.rfb_socket, "connections": browser.connections,
-                  "egress": browser.egress} for key, browser in self.browsers.items() if browser.running}})
+            key: {"port": browser.port, "display": browser.display, "rfb_socket": browser.rfb_socket,
+                  "connections": browser.connections, "egress": browser.egress} for key, browser in self.browsers.items() if browser.running}})
 
     async def handle_ready(self, request: web.Request) -> web.Response:
         main = self.browsers.get("main")
@@ -248,16 +250,37 @@ class FakeBox:
             browser.unattended = None
         browser.connections += 1
         try:
-            await cdp.proxy_socket(client, f"ws://127.0.0.1:{browser.port}/devtools/{request.match_info['path']}",
-                                   self._nothing)
+            await self._proxy(client, f"ws://127.0.0.1:{browser.port}/devtools/{request.match_info['path']}",
+                              browser.commands)
         finally:
             browser.connections -= 1
             if browser.key != "main" and not browser.connections and self.unattended_seconds:
                 browser.unattended = asyncio.get_running_loop().create_task(self._close_unattended(browser))
         return client
 
-    async def _nothing(self) -> None:
-        return None
+    async def _proxy(self, client: web.WebSocketResponse, target_url: str, commands: list[dict]) -> None:
+        """The box's CDP proxy, keeping each command a client sends (its method and params)."""
+        async with aiohttp.ClientSession() as http:
+            async with http.ws_connect(target_url, max_msg_size=0) as chrome:
+
+                async def client_to_chrome() -> None:
+                    async for message in client:
+                        if message.type != aiohttp.WSMsgType.TEXT:
+                            return
+                        command = json.loads(message.data)
+                        commands.append({"method": command.get("method"), "params": command.get("params", {})})
+                        await chrome.send_str(message.data)
+
+                async def chrome_to_client() -> None:
+                    async for message in chrome:
+                        if message.type != aiohttp.WSMsgType.TEXT:
+                            return
+                        await client.send_str(message.data)
+                both = [asyncio.create_task(client_to_chrome()), asyncio.create_task(chrome_to_client())]
+                await asyncio.wait(both, return_when=asyncio.FIRST_COMPLETED)
+                for task in both:
+                    task.cancel()
+        await client.close()
 
     async def _close_unattended(self, browser: FakeBrowser) -> None:
         await asyncio.sleep(self.unattended_seconds)
@@ -303,7 +326,7 @@ class FakeBox:
 
     async def handle_awake(self, request: web.Request) -> web.Response:
         awake = (await request.json())["awake"]
-        self._running(request.match_info["key"]).awake.append(awake)
+        self._running(request.match_info.get("key", "main")).awake.append(awake)
         return web.json_response({"awake": awake})
 
     async def handle_input(self, request: web.Request) -> web.Response:

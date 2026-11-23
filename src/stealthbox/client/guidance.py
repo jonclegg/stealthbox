@@ -41,6 +41,14 @@ FAILURE_ADVICE = {
 }
 
 
+# A task in the caller's own tab of the main browser: the tab is Stealthbox's while the task
+# works or waits, and the caller's again once it stops.
+LEAVE_THE_TAB = ("Do not touch your tab {tab} until the task stops, and send no input to any tab of the main browser "
+                 "meanwhile: Stealthbox's agent is working in it, and input goes to whichever tab is in front.")
+TAB_HANDED_BACK = "Your tab {tab} is yours again: carry on in it from where task.result.text says it was left."
+TAB_MAYBE_GONE = "Stealthbox has stopped working in your tab {tab}; task.result.text says whether it is still open."
+
+
 def send(identifier: str, what: str = "message") -> str:
     """The command that sends a task a message. With an id of the bot's own it is safe to run
     twice: a shell may stop it, and the same id and text again is a repeat."""
@@ -48,15 +56,24 @@ def send(identifier: str, what: str = "message") -> str:
 
 
 def task_next(task: dict) -> str:
-    """One instruction for the task as it stands."""
+    """One instruction for the task as it stands; for a task in the caller's own tab, what to
+    do with the tab first."""
     state = task["state"]
     if state == "working":
-        return working(task)
+        return in_tab(task, LEAVE_THE_TAB) + working(task)
     if state == "waiting":
-        return waiting(task)
+        return in_tab(task, LEAVE_THE_TAB) + waiting(task)
     if state == "stopped":
-        return stopped(task)
+        result = task["result"]
+        if result is None:
+            return stopped(task)
+        broken = result["outcome"] == "failed" and result["why"] == "browser"
+        return in_tab(task, TAB_MAYBE_GONE if broken else TAB_HANDED_BACK) + stopped(task)
     raise ClientError(f"the Stealthbox API sent a task state this client does not know: {state}")
+
+
+def in_tab(task: dict, sentence: str) -> str:
+    return sentence.format(tab=task["tab"]) + " " if task["tab"] is not None else ""
 
 
 def working(task: dict) -> str:

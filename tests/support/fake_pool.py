@@ -25,6 +25,7 @@ class FakePool:
         self.viewer_socket: str | None = None
         self.browser_open = True                # False: it has none open yet, and a view would open one
         self.ready = True
+        self.tabs: set[str] = set()             # the main browser's open tabs
         self.on_run: Callable[[str, int], None] | None = None   # plays a run itself, as `ScriptedRuns` does
 
     # What the API asks
@@ -61,6 +62,9 @@ class FakePool:
 
     def can_open(self, task_id: str) -> bool:
         return self.viewer_socket is not None
+
+    def tab_open(self, tab: str) -> bool:
+        return tab in self.tabs
 
     def status(self) -> dict:
         return {"ready": self.ready, "browsers": 0, "waiting": 0, "memory": 0.0}

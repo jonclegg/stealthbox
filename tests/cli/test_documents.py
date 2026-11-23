@@ -395,10 +395,27 @@ def test_the_command_the_document_says_is_safe_to_run_twice_is(run, api):
     """Run three times against the real API, the line AGENTS.md shows starts one run."""
     text = read("AGENTS.md")
     assert "To make a command safe to run twice (your shell may stop it), give it `--task` and `--message-id`" in text
-    [words] = [words for _, words in command_lines(text) if "--message-id" in words and "--task" in words]
+    [words] = [words for _, words in command_lines(text)
+               if "--message-id" in words and "--task" in words and "--tab" not in words]
     values = {"<goal>": "finish", "<your-task-id>": "doc-errand", "<your-message-id>": "doc-goal-1"}
     filled = [values.get(word, word) for word in words]
     assert filled != words
     for _ in range(3):
         assert run(*filled).code == 0
     assert api.pool.runs("doc-errand") == [2]
+
+
+def test_the_getting_unstuck_command_works_in_the_callers_tab_and_is_safe_to_run_twice(run, api):
+    text = read("AGENTS.md")
+    [words] = [words for _, words in command_lines(text) if "--tab" in words]
+    tab = "4F1C0A2B9D8E7F6A5B4C3D2E1F0A9B8C"
+    api.pool.tabs.add(tab)
+    values = {"<target-id>": tab, "<your-task-id>": "doc-unstuck", "<your-message-id>": "doc-unstuck-1",
+              "<what you need, in a sentence>": "finish"}
+    filled = [values.get(word, word) for word in words]
+    assert filled != words and "<" not in " ".join(filled)
+    for _ in range(2):
+        result = run(*filled)
+        assert result.code == 0 and result.json["task"]["tab"] == tab
+    assert api.pool.runs("doc-unstuck") == [2]
+    assert "Do not touch the tab until `task.state` is `stopped`" in text

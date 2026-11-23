@@ -18,6 +18,10 @@ from stealthbox.tasks.log import (
 )
 
 
+def where(tab: str | None) -> str:
+    return f"in tab {tab}" if tab is not None else "in a browser of its own"
+
+
 class NoSuchTask(Exception):
     """No task has that id."""
 
@@ -68,9 +72,11 @@ class TaskStore:
 
     # What callers and the user do
 
-    def create(self, task_id: str, text: str, sender: str, message_id: str | None = None) -> Accepted:
+    def create(self, task_id: str, text: str, sender: str, message_id: str | None = None,
+               tab: str | None = None) -> Accepted:
         """A new task with its first message, whose id is `message_id` (the task's id when not
-        given). The same id and message again is a repeat."""
+        given). Its runs work in `tab`, the caller's tab of the main browser, when given, and
+        in a browser of its own otherwise. The same id and message again is a repeat."""
         if not TASK_ID.match(task_id):
             raise Refused("a task id is 6 to 64 letters, digits, - or _")
         if message_id is not None and not TASK_ID.match(message_id):
@@ -85,17 +91,23 @@ class TaskStore:
                 first = next(entry for entry in log.entries if entry["kind"] == "message")
                 if message_id is not None and first["id"] != message_id:
                     raise Refused(f"task {task_id} already exists; its first message's id is {first['id']}")
+                if state.tab != tab:
+                    raise Refused(f"task {task_id} already exists {where(state.tab)}")
                 return Accepted(state=state, run=None, new=False)
+            if tab is not None:
+                self._check_tab_free(tab, task_id)
             self.logs[task_id] = TaskLog(self.data.task(task_id) / "log.jsonl")
             self.steps[task_id] = 0
-            self._append(task_id, "created", sender)
+            self._append(task_id, "created", sender, **({"tab": tab} if tab is not None else {}))
             message = self._append(task_id, "message", sender, id=message_id or task_id, text=text, answers=None)
             return Accepted(state=self.logs[task_id].state(), run=message["seq"], new=True)
 
-    def message(self, task_id: str, message_id: str, text: str, sender: str, answers: int | None = None) -> Accepted:
+    def message(self, task_id: str, message_id: str, text: str, sender: str, answers: int | None = None,
+                tab: str | None = None) -> Accepted:
         """A message to a task. To a waiting task it answers the question, and the first
         answer wins; to a working task it waits its turn; to a stopped task it starts a
-        new run. The same id and text again is a repeat."""
+        new run. A message that names a `tab` goes only to the task in that tab. The same id
+        and text again is a repeat."""
         if not TASK_ID.match(message_id):
             raise Refused("a message id is 6 to 64 letters, digits, - or _")
         self._check_text(text)
@@ -109,6 +121,10 @@ class TaskStore:
                     return Accepted(state=state, run=None, new=False)
             if state.closed:
                 raise Refused(f"task {task_id} is closed")
+            if tab is not None and tab != state.tab:
+                raise Refused(f"task {task_id} works {where(state.tab)}, not in tab {tab}")
+            if state.tab is not None:
+                self._check_tab_free(state.tab, task_id)
             if state.state == WAITING:
                 if answers is not None and answers != state.waiting.seq:
                     raise Refused(f"entry {answers} is not the question this task is waiting on")
@@ -270,6 +286,24 @@ class TaskStore:
                     break
                 self.changed.wait(remaining)
             return self.changes
+
+    def _check_tab_free(self, tab: str, task_id: str) -> None:
+        """One task at a time works in a tab: two agents driving one page undo each other. A
+        task waiting on someone keeps its tab too; the person is working in it. And one task
+        in a tab works in the main browser at a time, whichever its tab: the main browser has
+        one display, and the box brings a tab to the front before it sends input to whatever
+        is in front, so two runs would type into each other's tabs. Refused, not queued: the
+        caller is stuck either way, and the refusal names the task to wait for."""
+        for other, log in self.logs.items():
+            state = log.state()
+            if other == task_id or state.tab is None:
+                continue
+            if state.tab == tab and state.state in (WORKING, WAITING):
+                raise Refused(f"task {other} is already working in tab {tab}; wait for it to stop (stealthbox wait "
+                              f"{other}) or stop it (stealthbox stop-task {other})")
+            if state.state == WORKING:
+                raise Refused(f"task {other} is working in the main browser, in tab {state.tab}, and one task at a "
+                              f"time works there; wait for it to stop (stealthbox wait {other}), then send this again")
 
     def _log(self, task_id: str) -> TaskLog:
         if task_id not in self.logs:

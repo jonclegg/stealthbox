@@ -354,3 +354,52 @@ def test_a_message_to_a_task_without_a_model_key_exits_4(run, api, fixed_ids):
     assert result.code == 4
     assert result.json == {"ok": False, "error": "the model key is not set", "next": "stealthbox key"}
     assert [entry["kind"] for entry in api.store.entries(TASK_ID)] == ["created", "message", "started", "result"]
+
+
+# Getting a bot that drives the main browser unstuck, in its own tab
+
+TAB = "4F1C0A2B9D8E7F6A5B4C3D2E1F0A9B8C"
+
+
+def test_chat_tab_starts_the_task_in_the_callers_tab_and_says_to_carry_on_in_it(run, api):
+    api.pool.tabs.add(TAB)
+    body = run("chat", "--tab", TAB, "--task", "help-one", "--message-id", "help-one-m1", "finish", "--json").json
+    assert api.requests[1]["body"] == {"message": "finish", "message_id": "help-one-m1", "tab": TAB}
+    assert body["task"]["tab"] == TAB
+    assert body["next"] == (
+        f"Your tab {TAB} is yours again: carry on in it from where task.result.text says it was left. The answer is "
+        f"in task.result.text. The saved files are listed in task.result.files, in the folder task.files_folder on "
+        f"this computer. To follow up run `stealthbox chat --task help-one --message-id <new-message-id> "
+        f"\"<message>\"`; when you are finished run `stealthbox close help-one`.")
+
+
+def test_while_a_task_works_or_waits_in_the_callers_tab_the_caller_is_told_to_leave_it_alone(run, api):
+    api.pool.tabs.add(TAB)
+    working = run("chat", "--tab", TAB, "--task", "help-one", "work", "--wait", "0", "--json").json
+    assert working["next"] == (f"Do not touch your tab {TAB} until the task stops, and send no input to any tab of "
+                               f"the main browser meanwhile: Stealthbox's agent is working in it, and input goes to "
+                               f"whichever tab is in front. The task is still working: run `stealthbox wait help-one` "
+                               f"to keep waiting.")
+    asked = run("chat", "--tab", TAB, "--task", "help-two", "ask caller", "--json")
+    assert asked.json["ok"] is False and "task help-one is already working in tab" in asked.json["error"]
+
+
+def test_a_follow_up_with_tab_names_the_tab_so_the_api_can_refuse_another(run, api):
+    api.pool.tabs.add(TAB)
+    run("chat", "--tab", TAB, "--task", "help-one", "finish", "--json")
+    run("chat", "--tab", TAB, "--task", "help-one", "--message-id", "help-one-m2", "finish again", "--json")
+    [follow_up] = [request for request in api.requests if request["method"] == "POST"]
+    assert follow_up["body"] == {"id": "help-one-m2", "text": "finish again", "tab": TAB}
+
+
+def test_a_tab_the_main_browser_does_not_have_is_a_failure_that_says_so(run, api):
+    result = run("chat", "--tab", TAB, "finish", "--json")
+    assert result.code == 1 and result.json["error"].startswith(f"the main browser has no tab {TAB} open")
+
+
+def test_chat_naming_another_tab_than_the_tasks_is_refused_not_ignored(run, api):
+    api.pool.tabs.add(TAB)
+    run("chat", "--tab", TAB, "--task", "help-one", "work", "--wait", "0", "--json")
+    result = run("chat", "--tab", "0123456789ABCDEF", "--task", "help-one", "work", "--wait", "0", "--json")
+    assert result.code == 1
+    assert result.json["error"] == f"task help-one works in tab {TAB}, not in tab 0123456789ABCDEF"
