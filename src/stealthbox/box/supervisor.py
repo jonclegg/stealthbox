@@ -160,6 +160,7 @@ def fetch_widevine(profile: Path, seconds: float, core: str = CORE) -> bool:
     with tempfile.TemporaryDirectory() as scratch:
         scratch = Path(scratch)
         downloaded = scratch / "WidevineCdm" / WIDEVINE_HINT
+        WIDEVINE_LOG.unlink(missing_ok=True)  # this fetch's output only
         fetcher = processes.start([core, "--headless=new", "--no-sandbox", "--no-first-run",
                                    f"--user-data-dir={scratch}", "--component-updater=fast-update",
                                    "about:blank"], log=WIDEVINE_LOG)

@@ -108,7 +108,8 @@ def stop(process: Process, seconds: float = 5.0) -> None:
 def stop_group(process: subprocess.Popen, seconds: float = 5.0) -> None:
     """Stop a process that `start` started and every process still in its group (its
     session's): SIGTERM to the group, then SIGKILL to what is left after `seconds`, and
-    return only once none runs. Chrome's zygotes, network service and renderers outlive
+    return only once none runs; raise if some of it still runs `seconds` after SIGKILL.
+    Chrome's zygotes, network service and renderers outlive
     its main process for a moment and kept writing to its profile: deleting the profile
     as the main process ended failed with "Directory not empty" (a new box's first
     start, 2026-11-23). The group's orphans are reaped by PID 1 (tini in the box)."""
