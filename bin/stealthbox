@@ -456,6 +456,10 @@ ensure_image() {
     check_log_for_owner_problems "$JOBS_DIR/image.log"
     log_tail=$(job_log_tail image)
     rm -f "$JOBS_DIR/image.status"
+    if [ "$IMAGE_SOURCE" = build ]; then
+      fail "could not build the image $IMAGE: $log_tail" \
+        "Fix what the error says (the internet connection, disk space, or the copy of the source), then run stealthbox start again."
+    fi
     fail "could not get the image $IMAGE: $log_tail" \
       "Check the internet connection, then run stealthbox start again to retry."
   fi

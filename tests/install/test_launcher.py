@@ -310,6 +310,18 @@ def test_a_built_image_is_built_again_at_every_start(installed):
     assert not docker_calls(installed, "pull")
 
 
+def test_a_failed_build_stops_start_even_with_an_older_image(installed):
+    """Starting the old image would be the silent stale code this build is there to prevent."""
+    (installed.app / ".release").unlink()
+    has_image(installed, "stealthbox2:local")
+    installed.script(docker={"compose build": {"exit": 1, "stderr": "failed to solve: boom"}})
+    outcome = installed.launcher("start", "--json")
+    body = outcome.json()
+    assert outcome.code == 1 and body["error"].startswith("could not build the image stealthbox2:local")
+    assert "boom" in body["error"] and body["next"].startswith("Fix what the error says")
+    assert not docker_calls(installed, "compose", "up")
+
+
 def test_an_image_still_building_at_the_limit_says_building(installed):
     (installed.app / ".release").unlink()
     has_image(installed, "stealthbox2:local")

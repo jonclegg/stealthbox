@@ -137,7 +137,8 @@ function Start-Detached([string]$name, [string[]]$arguments) {
     Remove-Item -Force -ErrorAction SilentlyContinue $status, (Join-Path $script:JobsDirectory "$name.pid")
     $quoted = ($arguments | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join " "
     $command = "& '$($script:Docker -replace "'", "''")' $quoted *> '$log'; Set-Content -Path '$status' -Value `$LASTEXITCODE"
-    $process = Start-Process -FilePath powershell.exe -ArgumentList "-NoProfile -Command `"$command`"" -WindowStyle Hidden -PassThru
+    $process = Start-Process -FilePath powershell.exe -ArgumentList "-NoProfile -Command `"$command`"" -WindowStyle Hidden -PassThru `
+        -WorkingDirectory $script:BoxDirectory
     Set-Content -Path (Join-Path $script:JobsDirectory "$name.pid") -Value $process.Id
 }
 
@@ -280,6 +281,9 @@ function Assert-Image {
         $tail = Get-DetachedLogTail "image"
         Test-LogForOwnerProblems $tail
         Remove-Item -Force $statusFile
+        if ($script:ImageSource -eq "build") {
+            Stop-Failed "could not build the image $($script:Image): $tail" "Fix what the error says (the internet connection, disk space, or the copy of the source), then run stealthbox start again."
+        }
         Stop-Failed "could not get the image $($script:Image): $tail" "Check the internet connection, then run stealthbox start again to retry."
     }
     if ($state -ne "running") {

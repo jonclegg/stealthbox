@@ -108,3 +108,10 @@ def test_consent_is_required_before_anything_is_installed():
     for needle in ("function Install-DockerDesktop", "function Install-Wsl"):
         body = INSTALLER[INSTALLER.index(needle):]
         assert "Test-Consent" in body[:700]
+
+
+def test_a_detached_docker_command_runs_in_the_box_folder():
+    """`compose build` reads compose.yml from where it runs; the shell launcher enters the box
+    folder first, and a detached PowerShell job ran wherever the caller stood."""
+    start_detached = LAUNCHER[LAUNCHER.index("function Start-Detached"):LAUNCHER.index("function Wait-Detached")]
+    assert "-WorkingDirectory $script:BoxDirectory" in start_detached
