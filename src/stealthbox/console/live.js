@@ -1,11 +1,15 @@
 // A live browser: noVNC on the WebSocket /viewer/main (the main browser, the tab in front)
 // or /viewer/{task id} (a task's own). Always the person's to use: they click and type in
 // it directly. When there is no live picture it says why instead of a blank box.
+//
+// What the remote browser copies comes back here: straight onto this computer's clipboard
+// when the person just pressed Ctrl or ⌘ with C or X in the view, and otherwise only when
+// they press Copy, so a page or the agent writing the remote clipboard never overwrites theirs.
 
 import RFB from './novnc/core/rfb.js';
 import { initLogging } from './novnc/core/util/logging.js';
 import { explanation, request } from './api.js';
-import { byId } from './dom.js';
+import { byId, element } from './dom.js';
 import { wireKeyboard } from './keys.js';
 
 // noVNC reports every failure as a 'disconnect' event, which this page turns into words on
@@ -19,6 +23,8 @@ addEventListener('pageshow', () => { leaving = false; });
 
 // A connection that was live and dropped (a restart, the tunnel) gets one quiet retry.
 const RETRY_AFTER_DROP_SECONDS = 2;
+// How long after Ctrl+C or ⌘C the remote's new clipboard counts as that copy.
+const COPY_WINDOW_MILLISECONDS = 5000;
 
 export class LiveView {
   constructor() {
@@ -30,6 +36,10 @@ export class LiveView {
     this.rfb = null;
     this.target = null;           // 'main' or a task id
     this.retryTimer = null;
+    this.copied = null;           // the text the remote browser last copied
+    this.copyAskedAt = -Infinity;
+    this.copyButton = byId('copy-button');
+    this.copyButton.addEventListener('click', () => this.copyOut());
     byId('view-retry').addEventListener('click', () => this.connect());
     this.keyboard = wireKeyboard(this);
   }
@@ -47,6 +57,8 @@ export class LiveView {
     this.rfb = null;
     rfb?.disconnect();
     this.target = null;
+    this.copied = null;
+    this.copyButton.hidden = true;
     this.setMode('none');
   }
 
@@ -68,6 +80,9 @@ export class LiveView {
       if (this.rfb !== rfb) return;
       live = true;
       this.setMode('live');
+    });
+    rfb.addEventListener('clipboard', (event) => {
+      if (this.rfb === rfb) this.remoteCopied(event.detail.text);
     });
     rfb.addEventListener('disconnect', () => {
       if (this.rfb !== rfb || leaving) return;
@@ -97,6 +112,34 @@ export class LiveView {
       text = explanation(error).text;
     }
     if (target === this.target && this.rfb === null) this.say(text);
+  }
+
+  // Ctrl or ⌘ with C or X was pressed in the view.
+  copyAsked() {
+    this.copyAskedAt = performance.now();
+  }
+
+  remoteCopied(text) {
+    this.copied = text;
+    this.copyButton.hidden = false;
+    if (performance.now() - this.copyAskedAt < COPY_WINDOW_MILLISECONDS) {
+      this.copyAskedAt = -Infinity;
+      this.copyOut();
+    }
+  }
+
+  async copyOut() {
+    const note = byId('view-note'), error = byId('view-error');
+    error.replaceChildren();
+    note.textContent = '';
+    try {
+      await navigator.clipboard.writeText(this.copied);
+    } catch {
+      error.replaceChildren('This browser did not let the console write to the clipboard. ',
+                            element('span', { className: 'next', text: 'Press Copy to try again.' }));
+      return;
+    }
+    note.textContent = 'Copied to this computer.';
   }
 
   say(text) {

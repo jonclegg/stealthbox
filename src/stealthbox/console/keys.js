@@ -1,13 +1,19 @@
-// Typing and pasting into the remote browser.
+// Typing, copying and pasting in the remote browser.
 //
 // A physical keyboard types straight into noVNC's canvas once it has focus. A touch screen
 // shows a keyboard only for a text field, so the Keyboard button focuses an invisible one
 // over the view, and what is typed there is sent as key presses. Paste puts the text on
 // the remote clipboard and presses Ctrl+V there: the remote browser runs on Linux.
+//
+// On a Mac, Command is sent as Control, so ⌘C, ⌘V, ⌘A, ⌘X and ⌘Z do there what they do
+// here. noVNC on its own sends Command as Alt, and Alt+V is no paste on Linux.
 
 import KeyTable from './novnc/core/input/keysym.js';
 import keysyms from './novnc/core/input/keysymdef.js';
+import { isIOS, isMac } from './novnc/core/util/browser.js';
 import { byId, element } from './dom.js';
+
+const COMMAND_KEYS = new Set(['MetaLeft', 'MetaRight']);
 
 const SPECIAL = {
   Backspace: [KeyTable.XK_BackSpace, 'Backspace'], Enter: [KeyTable.XK_Return, 'Enter'], Tab: [KeyTable.XK_Tab, 'Tab'],
@@ -26,13 +32,14 @@ export function typeText(rfb, text) {
   }
 }
 
-export function pasteText(rfb, text, commandHeld = false) {
+// `controlHeld`: the person is holding Control (or Command, sent as Control) on the remote
+// already, so only the V is pressed; pressing and letting go of Control here would leave the
+// remote without it while their finger is still on the key.
+export function pasteText(rfb, text, controlHeld = false) {
   rfb.clipboardPasteFrom(text);
-  // A Mac's Command key reached the remote as Super; Super+Ctrl+V is not a paste there.
-  if (commandHeld) rfb.sendKey(KeyTable.XK_Super_L, 'MetaLeft', false);
-  rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', true);
+  if (!controlHeld) rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', true);
   rfb.sendKey(KeyTable.XK_v, 'KeyV');
-  rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', false);
+  if (!controlHeld) rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', false);
 }
 
 export function wireKeyboard(live) {
@@ -113,22 +120,42 @@ export function wireKeyboard(live) {
     tell('Pasted into the browser.');
   });
 
+  // On a Mac, Command goes to the remote as Control, and is kept from noVNC (which would send
+  // Alt). Its default is left alone, so ⌘V still makes the browser fire its paste event.
+  const mac = isMac() || isIOS();
+  let commandDown = false;
+  const command = (down) => {
+    if (commandDown === down) return;
+    commandDown = down;
+    if (live.rfb !== null) live.rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', down);
+  };
+  view.addEventListener('keydown', (event) => {
+    if (!mac || !usable() || event.target.tagName !== 'CANVAS' || !COMMAND_KEYS.has(event.code)) return;
+    event.stopPropagation();
+    command(true);
+  }, true);
+  view.addEventListener('keyup', (event) => {
+    if (!mac || !COMMAND_KEYS.has(event.code)) return;
+    event.stopPropagation();
+    command(false);
+  }, true);
+  // ⌘-Tab away never sends the key up here: let go of Control there too.
+  addEventListener('blur', () => command(false));
+
   // Cmd or Ctrl+V on the canvas: the page's own clipboard text, pasted remotely. The key
   // press is kept from noVNC (which would paste the remote clipboard's old text) and the
   // browser then fires its paste event, which carries what the person copied.
-  let commandHeld = false;
   view.addEventListener('keydown', (event) => {
     if (!usable() || event.target.tagName !== 'CANVAS') return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') {
-      commandHeld = event.metaKey;
-      event.stopPropagation();
-    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') event.stopPropagation();
+    // Ctrl or ⌘ with C or X: what the remote copies next comes back to this computer.
+    if ((event.ctrlKey || event.metaKey) && ['c', 'x'].includes(event.key.toLowerCase())) live.copyAsked();
   }, true);
   view.addEventListener('paste', (event) => {
     if (!usable() || event.target.tagName !== 'CANVAS') return;
     event.preventDefault();
-    pasteText(live.rfb, event.clipboardData.getData('text/plain'), commandHeld);
-    commandHeld = false;
+    // Control is held on the remote: noVNC sent it, or Command went as Control.
+    pasteText(live.rfb, event.clipboardData.getData('text/plain'), true);
   });
 
   // noVNC sends every key to the remote browser, Tab included, so a keyboard alone could

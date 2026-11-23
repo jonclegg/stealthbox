@@ -102,7 +102,7 @@ def test_each_display_serves_its_screen_on_a_unix_socket_of_its_own_and_no_port(
     assert displays.rfb_socket(SCREENS, 101) == SCREENS / "101"
     assert displays.rfb_server_command(101, SCREENS / "101") == [
         "x11vnc", "-display", ":101", "-forever", "-shared", "-nopw", "-unixsock", str(SCREENS / "101"),
-        "-rfbport", "0", "-rfbportv6", "0", "-quiet"]
+        "-rfbport", "0", "-rfbportv6", "0", "-noprimary", "-quiet"]
     assert displays.x_server_command(100, "2880x1800") == ["Xvfb", ":100", "-screen", "0", "2880x1800x24",
                                                            "-nolisten", "tcp"]
 

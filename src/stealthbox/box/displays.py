@@ -59,9 +59,10 @@ def rfb_server_command(number: int, socket_path: Path) -> list[str]:
     """x11vnc on a unix socket only. `-rfbport 0` turns its IPv4 listener off and
     `-rfbportv6 0` its IPv6 one: the image's x11vnc listens on IPv6 as well by default, and
     on the linux host kind's IPv6 network it served the display with no password on
-    [::]:5900 (`-noipv6` left that listener open)."""
+    [::]:5900 (`-noipv6` left that listener open). `-noprimary`: only what is copied (the
+    CLIPBOARD) goes to a viewer, not every selection, which would reach the person's clipboard."""
     return ["x11vnc", "-display", f":{number}", "-forever", "-shared", "-nopw", "-unixsock", str(socket_path),
-            "-rfbport", "0", "-rfbportv6", "0", "-quiet"]
+            "-rfbport", "0", "-rfbportv6", "0", "-noprimary", "-quiet"]
 
 
 def remove_stale_locks(number: int) -> None:

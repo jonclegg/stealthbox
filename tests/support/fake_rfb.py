@@ -42,6 +42,8 @@ class FakeScreen:
         self.errors: list[str] = []             # what went wrong serving a connection, for the test to see
         self.connections = 0
         self.lock = threading.Lock()
+        self.live: list[socket.socket] = []     # connections past the handshake, for `copy`
+        self.sending = threading.Lock()         # one message at a time on a connection
         screen = self
 
         class Handler(socketserver.BaseRequestHandler):
@@ -55,6 +57,10 @@ class FakeScreen:
                 except Exception as error:
                     with screen.lock:
                         screen.errors.append(f"{type(error).__name__}: {error}")
+                finally:
+                    with screen.lock:
+                        if self.request in screen.live:
+                            screen.live.remove(self.request)
 
         self.folder = socket_folder()
         self.server = socketserver.ThreadingUnixStreamServer(str(self.folder / "screen"), Handler)
@@ -93,6 +99,15 @@ class FakeScreen:
         with self.lock:
             return [event[1] for event in self.events if event[0] == "cut"]
 
+    def copy(self, text: str) -> None:
+        """Something in the remote browser was copied: its text goes to every viewer (ServerCutText)."""
+        data = text.encode("latin-1")
+        with self.lock:
+            connections = list(self.live)
+        for connection in connections:
+            with self.sending:
+                connection.sendall(struct.pack(">B3xI", 3, len(data)) + data)
+
     def forget(self) -> None:
         with self.lock:
             self.events.clear()
@@ -118,6 +133,8 @@ class FakeScreen:
         name = b"Fake browser"
         pixel_format = struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
         connection.sendall(struct.pack(">HH", self.width, self.height) + pixel_format + struct.pack(">I", len(name)) + name)
+        with self.lock:
+            self.live.append(connection)
         shifts = (16, 8, 0)
         sent = False
         while True:
@@ -131,7 +148,8 @@ class FakeScreen:
             elif kind == 3:                                           # FramebufferUpdateRequest
                 _read(connection, 9)
                 if not sent:
-                    connection.sendall(self._picture(shifts))
+                    with self.sending:
+                        connection.sendall(self._picture(shifts))
                     sent = True
             elif kind == 4:                                           # KeyEvent
                 down, key = struct.unpack(">B2xI", _read(connection, 7))

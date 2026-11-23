@@ -131,27 +131,71 @@ def test_a_wide_font_keeps_the_view_buttons_on_one_row_with_the_tag(console, ser
     assert keyboard["y"] < tag["y"] + tag["height"] and tag["y"] < keyboard["y"] + keyboard["height"], (tag, keyboard)
 
 
+# The shortcut this computer pastes and copies with: Command on a Mac, Control elsewhere.
+SHORTCUT = "Meta" if sys.platform == "darwin" else "Control"
+CONTROL_L, ALT_L, SUPER_L = 0xFFE3, 0xFFE9, 0xFFEB
+
+
 @pytest.mark.parametrize("size", ["desktop"])
 def test_ctrl_v_on_the_view_pastes_what_this_computer_copied(console, server, screen):
+    """The real key press: ⌘V on a Mac, Ctrl+V elsewhere. The browser's paste event carries the text."""
     page = console.sign_in()
     console.open_browser()
     page.locator("#view canvas").click()
     console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
     page.evaluate("navigator.clipboard.writeText('from my clipboard')", isolated_context=False)
-    # The press itself stays here; the browser's paste event carries the text.
-    page.keyboard.down("Control")
-    page.keyboard.press("v")
-    page.keyboard.up("Control")
-    if sys.platform == "darwin":
-        # Chromium on a Mac pastes with Command, so Control+V fires no paste event there. On Linux it
-        # fires one by itself, carrying the clipboard written above (an earlier test's text without it).
-        page.locator("#view canvas").evaluate("""canvas => {
-            const data = new DataTransfer();
-            data.setData('text/plain', 'from my clipboard');
-            canvas.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-        }""")
+    screen.forget()
+    page.keyboard.press(f"{SHORTCUT}+v")
     assert screen.wait_for(screen.clipboard) == ["from my clipboard"]
-    assert (True, 0x76) not in screen.keys()[:2], "the V reached the remote before the text did"
+    keys = screen.wait_for(lambda: [key for key in screen.keys() if key == (False, CONTROL_L)] and screen.keys())
+    # Control+V on the remote, with nothing else held: Alt+V or Super+V is no paste on Linux.
+    assert not any(keysym in (ALT_L, SUPER_L) for _, keysym in keys), keys
+    assert keys.index((True, CONTROL_L)) < keys.index((True, 0x76)) < keys.index((False, CONTROL_L)), keys
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_command_works_as_control_on_a_mac(console, server, screen):
+    """noVNC sends a Mac's Command as Alt; the console sends it as Control, so ⌘A selects all there."""
+    console.context.add_init_script("Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });")
+    page = console.sign_in()
+    console.open_browser()
+    page.locator("#view canvas").click()
+    screen.forget()
+    page.keyboard.down("Meta")
+    page.keyboard.press("a")
+    page.keyboard.up("Meta")
+    keys = screen.wait_for(lambda: (False, CONTROL_L) in screen.keys() and screen.keys())
+    assert keys == [(True, CONTROL_L), (True, 0x61), (False, 0x61), (False, CONTROL_L)], keys
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_what_the_box_copies_comes_back_to_this_computer(console, server, screen):
+    """After ⌘C or Ctrl+C in the view, the remote's new clipboard is written here."""
+    page = console.sign_in()
+    console.open_browser()
+    console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
+    page.locator("#view canvas").click()
+    page.keyboard.press(f"{SHORTCUT}+c")
+    screen.copy("copied in the box")
+    expect(page.locator("#view-note")).to_have_text("Copied to this computer.")
+    assert page.evaluate("navigator.clipboard.readText()", isolated_context=False) == "copied in the box"
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_a_page_writing_the_remote_clipboard_does_not_overwrite_this_one(console, server, screen):
+    """With no copy pressed, the text waits for the Copy button: a page or the agent must not
+    replace what the person copied on their own computer."""
+    page = console.sign_in()
+    console.open_browser()
+    console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
+    page.evaluate("navigator.clipboard.writeText('mine')", isolated_context=False)
+    expect(page.get_by_role("button", name="Copy")).to_be_hidden()
+    screen.copy("written by a page")
+    expect(page.get_by_role("button", name="Copy")).to_be_visible()
+    assert page.evaluate("navigator.clipboard.readText()", isolated_context=False) == "mine"
+    page.get_by_role("button", name="Copy").click()
+    expect(page.locator("#view-note")).to_have_text("Copied to this computer.")
+    assert page.evaluate("navigator.clipboard.readText()", isolated_context=False) == "written by a page"
 
 
 def test_a_clipboard_the_browser_will_not_read_is_explained(console, server, screen):
