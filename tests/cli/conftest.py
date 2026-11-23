@@ -1,6 +1,6 @@
 """The client's tests talk to the real application (`create_app`) on a local port, in a background
-thread. Only the parts the API meets but does not own are fakes: the pool that plays the runs, saved
-logins, the smoke test and the cloudflared program."""
+thread. Only the parts the API meets but does not own are fakes: the pool that plays the runs,
+the smoke test and the cloudflared program."""
 
 import asyncio
 import json
@@ -20,7 +20,6 @@ from stealthbox.api.app import create_app
 from stealthbox.api.auth import ConsolePassword
 from stealthbox.config import Config
 from stealthbox.data import Data, write_private
-from stealthbox.logins import Logins
 from stealthbox.share import Share
 from stealthbox.tasks.store import TaskStore
 from tests.support.fake_pool import FakePool
@@ -58,8 +57,6 @@ class RealApi:
         self.store = TaskStore(self.data, clock=StepClock())
         self.pool = FakePool(self.store)
         self.share = Share(self.config, command=[str(fake_cloudflared(folder, (f"INF {SHARE_ADDRESS}",)))])
-        self.logins = Logins(self.data, clock=lambda: 1_700_000_000.0)
-        self.logins.save("example.com", "amy@example.com", "never shown")
         self.smoke = FakeSmoke()
         self.runs = ScriptedRuns(self.pool, self.store, self.share.console_link)
         self.pool.on_run = self.runs
@@ -67,7 +64,7 @@ class RealApi:
         self.before_request = None          # called with each request before the API sees it
         self.set_model_key(True)
         self.set_console_password(True)
-        app = create_app(self.config, self.data, self.store, self.pool, self.share, self.logins, self.smoke,
+        app = create_app(self.config, self.data, self.store, self.pool, self.share, self.smoke,
                          validate_key=lambda key, timeout: None)
         app.middlewares.insert(0, self.record)
         self.token = self.data.api_token.read_text().strip()

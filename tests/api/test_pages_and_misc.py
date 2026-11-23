@@ -1,4 +1,4 @@
-"""Health, status, the document for bots, smoke, saved logins, the console's files, and error bodies."""
+"""Health, status, the document for bots, smoke, the console's files, and error bodies."""
 
 from __future__ import annotations
 
@@ -80,14 +80,14 @@ async def test_smoke_starts_and_reports(api, bearer, smoke, data):
     assert await report.json() == {"id": "smoke-1", "state": "done", "results": [{**SMOKE_RESULT, "screenshot": screenshot}]}
 
 
-async def test_paths_are_given_as_the_host_sees_the_data_folder(config, data, store, pool, share, logins, smoke,
+async def test_paths_are_given_as_the_host_sees_the_data_folder(config, data, store, pool, share, smoke,
                                                                key_checks, agents_document, clock, aiohttp_client,
                                                                monkeypatch):
     """The data folder is a folder on the host mounted into the box: a path inside the box
     means nothing to a caller, so files and screenshots are named where the host has them."""
     host = replace(config, host_data_dir="/home/owner/.stealthbox2/data")
     write_private(data.model_key, b"sk-or-v1-test\n")
-    api = await aiohttp_client(TestServer(create_app(host, data, store, pool, share, logins, smoke,
+    api = await aiohttp_client(TestServer(create_app(host, data, store, pool, share, smoke,
                                                      validate_key=key_checks,
                                                      clock=clock)))
     bearer = {"Authorization": f"Bearer {data.api_token.read_text().strip()}"}
@@ -123,21 +123,6 @@ async def test_an_unknown_smoke_is_404(api, bearer):
 @pytest.mark.parametrize("sites", ["example.com", ["not a site"], [7], ["a.example.com"] * 21])
 async def test_bad_smoke_sites_are_400(api, bearer, sites):
     assert (await api.post("/v1/smoke", json={"sites": sites}, headers=bearer)).status == 400
-
-
-# Saved logins
-
-async def test_saved_logins_are_listed_without_passwords_and_can_be_forgotten(api, bearer, device, logins):
-    logins.save("example.com", "me@example.com", "hunter2")
-    for headers in (device, bearer):
-        listing = await (await api.get("/v1/logins", headers=headers)).json()
-        assert listing == {"logins": [{"site": "example.com", "username": "me@example.com", "when": 1_700_000_000.0}]}
-    assert "hunter2" not in await (await api.get("/v1/logins", headers=device)).text()
-    forgotten = await api.delete("/v1/logins/example.com", headers=device)
-    assert forgotten.status == 200 and await forgotten.json() == {"site": "example.com", "forgotten": True}
-    assert (await (await api.get("/v1/logins", headers=device)).json())["logins"] == []
-    again = await api.delete("/v1/logins/example.com", headers=device)
-    assert again.status == 404 and (await again.json()).keys() == {"error", "next"}
 
 
 # The console's files
@@ -199,16 +184,16 @@ async def test_an_unhandled_error_is_a_json_500_with_no_details_and_is_logged(ap
     assert "PUT /v1/tasks/{id}" in record.getMessage() and record.exc_info
 
 
-async def test_a_one_time_code_is_never_in_a_log_line(api, bearer, logins, caplog):
-    made = await (await api.post("/v1/links", json={"kind": "login", "site": "example.com"}, headers=bearer)).json()
+async def test_a_one_time_code_is_never_in_a_log_line(api, bearer, caplog):
+    made = await (await api.post("/v1/links", json={"kind": "key"}, headers=bearer)).json()
     code = made["url"].rsplit("/", 1)[1]
 
-    def explode(site, username, password):
+    def explode(key, timeout):
         raise RuntimeError("disk full")
 
-    logins.save = explode
+    api.app[CONTEXT].validate_key = explode
     with caplog.at_level(logging.DEBUG):
-        response = await api.post(f"/link/{code}", data={"username": "me", "password": "hunter2"})
+        response = await api.post(f"/link/{code}", data={"key": "hunter2"})
     assert response.status == 500
     assert all(code not in record.getMessage() and "hunter2" not in record.getMessage() for record in caplog.records)
 
@@ -219,8 +204,7 @@ async def test_every_failure_is_json_with_error_and_next(api, bearer, device):
             await api.put("/v1/tasks/task-one", json={}, headers=bearer),
             await api.get("/v1/tasks/nothing-here", headers=bearer),
             await api.post("/v1/tasks/task-one/stop", headers={"Origin": "https://evil.example"}),
-            await api.get("/v1/smoke/none", headers=bearer),
-            await api.delete("/v1/logins/example.com", headers=bearer)):
+            await api.get("/v1/smoke/none", headers=bearer)):
         body = await response.json()
         assert response.status >= 400 and body.keys() == {"error", "next"}, body
         assert isinstance(body["error"], str) and body["error"]
@@ -257,10 +241,10 @@ def test_every_next_the_api_sends_is_a_stealthbox_command_or_nothing():
     assert checked > 20
 
 
-def test_a_windows_hosts_data_folder_gives_windows_paths(config, data, store, pool, share, logins, smoke, key_checks,
+def test_a_windows_hosts_data_folder_gives_windows_paths(config, data, store, pool, share, smoke, key_checks,
                                                          agents_document, clock):
     for host, expected in (("C:\\Users\\Owner\\.stealthbox2\\data", "C:\\Users\\Owner\\.stealthbox2\\data\\tasks\\t-one1\\files"),
                            ("/home/owner/data", "/home/owner/data/tasks/t-one1/files")):
-        app = create_app(replace(config, host_data_dir=host), data, store, pool, share, logins, smoke,
+        app = create_app(replace(config, host_data_dir=host), data, store, pool, share, smoke,
                          validate_key=key_checks, clock=clock)
         assert app[CONTEXT].files_folder("t-one1") == expected

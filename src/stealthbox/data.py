@@ -4,7 +4,6 @@
     model-key            the OpenRouter key (0600)
     console-password     the console password's hash (0600)
     devices.json         browsers signed in to the console (0600)
-    logins.enc, logins.key   saved logins, encrypted, and their key (0600)
     tasks/<id>/log.jsonl     a task's log (0600)
     tasks/<id>/steps.jsonl   its steps
     tasks/<id>/shots/        its screenshots
@@ -43,14 +42,6 @@ class Data:
     @property
     def devices(self) -> Path:
         return self.root / "devices.json"
-
-    @property
-    def logins(self) -> Path:
-        return self.root / "logins.enc"
-
-    @property
-    def logins_key(self) -> Path:
-        return self.root / "logins.key"
 
     @property
     def tasks(self) -> Path:

@@ -205,28 +205,6 @@ def password(context: Context, arguments: argparse.Namespace) -> Result:
                          "stealthbox status", "stealthbox password")
 
 
-def logins(context: Context, arguments: argparse.Namespace) -> Result:
-    saved = context.api.get("/v1/logins")["logins"]
-    if not saved:
-        return Result(EXIT_OK, {"logins": []},
-                      "No saved logins.\nNext: `stealthbox login-link <site>` gives the owner a link to save one.")
-    lines = ["Saved logins:"]
-    lines.extend(f"  {login['site']}  {login['username']}  saved {render.clock(login['when'])}" for login in saved)
-    return Result(EXIT_OK, {"logins": saved}, "\n".join(lines))
-
-
-def login_link(context: Context, arguments: argparse.Namespace) -> Result:
-    return one_time_link(context, {"kind": "login", "site": arguments.site},
-                         f"save their login for {arguments.site} there", "password", "stealthbox logins",
-                         f"stealthbox login-link {arguments.site}")
-
-
-def forget_login(context: Context, arguments: argparse.Namespace) -> Result:
-    context.api.delete(f"/v1/logins/{quoted(arguments.site)}")
-    return Result(EXIT_OK, {"site": arguments.site, "forgotten": True},
-                  f"Forgot the saved login for {arguments.site}.")
-
-
 def smoke(context: Context, arguments: argparse.Namespace) -> Result:
     if (arguments.run is None) == (not arguments.sites):
         raise UsageError("name the sites to visit, or --run <id> to keep waiting on an earlier run, not both")
@@ -294,10 +272,6 @@ def wait_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--seconds", type=non_negative_seconds, default=DEFAULT_WAIT_SECONDS)
 
 
-def site_argument(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("site")
-
-
 def smoke_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("sites", nargs="*")
     parser.add_argument("--run")
@@ -329,10 +303,6 @@ COMMANDS = {command.name: command for command in [
     Command("key", "", "Print a one-time link for the owner to set the model key.", no_arguments, key),
     Command("password", "", "Print a one-time link for the owner to set the console password.",
             no_arguments, password),
-    Command("logins", "", "List the saved logins (site and username, never a password).", no_arguments, logins),
-    Command("login-link", "<site>", "Print a one-time link for the owner to save a login for a site.",
-            site_argument, login_link),
-    Command("forget-login", "<site>", "Delete the saved login for a site.", site_argument, forget_login),
     Command("smoke", "<site> ... [--seconds <n>] | --run <id>",
             f"Visit the sites, wait (default {DEFAULT_WAIT_SECONDS:g} seconds) and print which were reached and the "
             f"screenshots.",

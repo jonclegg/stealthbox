@@ -55,9 +55,9 @@ When a site needs you, like a sign-in, Stealthbox stops and your agent sends you
 
 The console is a private link behind a password you choose. In it you can see every task and what it is doing right now, watch the live browser, take over the mouse, type in it, hand it back, send a task a message, or stop it.
 
-## Saved logins
+## Signing in
 
-When a site needs a sign-in, your agent sends you a one-time link to a page where you save that site's username and password. Stealthbox keeps them encrypted on your computer and types them in itself. Your agent never sees the password, and never asks you for it.
+Stealthbox never types a password. When a site wants one, the task hands the page to you: sign in in the console's live browser and press **Done, carry on**. The browser keeps you signed in after that, for later tasks and for any agent driving it.
 
 ## Reaching it from other devices
 
@@ -75,7 +75,7 @@ Port 9222, which controls the browser without a password, never leaves your comp
 
 ## Where things are
 
-Stealthbox lives in `~/.stealthbox2` (the app in `app`, the one before an update in `app.previous`, your tasks and saved logins in `data`), so it runs beside an older Stealthbox. Your settings are in `~/.stealthbox2/app/box/.env`; an update keeps them. The container is called `stealthbox2`. `STEALTHBOX_HOME` and `STEALTHBOX_CONTAINER` change the folder and the name.
+Stealthbox lives in `~/.stealthbox2` (the app in `app`, the one before an update in `app.previous`, your tasks in `data`), so it runs beside an older Stealthbox. Your settings are in `~/.stealthbox2/app/box/.env`; an update keeps them. The container is called `stealthbox2`. `STEALTHBOX_HOME` and `STEALTHBOX_CONTAINER` change the folder and the name.
 
 ## What's open and what isn't
 

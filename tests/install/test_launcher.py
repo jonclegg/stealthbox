@@ -85,7 +85,7 @@ AWKWARD_ARGUMENTS = [
     ["chat", "café ☕ 你好"],
     ["chat", "http://example.com/a?b=1&c=2|d", "--task", "a-b_c", "--wait", "5", "--json"],
     ["help", "--json"],
-    ["login-link", "example.com"],
+    ["smoke", "example.com"],
     ["x" * 5000],
 ]
 

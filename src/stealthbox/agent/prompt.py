@@ -16,7 +16,6 @@ import stealthbox_botcheck as botcheck
 from stealthbox.agent import message_filter
 from stealthbox.agent.actions import ACTIONS, KEPT_ASIDE
 from stealthbox.agent.progress import Taken
-from stealthbox.agent.secrets import LOGIN_NEW_PASSWORD, LOGIN_PASSWORD, LOGIN_USERNAME
 from stealthbox.tasks.log import CALLER, STEALTHBOX, USER
 
 # The clause of the bot-check module's advice that asks for `blocked` and `block_type`.
@@ -157,16 +156,12 @@ def rules() -> str:
     return (
         "Files the browser downloads (a Download button, a file link) are saved by themselves, and the step "
         "log says \"downloaded <name>\". Once it does, do not download that file again.\n"
-        f"To sign in, type {LOGIN_USERNAME} into the email or username field and {LOGIN_PASSWORD} into the "
-        "password field, exactly so: Stealthbox types the login the user saved for the site, and you never "
-        "see it. With none saved it asks the user to save one. To create an account when asked to, type "
-        f"{LOGIN_NEW_PASSWORD} into the new password field (and its confirm field) with \"username\" set to "
-        "the email or username you sign up with: Stealthbox makes a strong password, saves the login and "
-        "types it; you never see it. Never use it on a sign-in form. A one-time code the site sends is "
-        "\"needs_input\".\n"
+        "A password is the user's: never type one. When a page wants a password (to sign in or to make an "
+        "account), reply \"needs_user\" asking the user to do it in the "
+        "console. A one-time code the site sends is \"needs_input\".\n"
         "A payment is the user's: never type card or bank details. When it is time to pay, reply "
         "\"needs_user\" asking the user to pay in the console, saying what for and how much.\n"
-        "Never invent a username, password or personal detail the conversation does not give you: ask "
+        "Never invent a username or personal detail the conversation does not give you: ask "
         "(\"needs_input\"). A bot check you cannot clear is \"needs_user\": reply with `text` saying exactly "
         "what they need to do. They do it in the console, then tell you to carry on.\n"
         "A JavaScript dialog (an alert, a confirm, a prompt) your action opens is answered by Stealthbox at "

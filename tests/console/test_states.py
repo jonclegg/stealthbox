@@ -82,7 +82,7 @@ def test_every_state_has_one_label_colour_group_and_banner(console, server):
 def test_a_banner_link_is_a_real_link_and_a_dead_one_is_called_out(console, server):
     server.create("task-links", "Pay my water bill")
     server.started("task-links")
-    server.ask("task-links", USER, "Pay at https://pay.example.com/bill?id=7. Or save your login at "
+    server.ask("task-links", USER, "Pay at https://pay.example.com/bill?id=7. Or sign in to example.com at "
                                    "http://127.0.0.1:8423/link/abc, then press Done, carry on.")
     page = console.sign_in("task-links")
     links = page.locator("#banner-text a")

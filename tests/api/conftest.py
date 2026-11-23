@@ -1,4 +1,4 @@
-"""Fixtures for the API tests: a real app on a real store with the real saved logins and the
+"""Fixtures for the API tests: a real app on a real store with the
 real share, and fakes only where the API meets what needs a browser or the outside world (the
 pool, the smoke test, OpenRouter, cloudflared)."""
 
@@ -14,7 +14,6 @@ from stealthbox.api.context import CONTEXT
 from stealthbox.api.openrouter import KeyRejected
 from stealthbox.config import Config
 from stealthbox.data import Data, write_private
-from stealthbox.logins import Logins
 from stealthbox.share import Share
 from stealthbox.tasks.store import TaskStore
 from tests.support.fake_pool import FakePool
@@ -72,11 +71,6 @@ def pool(store):
 
 
 @pytest.fixture
-def logins(data, clock):
-    return Logins(data, clock=clock)
-
-
-@pytest.fixture
 def smoke():
     return FakeSmoke()
 
@@ -98,10 +92,10 @@ def agents_document(config):
 
 
 @pytest.fixture
-async def api(config, data, store, pool, share, logins, smoke, key_checks, agents_document, clock, aiohttp_client):
+async def api(config, data, store, pool, share, smoke, key_checks, agents_document, clock, aiohttp_client):
     # The model key is what the owner sets up first; tests that need it missing delete the file.
     write_private(data.model_key, b"sk-or-v1-test\n")
-    app = create_app(config, data, store, pool, share, logins, smoke, validate_key=key_checks,
+    app = create_app(config, data, store, pool, share, smoke, validate_key=key_checks,
                      clock=clock)
     client: TestClient = await aiohttp_client(TestServer(app))
     client.token = (data.api_token.read_text().strip())

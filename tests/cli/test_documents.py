@@ -182,8 +182,8 @@ def real_fields(run, api):
     found = set()
     outputs = [run("task", name, "--json").json for name in seeds]
     outputs += [run(*arguments, "--json").json for arguments in (
-        ("status",), ("tasks",), ("share",), ("unshare",), ("key",), ("password",), ("logins",),
-        ("login-link", "example.com"), ("stop-task", "work-task"), ("close", "done-task"), ("smoke", "example.com"),
+        ("status",), ("tasks",), ("share",), ("unshare",), ("key",), ("password",),
+        ("stop-task", "work-task"), ("close", "done-task"), ("smoke", "example.com"),
         ("wait", "ask-task", "--seconds", "0"))]
     api.set_model_key(False)
     outputs.append(run("status", "--json").json)
@@ -383,11 +383,10 @@ def test_what_unshare_answers_is_what_the_architecture_says_at_each_layer(run, a
     assert run("unshare", "--json").json == {"ok": True, "shared": False}
 
 
-def test_the_hand_off_lines_name_the_password_first_and_the_fresh_login_link():
+def test_the_hand_off_lines_name_the_password_first():
     text = read("AGENTS.md")
     assert "The console cannot be opened without one, even on this computer" in text
     assert "needed only to reach the console" not in text
-    assert "`stealthbox login-link <site>` for a new one" in text
     assert "When the owner names another address" in text and "`install.sh`" in text
 
 

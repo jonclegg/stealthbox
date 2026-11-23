@@ -19,8 +19,8 @@ import stealthbox_botcheck as botcheck
 from patchright.sync_api import Error as PlaywrightError
 from patchright.sync_api import Page
 
-from stealthbox.agent import input, progress, prompt, secrets
-from stealthbox.agent.actions import BY_NAME, KEPT_ASIDE, REPLY, Decision, Run, check, outside
+from stealthbox.agent import input, progress, prompt, signin
+from stealthbox.agent.actions import BY_NAME, KEPT_ASIDE, PASSWORD_FIELD_REFUSED, REPLY, Decision, Run, check, outside
 from stealthbox.agent.model import parse_answer
 from stealthbox.agent.notebook import Notebook, note_site, reflect
 from stealthbox.agent.page import (
@@ -33,7 +33,6 @@ from stealthbox.agent.types import (
     Outcome, Screenshot, Step, Surface, SurfaceError,
 )
 from stealthbox.config import Config
-from stealthbox.logins import Logins
 from stealthbox.tasks.log import BROWSER, COST_CAP, MODEL, REPORTED, STEP_CAP, STUCK, StepsFile
 
 logger = logging.getLogger("stealthbox.agent")
@@ -95,8 +94,6 @@ class Job:
     config: Config
     controls: Controls                  # set from other threads; read between steps
     folder: Path                        # the task's folder: steps.jsonl, shots/, files/
-    logins: Logins
-    login_link: Callable[[str], str]    # a one-time link where the user saves a login for a site
     notebook: Notebook
     # Closes a tab by its CDP target id without Patchright (the browser's /json/close/<id>).
     # Called from the watchdog's thread while the job's thread is stuck in a hung call.
@@ -372,13 +369,14 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
         run.memory.append(decision.remember)
     if decision.note:
         job.notebook.add_note(note_site(decision.note.get("site"), url), decision.note["text"].strip(), job.task_id)
-    taken.action, taken.x, taken.y, taken.text = decision.action, decision.x, decision.y, decision.text
+    taken.action, taken.x, taken.y = decision.action, decision.x, decision.y
     if decision.action in KEPT_ASIDE:
+        taken.text = decision.text
         record(decision, f"{decision.action}: kept", cost, thinking)
         return None
     action_started = time.time()
     try:
-        decision = secrets.settle(run, decision)
+        decision = signin.settle(run, decision)
     except PlaywrightError as error:  # the page navigated or closed under the check; the next step looks again
         record(decision, f"action failed: {first_line(error)}", cost, thinking)
         return None
@@ -403,6 +401,8 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     except (PlaywrightError, SurfaceError) as error:
         # One bad action does not end the run; the next step looks again.
         did = f"action failed: {first_line(error)}"
+    if did == PASSWORD_FIELD_REFUSED:
+        taken.text = None
     if progress.repeats(run.history, taken):
         # Two sites were lost this way: the same click 20 times over.
         did += REPEATED

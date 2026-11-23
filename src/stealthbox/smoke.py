@@ -101,7 +101,7 @@ class Smoke:
                           surface=browser.surface, model=services.model,
                           config=dataclasses.replace(config, step_cap=config.smoke_check_steps),
                           controls=Controls(), folder=services.data.folder("smoke", smoke_id, "work", site),
-                          logins=services.logins, login_link=services.login_link, notebook=services.notebook,
+                          notebook=services.notebook,
                           close_tab=browser.close_tab, on_step=lambda step: None)
                 browser.work_message(job)
                 blocks = scan(browser.surface.page, config).blocks

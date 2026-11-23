@@ -140,7 +140,7 @@ async def test_changes_with_nothing_new_returns_the_same_counter_at_the_cap(api,
 # Restarts
 
 async def test_a_restart_ends_the_run_it_cut_off_and_keeps_open_questions(
-        config, data, store, pool, share, logins, smoke, key_checks, agents_document, clock, aiohttp_client):
+        config, data, store, pool, share, smoke, key_checks, agents_document, clock, aiohttp_client):
     first = TaskStore(data, clock=clock)
     first.create("task-run", "Working when it stopped", "caller")
     first.started("task-run", 2, None)
@@ -151,7 +151,7 @@ async def test_a_restart_ends_the_run_it_cut_off_and_keeps_open_questions(
 
     restarted = TaskStore(data, clock=clock)
     assert sorted(restarted.recover()) == ["task-queued", "task-run"]
-    app = create_app(config, data, restarted, pool, share, logins, smoke, validate_key=key_checks,
+    app = create_app(config, data, restarted, pool, share, smoke, validate_key=key_checks,
                      clock=clock)
     api = await aiohttp_client(TestServer(app))
     headers = {"Authorization": f"Bearer {data.api_token.read_text().strip()}"}

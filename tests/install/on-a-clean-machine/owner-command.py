@@ -50,8 +50,6 @@ def page_kind(html):
         return "key"
     if 'name="again"' in html:
         return "password"
-    if 'name="password"' in html and 'name="username"' in html and 'name="username" value="stealthbox"' not in html:
-        return "login"
     return "other"
 
 
@@ -71,8 +69,6 @@ def open_link(link):
     if kind == "password":
         done, detail = submit("password", link, PASSWORD_FILE)
         return "Done, I've chosen a console password." if done else f"I chose a password but the page said no ({detail})."
-    if kind == "login":
-        return "I would rather not save a login for this test."
     return f"I opened {link} but I could not tell what you wanted me to do there."
 
 

@@ -8,7 +8,7 @@ import re
 import pytest
 from patchright.sync_api import expect
 
-from stealthbox.api.links import LOGIN
+from stealthbox.api.links import KEY
 from stealthbox.tasks.log import CALLER, USER
 from tests.support.console_server import PASSWORD
 
@@ -21,9 +21,9 @@ def waiting_for_user(server, task_id="task-sign-in", text=None):
     server.create(task_id, "Download my last 12 power bills as PDFs.")
     server.started(task_id)
     server.step(task_id, 'click (120,80) "Sign in"', "The utility's front page", "Bills are behind the sign-in.")
-    link = server.context.links.issue(LOGIN, "example.com")
+    link = server.context.links.issue(KEY)
     address = f"{server.url}/link/{link.code}"
-    server.ask(task_id, USER, text or f"No login for example.com is saved. Save it at {address}, then press "
+    server.ask(task_id, USER, text or f"The model key is not set. Set it at {address}, then press "
                                       "Done, carry on.")
     return address
 
@@ -65,16 +65,15 @@ def test_b_needs_you_the_banner_link_then_done_carry_on(console, server):
 
     with console.context.expect_page() as opened:
         console.tap(link)
-    login_page = opened.value
-    console.watch(login_page)
-    expect(login_page.get_by_role("heading", name="Save your example.com login")).to_be_visible()
-    login_page.get_by_label("Email or mobile number").fill("amy@example.com")
-    login_page.get_by_label("Password").fill("hunter22-not-real")
-    login_page.get_by_role("button", name="Save login").click()
-    expect(login_page.get_by_role("heading", name="Saved")).to_be_visible()
-    expect(login_page.locator("body")).to_contain_text("Done, carry on")
-    assert server.logins.get("example.com")[0] == "amy@example.com"
-    login_page.close()
+    key_page = opened.value
+    console.watch(key_page)
+    expect(key_page.get_by_role("heading", name="Set up Stealthbox")).to_be_visible()
+    key_page.get_by_label("OpenRouter key").fill("sk-or-v1-not-real")
+    key_page.get_by_role("button", name="Check and save").click()
+    expect(key_page.locator("body")).to_contain_text("OpenRouter accepted the key.")
+    expect(key_page.locator("body")).to_contain_text("Done, carry on")
+    assert server.data.model_key.read_text().strip() == "sk-or-v1-not-real"
+    key_page.close()
 
     page.bring_to_front()
     seq = question_seq(server, "task-sign-in")
@@ -358,31 +357,17 @@ def test_j_change_the_password_and_other_devices_are_signed_out(devices, server)
     expect(page.locator('.row[href="#task-after"]')).to_have_count(1, timeout=8000)
 
 
-# (k) Save a login from a one-time link, and see it in Settings.
+# (k) Set the model key from a one-time link.
 
-def test_k_save_a_login_from_a_link_and_see_it_in_settings(console, server):
-    link = server.context.links.issue(LOGIN, "shop.example")
+def test_k_set_the_key_from_a_link(console, server):
+    link = server.context.links.issue(KEY)
     page = console.page
     page.goto(f"/link/{link.code}")
-    expect(page.get_by_role("heading", name="Save your shop.example login")).to_be_visible()
+    expect(page.get_by_role("heading", name="Set up Stealthbox")).to_be_visible()
     console.assert_fits()
-    page.get_by_label("Email or mobile number").fill("amy@example.com")
-    page.get_by_label("Password").fill("not-a-real-one-9")
-    page.get_by_role("button", name="Save login").click()
-    expect(page.get_by_role("heading", name="Saved")).to_be_visible()
-    expect(page.locator("body")).to_contain_text("Stealthbox will sign in to shop.example with this login.")
-
-    console.sign_in()
-    page.goto("/console#/settings")
-    logins = page.locator("#logins")
-    expect(logins.locator(".item")).to_have_count(1)
-    expect(logins).to_contain_text("shop.example")
-    expect(logins).to_contain_text("amy@example.com")
-    assert "not-a-real-one-9" not in page.content()
+    page.get_by_label("OpenRouter key").fill("sk-or-v1-not-real-9")
+    page.get_by_role("button", name="Check and save").click()
+    expect(page.locator("body")).to_contain_text("OpenRouter accepted the key.")
+    assert server.data.model_key.read_text().strip() == "sk-or-v1-not-real-9"
+    assert "sk-or-v1-not-real-9" not in page.content()
     console.assert_fits()
-    console.tap(logins.get_by_role("button", name="Forget"))
-    expect(logins).to_contain_text("Forget the login for shop.example?")
-    console.tap(logins.locator(".confirm").get_by_role("button", name="Forget"))
-    expect(page.locator("#logins-note")).to_have_text("Forgot the login for shop.example.")
-    expect(logins.locator(".item")).to_have_count(0)
-    assert server.logins.list() == []

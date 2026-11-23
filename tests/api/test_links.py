@@ -1,4 +1,4 @@
-"""One-time links: all three kinds, expiry, one use under a race, voiding, and the key page's host rule."""
+"""One-time links: both kinds, expiry, one use under a race, voiding, and the key page's host rule."""
 
 from __future__ import annotations
 
@@ -19,16 +19,15 @@ from aiohttp.test_utils import TestServer
 from stealthbox.api.app import create_app
 from stealthbox.api.auth import GUESSABLE, strength
 from stealthbox.api.context import CONTEXT
-from stealthbox.api.links import KEY, LOGIN, PASSWORD, Links
+from stealthbox.api.links import KEY, PASSWORD, Links
 from tests.api.conftest import sign_in
 from tests.support.fakes import SHARE_ADDRESS
 
 NEW_PASSWORD = "another long passphrase"
 
 
-async def make(api, bearer, kind, site=None, status=201):
-    body = {"kind": kind, **({"site": site} if site else {})}
-    response = await api.post("/v1/links", json=body, headers=bearer)
+async def make(api, bearer, kind, status=201):
+    response = await api.post("/v1/links", json={"kind": kind}, headers=bearer)
     assert response.status == status, await response.text()
     return await response.json()
 
@@ -41,24 +40,14 @@ def path_of(made: dict) -> str:
 
 async def test_a_link_is_a_url_good_for_fifteen_minutes(api, bearer):
     made = await make(api, bearer, KEY)
-    assert made["kind"] == KEY and made["site"] is None and made["expires_in_seconds"] == 900
+    assert made == {"url": made["url"], "kind": KEY, "expires_in_seconds": 900} and made["kind"] == KEY and made["expires_in_seconds"] == 900
     assert made["url"].startswith("http://127.0.0.1:8423/link/")
 
 
-@pytest.mark.parametrize("body", [{}, {"kind": "wallet"}, {"kind": "login"}, {"kind": "login", "site": "not a site"},
-                                  {"kind": "login", "site": 7}, {"kind": "login", "site": "localhost"}])
+@pytest.mark.parametrize("body", [{}, {"kind": "wallet"}, {"kind": "login"}, {"kind": "login", "site": "example.com"}])
 async def test_a_bad_link_request_is_400(api, bearer, body):
     response = await api.post("/v1/links", json=body, headers=bearer)
     assert response.status == 400 and (await response.json()).keys() == {"error", "next"}
-
-
-async def test_a_login_link_is_for_one_site_named_plainly(api, bearer):
-    for given in ("Example.com", "https://EXAMPLE.com/sign-in?x=1", "http://example.com:8080/"):
-        assert (await make(api, bearer, LOGIN, given))["site"] == "example.com"
-
-
-async def test_a_link_of_the_other_kinds_ignores_a_site(api, bearer):
-    assert (await make(api, bearer, PASSWORD, "example.com"))["site"] is None
 
 
 async def test_the_console_cannot_make_links(api, device):
@@ -67,7 +56,7 @@ async def test_the_console_cannot_make_links(api, device):
 
 
 async def test_links_are_made_from_the_owners_address_else_the_share_else_this_computer(
-        api, password_set, bearer, config, data, store, pool, share, logins, smoke, key_checks, agents_document, clock,
+        api, password_set, bearer, config, data, store, pool, share, smoke, key_checks, agents_document, clock,
         aiohttp_client):
     assert (await make(api, bearer, PASSWORD))["url"].startswith("http://127.0.0.1:8423/link/")
     assert (await api.post("/v1/share", headers=bearer)).status == 200
@@ -144,49 +133,20 @@ async def test_the_key_page_opens_only_on_this_computer_or_through_the_links_own
     assert (await api.get(path, headers={"Host": urlsplit(SHARE_ADDRESS).netloc})).status == 200
 
 
-async def test_the_key_page_opens_on_the_owners_address(config, data, store, pool, share, logins, smoke, key_checks,
+async def test_the_key_page_opens_on_the_owners_address(config, data, store, pool, share, smoke, key_checks,
                                                         agents_document, clock, aiohttp_client):
     owner = replace(config, public_url="https://box.example.com")
-    app = create_app(owner, data, store, pool, share, logins, smoke, validate_key=key_checks,
+    app = create_app(owner, data, store, pool, share, smoke, validate_key=key_checks,
                      clock=clock)
     api = await aiohttp_client(TestServer(app))
-    link = app[CONTEXT].links.issue(KEY, None)
+    link = app[CONTEXT].links.issue(KEY)
     assert (await api.get(f"/link/{link.code}", headers={"Host": "box.example.com"})).status == 200
     assert (await api.get(f"/link/{link.code}", headers={"Host": "other.example.com"})).status == 403
 
 
-async def test_the_other_pages_open_through_a_share(api, bearer):
-    for made in (await make(api, bearer, PASSWORD), await make(api, bearer, LOGIN, "example.com")):
-        assert (await api.get(path_of(made), headers={"Host": "quiet-river.trycloudflare.com"})).status == 200
-
-
-async def test_the_login_page_names_the_site_and_never_echoes_a_password(api, bearer, logins):
-    path = path_of(await make(api, bearer, LOGIN, "example.com"))
-    page = await (await api.get(path)).text()
-    assert "<h1>Save your example.com login</h1>" in page and "Email or mobile number" in page
-    blank = await api.post(path, data={"username": "me@example.com", "password": ""})
-    text = await blank.text()
-    assert blank.status == 400 and "Both the username and the password are needed." in text
-    assert 'value="me@example.com"' in text
-    assert logins.list() == []
-    saved = await api.post(path, data={"username": "me@example.com", "password": "hunter2 and more"})
-    assert saved.status == 200
-    page = await saved.text()
-    assert "Stealthbox will sign in to example.com with this login." in page and "If a task is waiting on you" in page
-    assert "hunter2" not in page
-    assert logins.get("example.com") == ("me@example.com", "hunter2 and more")
-
-
-async def test_the_site_a_login_link_was_made_for_is_the_site_saved_whatever_the_form_says(api, bearer, logins):
-    path = path_of(await make(api, bearer, LOGIN, "example.com"))
-    await api.post(path, data={"username": "me", "password": "pw", "site": "evil.example.com"})
-    assert [login["site"] for login in logins.list()] == ["example.com"]
-
-
-async def test_markup_in_a_site_or_message_is_escaped(api, bearer, logins):
-    path = path_of(await make(api, bearer, LOGIN, "example.com"))
-    page = await (await api.post(path, data={"username": '"><script>x</script>', "password": ""})).text()
-    assert "<script>x</script>" not in page and "&lt;script&gt;" in page
+async def test_the_password_page_opens_through_a_share(api, bearer):
+    made = await make(api, bearer, PASSWORD)
+    assert (await api.get(path_of(made), headers={"Host": "quiet-river.trycloudflare.com"})).status == 200
 
 
 async def test_a_password_link_sets_the_first_password_and_signs_this_browser_in(api, bearer, data):
@@ -217,26 +177,24 @@ async def test_resetting_the_password_says_it_signs_every_device_out(api, bearer
     assert "Choose a new console password" in page and "signs out every device" in page
 
 
-async def test_a_new_password_signs_every_device_out_and_voids_every_outstanding_link(api, bearer, logins, data):
+async def test_a_new_password_signs_every_device_out_and_voids_every_outstanding_link(api, bearer, data):
     device = await sign_in(api)
     reset = path_of(await make(api, bearer, PASSWORD))
     another_reset = path_of(await make(api, bearer, PASSWORD))
     key = path_of(await make(api, bearer, KEY))
-    login = path_of(await make(api, bearer, LOGIN, "example.com"))
     assert (await api.post(reset, data={"password": NEW_PASSWORD, "again": NEW_PASSWORD})).status == 200
     api.session.cookie_jar.clear()      # the reset signed this browser in; the test sends cookies explicitly
     assert (await api.get("/v1/tasks", headers=device)).status == 401
-    for path in (another_reset, key, login):
+    for path in (another_reset, key):
         response = await api.get(path)
         assert response.status == 410, path
-        assert (await api.post(path, data={"username": "a", "password": "b", "key": "k"})).status == 410
-    assert logins.list() == []
+        assert (await api.post(path, data={"password": "b", "key": "k"})).status == 410
 
 
 # Expiry and single use
 
 async def test_a_link_expires_after_fifteen_minutes_with_a_page_that_says_so(api, bearer, clock):
-    path = path_of(await make(api, bearer, LOGIN, "example.com"))
+    path = path_of(await make(api, bearer, KEY))
     clock.advance(899)
     assert (await api.get(path)).status == 200
     clock.advance(2)
@@ -244,15 +202,15 @@ async def test_a_link_expires_after_fifteen_minutes_with_a_page_that_says_so(api
     assert response.status == 410 and response.content_type == "text/html"
     page = await response.text()
     assert "This link has expired" in page and "last 15 minutes" in page
-    assert (await api.post(path, data={"username": "a", "password": "b"})).status == 410
+    assert (await api.post(path, data={"key": "sk-or-v1-good"})).status == 410
 
 
-async def test_a_link_works_once(api, bearer, logins):
-    path = path_of(await make(api, bearer, LOGIN, "example.com"))
-    assert (await api.post(path, data={"username": "a", "password": "b"})).status == 200
-    assert (await api.post(path, data={"username": "c", "password": "d"})).status == 410
+async def test_a_link_works_once(api, bearer, data):
+    path = path_of(await make(api, bearer, KEY))
+    assert (await api.post(path, data={"key": "sk-or-v1-first"})).status == 200
+    assert (await api.post(path, data={"key": "sk-or-v1-second"})).status == 410
     assert (await api.get(path)).status == 410
-    assert logins.get("example.com")[0] == "a"
+    assert data.model_key.read_text() == "sk-or-v1-first\n"
 
 
 async def test_a_link_that_never_existed_is_expired_too(api):
@@ -260,17 +218,16 @@ async def test_a_link_that_never_existed_is_expired_too(api):
     assert response.status == 410 and "This link has expired" in await response.text()
 
 
-async def test_requests_racing_over_http_for_one_link_get_one_winner(api, bearer, logins):
-    path = path_of(await make(api, bearer, LOGIN, "example.com"))
-    responses = await asyncio.gather(*[api.post(path, data={"username": f"user-{n}", "password": "pw"})
-                                       for n in range(20)])
+async def test_requests_racing_over_http_for_one_link_get_one_winner(api, bearer, data):
+    path = path_of(await make(api, bearer, KEY))
+    responses = await asyncio.gather(*[api.post(path, data={"key": f"sk-or-v1-{n}"}) for n in range(20)])
     assert sorted(response.status for response in responses) == [200] + [410] * 19
-    assert logins.get("example.com")[0] in {f"user-{n}" for n in range(20)}
+    assert data.model_key.read_text().strip() in {f"sk-or-v1-{n}" for n in range(20)}
 
 
 def test_threads_racing_for_one_link_get_one_winner(clock):
     links = Links(900, clock)
-    code = links.issue(KEY, None).code
+    code = links.issue(KEY).code
     start = threading.Barrier(32)
     winners = []
 
@@ -289,27 +246,22 @@ def test_threads_racing_for_one_link_get_one_winner(clock):
 
 def test_looking_at_a_link_does_not_use_it_up_and_expired_ones_are_forgotten(clock):
     links = Links(900, clock)
-    link = links.issue(LOGIN, "example.com")
+    link = links.issue(KEY)
     assert links.peek(link.code) == link and links.peek(link.code) == link
     clock.advance(901)
     assert links.peek(link.code) is None and links.take(link.code) is None and links.links == {}
 
 
-def test_a_link_kind_and_its_site_must_agree(clock):
-    links = Links(900, clock)
+def test_a_link_is_of_a_known_kind(clock):
     with pytest.raises(ValueError):
-        links.issue(LOGIN, None)
-    with pytest.raises(ValueError):
-        links.issue(KEY, "example.com")
-    with pytest.raises(ValueError):
-        links.issue("wallet", None)
+        Links(900, clock).issue("wallet")
 
 
-async def test_a_link_form_from_another_website_is_refused_and_the_link_survives(api, bearer, logins):
-    path = path_of(await make(api, bearer, LOGIN, "example.com"))
-    response = await api.post(path, data={"username": "a", "password": "b"}, headers={"Origin": "https://evil.example"})
-    assert response.status == 403 and logins.list() == []
-    assert (await api.post(path, data={"username": "a", "password": "b"})).status == 200
+async def test_a_link_form_from_another_website_is_refused_and_the_link_survives(api, bearer, data):
+    path = path_of(await make(api, bearer, KEY))
+    response = await api.post(path, data={"key": "sk-or-v1-good"}, headers={"Origin": "https://evil.example"})
+    assert response.status == 403 and data.model_key.read_text() == "sk-or-v1-test\n"
+    assert (await api.post(path, data={"key": "sk-or-v1-good"})).status == 200
 
 
 # The password page's meter is the server's rule

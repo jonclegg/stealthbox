@@ -159,9 +159,10 @@ def check_rendering(persona: Persona, libraries: Path = INTEL_LLVMPIPE_LIBRARIES
 
 def prepare_profile(profile: Path, platform: str, persona: Persona) -> None:
     """Chrome's preferences, merged into the profile before it starts: the persona's
-    default fonts, and Chrome's own password manager off on every persona. Stealthbox
-    keeps the logins, encrypted; left on, Chrome offered "Save password?" after each
-    sign-in Stealthbox typed, and saving would have put a second copy in the profile."""
+    default fonts, and Chrome's own password manager off on every persona: left on, it
+    offered "Save password?" after each sign-in, a bubble over the page the agent and the
+    bots driving the browser would have to get past. The session a sign-in leaves stays in
+    the profile either way."""
     path = profile / "Default" / "Preferences"
     path.parent.mkdir(parents=True, exist_ok=True)
     preferences = json.loads(path.read_text()) if path.exists() else {}

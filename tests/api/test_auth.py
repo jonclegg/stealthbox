@@ -148,10 +148,10 @@ async def test_the_cookie_is_secure_when_the_browser_came_over_https(api, header
     assert response.cookies["stealthbox_console"]["secure"]
 
 
-async def test_the_cookie_is_secure_on_the_owners_https_address(config, data, store, pool, share, logins, smoke,
+async def test_the_cookie_is_secure_on_the_owners_https_address(config, data, store, pool, share, smoke,
                                                                 key_checks, agents_document, clock, aiohttp_client):
     owner = replace(config, public_url="https://stealthbox.example.com")
-    app = create_app(owner, data, store, pool, share, logins, smoke, validate_key=key_checks,
+    app = create_app(owner, data, store, pool, share, smoke, validate_key=key_checks,
                      clock=clock)
     api = await aiohttp_client(TestServer(app))
     app[CONTEXT].password.set(PASSWORD)

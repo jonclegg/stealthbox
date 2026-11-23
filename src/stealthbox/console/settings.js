@@ -1,4 +1,4 @@
-// Settings: the console password, the signed-in devices, saved logins, what is set up and
+// Settings: the console password, the signed-in devices, what is set up and
 // the address to open the console from elsewhere. Read when the screen opens; nothing here polls.
 
 import { act, confirmFirst } from './action.js';
@@ -21,10 +21,8 @@ export class Settings {
   }
 
   open() {
-    for (const note of ['password-note', 'devices-note', 'logins-note', 'copy-note']) byId(note).textContent = '';
+    for (const note of ['password-note', 'devices-note', 'copy-note']) byId(note).textContent = '';
     this.load('devices', '/v1/devices', (body) => body.devices, (device) => this.device(device));
-    this.load('logins', '/v1/logins', (body) => body.logins, (login) => this.login(login),
-              'None saved. A task that needs a login gives you a link to save one.');
     this.load('setup', '/v1/status', (status) => this.setUp(status), (row) => row);
   }
 
@@ -43,18 +41,17 @@ export class Settings {
     ];
   }
 
-  async load(listId, path, pick, render, emptyText) {
+  async load(listId, path, pick, render) {
     const list = byId(listId);
     list.replaceChildren(element('li', { className: 'hint', text: 'Loading…' }));
     try {
       const items = pick(await request('GET', path));
       list.replaceChildren(...items.map(render));
-      if (items.length === 0) list.replaceChildren(element('li', { className: 'hint', text: emptyText }));
     } catch (error) {
       const slot = element('p', { className: 'error', role: 'alert' });
       showError(slot, error);
       const retry = element('button', { className: 'button', type: 'button', text: 'Try again' });
-      retry.addEventListener('click', () => this.load(listId, path, pick, render, emptyText));
+      retry.addEventListener('click', () => this.load(listId, path, pick, render));
       list.replaceChildren(element('li', {}, slot, retry));
     }
   }
@@ -91,16 +88,6 @@ export class Settings {
       question: device.current ? 'Sign out this device?' : `Sign out ${device.label}?`, working: 'Signing out…',
       method: 'POST', path: `/v1/devices/${encodeURIComponent(device.id)}/sign-out`, noteId: 'devices-note',
       doneText: `Signed out ${device.label}.`, afterwards: device.current ? signedOut : null,
-    });
-  }
-
-  login(login) {
-    const name = element('p', { className: 'item-name', text: login.site });
-    return this.item({
-      name, detail: `${login.username} · Saved ${fullTime(login.when)}`, label: 'Forget',
-      question: `Forget the login for ${login.site}? A task that needs it will ask you to save it again.`,
-      working: 'Forgetting…', method: 'DELETE', path: `/v1/logins/${encodeURIComponent(login.site)}`,
-      noteId: 'logins-note', doneText: `Forgot the login for ${login.site}.`,
     });
   }
 

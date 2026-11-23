@@ -59,13 +59,12 @@ def photographed(browser, tmp_path):
     server.started("task-bills")
     server.step("task-bills", 'click (1180,40) "Sign in"', "Northgate's front page", "The bills are behind the sign-in.",
                 shot=shot)
-    server.ask("task-bills", USER, "Northgate wants you to sign in. Sign in on the page, or save your login at "
+    server.ask("task-bills", USER, "Northgate wants you to sign in. Sign in on the page, or sign in to example.com at "
                                    f"{server.url}/link/a1b2c3, then press Done, carry on.", site="northgate.example")
     server.create("task-library", "Renew my library books that are due this week")
     server.started("task-library")
     server.finish("task-library", "Renewed 3 books. They are now due December 4.", site="maplecountylibrary.example",
                   files={"renewal-receipt.pdf": b"%PDF-1.4"})
-    server.logins.save("northgate.example", "amy@example.com", "x")
     yield server
     server.stop()
     screen.close()
@@ -109,7 +108,7 @@ def test_every_main_screen_fits_and_is_photographed(browser, photographed, size,
     page.goto("/console#/settings")
     expect(page.locator("#devices .item")).to_have_count(1)
     photograph("settings")
-    link = server.context.links.issue(PASSWORD, None)
+    link = server.context.links.issue(PASSWORD)
     page.goto(f"/link/{link.code}")
     page.get_by_label("New password").fill("Blue-Kettle-9")
     photograph("one-time-password")

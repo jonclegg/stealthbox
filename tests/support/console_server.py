@@ -1,6 +1,6 @@
 """The real API application on a localhost port, in a thread, for the console's browser
 tests: a real task store and data folder, the FakePool playing the runs, a fake screen for
-the live view, and small fakes where the API meets saved logins, the smoke test and
+the live view, and small fakes where the API meets the smoke test and
 OpenRouter. It can be stopped and started again on the same port and data, as a restart.
 
     server = ConsoleServer(tmp_path, screen.path)
@@ -28,7 +28,6 @@ from stealthbox.api.app import create_app
 from stealthbox.api.context import CONTEXT
 from stealthbox.config import Config
 from stealthbox.data import Data, append_private_line, write_private
-from stealthbox.logins import Logins
 from stealthbox.share import Share
 from stealthbox.tasks.log import CALLER, DONE
 from stealthbox.tasks.store import TaskStore
@@ -67,7 +66,6 @@ class ConsoleServer:
         self.data = Data(self.config.data_dir)
         write_private(self.data.model_key, b"sk-or-v1-test\n")
         self.screen_socket = screen_socket
-        self.logins = Logins(self.data)
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -85,7 +83,7 @@ class ConsoleServer:
         self.pool = FakePool(self.store)
         self.pool.viewer_socket = self.screen_socket
         self.app = create_app(self.config, self.data, self.store, self.pool,
-                              Share(self.config, command=[str(fake_cloudflared(self.folder))]), self.logins,
+                              Share(self.config, command=[str(fake_cloudflared(self.folder))]),
                               FakeSmoke(), validate_key=accept_key)
         ready = threading.Event()
         self.thread = threading.Thread(target=self._serve, args=(ready,), daemon=True)

@@ -19,7 +19,7 @@ from patchright.sync_api import Error as PlaywrightError
 from patchright.sync_api import Page
 from patchright.sync_api import TimeoutError as PlaywrightTimeout
 
-from stealthbox.agent import images, input, search, secrets, selects
+from stealthbox.agent import images, input, search, selects
 from stealthbox.agent.page import (
     URL_SHOWN, AddressRefused, Scan, Tabs, Watchdog, Watcher, cdp, facts, focused_field, page_url, read_page, script,
     site_of, target_id, web_address,
@@ -56,7 +56,6 @@ class Decision:
     submit: bool = False
     amount: int | None = None
     hold_ms: int | None = None
-    username: str | None = None
     status: str | None = None
 
 
@@ -74,8 +73,6 @@ class Run:
     memory: list[str] = field(default_factory=list)       # what the model kept this message
     scan: Scan = field(default_factory=lambda: Scan(blocks=[], hints=[]))
     last_read: str = ""
-    new_passwords: set[tuple[str, str]] = field(default_factory=set)
-    typed_secrets: list[str] = field(default_factory=list)  # saved values Stealthbox typed for a placeholder
     entered: str | None = None                            # the site the last `open` entered
     files: list[str] = field(default_factory=list)        # saved, under the task's files folder
     cost_usd: float = 0.0
@@ -113,7 +110,6 @@ TEXT = Argument("text", str, '"<text to type, option, key, query, domain, URL, f
 SUBMIT = Argument("submit", bool, "true|false (press Enter after typing, e.g. to run a search)")
 AMOUNT = Argument("amount", int, "<int pixels, positive is down>")
 HOLD = Argument("hold_ms", int, "<int milliseconds>")
-USERNAME = Argument("username", str, '"<the email or username a new account is made with>"')
 STATUS = Argument("status", STATUSES, "|".join(f'"{status}"' for status in STATUSES))
 
 
@@ -189,14 +185,12 @@ def click(run: Run, decision: Decision) -> str:
 
 def _holding(run: Run, field: dict) -> str:
     """What a focused text field holds, for the model, never a secret: not a password or a card
-    detail, and not a saved value Stealthbox typed into it for a placeholder."""
+    detail."""
     if field["withheld"]:
         return f"holding {field['withheld']} (not shown)"
     holds = field["holds"]
     if not holds:
         return "that is empty"
-    if any(secret in holds for secret in run.typed_secrets):
-        return "holding what Stealthbox typed from a saved login (not shown)"
     return f"holding {holds[:80]!r}"
 
 
@@ -204,6 +198,11 @@ def hover(run: Run, decision: Decision) -> str:
     run.send(input.move(run.cursor(), decision.x, decision.y, run.platform))
     run.pause(input.AFTER_HOVER)
     return f"hover ({decision.x},{decision.y}): the mouse stays there; click the item that opened"
+
+
+# What a `type` answers when its click focused a password field; the step log then keeps no text.
+PASSWORD_FIELD_REFUSED = ("type refused: the field that took focus is a password field; a password is the user's, "
+                          "reply \"needs_user\" asking them to sign in in the console")
 
 
 def type_text(run: Run, decision: Decision) -> str:
@@ -222,11 +221,16 @@ def type_text(run: Run, decision: Decision) -> str:
         # header it had scrolled off).
         return (f"type not done: the click at ({x},{y}) did not focus a text field; "
                 f"find the field itself, or click the search icon that opens it")
+    if focused[1]["password"] or focused[1]["labelledPassword"]:
+        # signin.settle looks before the click; a click on a field's label, or on a wrapper
+        # that focuses the input inside it, only lands in the password field now.
+        return PASSWORD_FIELD_REFUSED
     # Selected, so typing replaces it: typed after it, a second search for "jordan" became
     # "jordanjordan" on a shoe store, and a new prompt was mixed into ChatGPT's old draft
     # (200 steps clicking the box to clear it).
     focused[0].evaluate(script("select_field_text"))
-    typed = secrets.type_text(run, decision.text, decision.username)
+    run.send(input.typing(decision.text))
+    typed = f"type {decision.text!r}"
     run.pause(input.AFTER_TYPING)
     if decision.submit:
         run.send(input.key("Enter"))
@@ -371,7 +375,7 @@ ACTIONS: tuple[Action, ...] = (
     Action("hover", ((X, True), (Y, True)), hover,
            "hover x,y: move the mouse there and leave it, to open a menu that shows on hover (an account "
            "menu with Sign out); then click the item in it.", points=(("x", "y"),)),
-    Action("type", ((TEXT, True), (X, False), (Y, False), (SUBMIT, False), (USERNAME, False)), type_text,
+    Action("type", ((TEXT, True), (X, False), (Y, False), (SUBMIT, False)), type_text,
            "type text: type into the field at x,y (give x,y to click the field first; it replaces what the "
            "field holds, so there is no need to clear it). submit true presses Enter after it.",
            points=(("x", "y"),), downloads=True),

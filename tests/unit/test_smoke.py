@@ -33,7 +33,7 @@ class UnopenableBrowser:
 def smoke(tmp_path) -> tuple[Smoke, Pool]:
     data = Data(tmp_path / "data")
     services = Services(config=Config(data_dir=data.root), data=data, store=None, box=None, model=None,
-                        surfaces=None, logins=None, notebook=None, login_link=None, console_link=None)
+                        surfaces=None, notebook=None, console_link=None)
     pool = Pool()
     return Smoke(services, pool), pool
 
