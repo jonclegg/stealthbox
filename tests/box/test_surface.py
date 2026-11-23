@@ -13,7 +13,7 @@ from box_support import BOX, in_page
 from PIL import Image, ImageChops, ImageStat
 
 from stealthbox.agent.page import cdp
-from stealthbox.agent.types import Screenshot
+from stealthbox.agent.types import Screenshot, SurfaceError
 from stealthbox.config import Config
 from stealthbox.pool.box import Box
 from stealthbox.pool.surface import ScreenSurface
@@ -38,8 +38,10 @@ def surface(playwright, site, tmp_path) -> Iterator[ScreenSurface]:
     surface = ScreenSurface(box, lambda: opened.display, page, config)
     # A loaded page reaches the display a moment later (Chrome paints, then X shows it): the
     # first run in the image grabbed the screen before it, 2 times in 16.
+    # Until then the display is one flat colour where the page has content, which the surface
+    # refuses (SurfaceError) as the agent's loop then waits and asks again.
     deadline = time.monotonic() + 5
-    while not shows_the_target(surface.screenshot()):
+    while not shows_the_page(surface):
         assert time.monotonic() < deadline, "the page never showed on the display"
         time.sleep(0.1)
     yield surface
@@ -49,6 +51,13 @@ def surface(playwright, site, tmp_path) -> Iterator[ScreenSurface]:
 
 def image(jpeg: bytes) -> Image.Image:
     return Image.open(io.BytesIO(jpeg)).convert("RGB")
+
+
+def shows_the_page(surface: ScreenSurface) -> bool:
+    try:
+        return shows_the_target(surface.screenshot())
+    except SurfaceError:
+        return False
 
 
 def shows_the_target(shot: Screenshot) -> bool:

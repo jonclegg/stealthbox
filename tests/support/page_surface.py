@@ -69,7 +69,14 @@ class PageSurface:
         elif kind == "sleep":
             self._wait(action["ms"])
         elif kind == "click":
-            mouse.click(self.position.x, self.position.y)
+            try:
+                mouse.click(self.position.x, self.position.y)
+            except PlaywrightError:
+                # A click whose press closed its window (a "Close" button in a popup) was
+                # delivered: CDP's click then fails sending the release to a gone page, which the
+                # box's X input never does (a slow CI runner, 22.11.2026).
+                if not self.page.is_closed():
+                    raise
         elif kind == "down":
             mouse.down()
         elif kind == "up":

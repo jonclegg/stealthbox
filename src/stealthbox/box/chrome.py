@@ -128,6 +128,12 @@ def arguments(persona: Persona, platform: str, launch: Launch) -> list[str]:
     # compute pass took 68-100 ms where a Mac takes 0.5 ms, which no GPU is that slow
     # at; on a laptop's HD 520 it takes 4-7 ms (measured).
     result += color_profile + ["--enable-unsafe-webgpu", f"--use-vulkan={vulkan_backend(persona)}"]
+    if software:
+        # Compositing on SwiftShader's Vulkan presents nothing through its X11 swapchain:
+        # the window stayed a flat grey on the display while CDP screenshots rendered the
+        # page, so the agent's screenshots and the live view were blank (macOS persona,
+        # arm64, 22.11.2026). Without VK_KHR_surface Chrome copies each frame to the window.
+        result.append("--disable-vulkan-surface")
     return result + COMMON_ARGUMENTS + (SOFTWARE_GPU_ARGUMENTS if software else [])
 
 
