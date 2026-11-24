@@ -1,4 +1,4 @@
-"""The six Patchright driver fixes still apply to the pinned Patchright."""
+"""The seven Patchright driver fixes still apply to the pinned Patchright."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def test_every_fix_applies_cleanly_to_the_pinned_driver(tmp_path):
     for old, new, count in patchright_fixes.PATCHES:
         unpatched = unpatched.replace(new, old) if patchright_fixes._applied(source, old, new, count) else unpatched
     bundle.write_text(unpatched)
-    assert patchright_fixes.patch(bundle) == len(patchright_fixes.PATCHES) == 6
+    assert patchright_fixes.patch(bundle) == len(patchright_fixes.PATCHES) == 7
     assert patchright_fixes.patched(bundle.read_text())[1] == 0
     assert patchright_fixes.patch(bundle) == 0, "applying again changes nothing"
 
@@ -40,6 +40,14 @@ def test_each_fix_removes_what_a_page_could_notice(tmp_path):
     assert '{ type: "service_worker", exclude: true }' in patched
     assert "setRequestInterception(this._page.needsRequestInterception())" in patched
     assert "chmod(artifactsDir, 0o1733)" in patched
+
+
+def test_a_closed_connection_fails_every_sessions_calls_in_flight():
+    patched, _ = patchright_fixes.patched(patchright_fixes.driver_bundle().read_text())
+    start = patched.index("      _onClose(reason) {\n        this._closed = true;\n        this._transport.onmessage")
+    on_close = patched[start:patched.index("\n      }\n", start)]
+    assert "for (const session of [...this._sessions.values()])" in on_close
+    assert "this.rootSession.dispose();" not in on_close
 
 
 def test_a_changed_driver_is_refused(tmp_path):
@@ -81,9 +89,9 @@ def test_the_fixes_run_as_a_file_with_any_python_that_has_patchright(tmp_path):
     bundle = installed_patchright(tmp_path, patchright_fixes.PATCHRIGHT_VERSION, unpatched_driver())
     finished = run_alone(tmp_path)
     assert finished.returncode == 0, finished.stderr
-    assert "6 of 6 fixes applied" in finished.stderr and patchright_fixes.patched(bundle.read_text())[1] == 0
+    assert "7 of 7 fixes applied" in finished.stderr and patchright_fixes.patched(bundle.read_text())[1] == 0
     again = run_alone(tmp_path)
-    assert again.returncode == 0 and "0 of 6 fixes applied" in again.stderr
+    assert again.returncode == 0 and "0 of 7 fixes applied" in again.stderr
 
 
 def test_the_fixes_refuse_another_patchright_version_and_change_nothing(tmp_path):

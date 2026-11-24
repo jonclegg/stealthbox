@@ -3,7 +3,7 @@
 The browser is the box's main one, with the owner's saved profile (its cookies and
 sign-ins), reached over CDP on this computer. Three rules keep it looking like a person's:
 
-  - Patchright 1.63.0 with Stealthbox's six driver fixes, never stock Playwright or
+  - Patchright 1.63.0 with Stealthbox's seven driver fixes, never stock Playwright or
     Puppeteer (they send Runtime.enable, which sites detect).
   - Mouse and keyboard go to the box's POST /input, which sends them as real X11 events
     and moves as a hand does: a click at a point reaches it from where the pointer is,

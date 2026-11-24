@@ -1,4 +1,4 @@
-"""Six fixes to Patchright 1.63.0's driver. The image applies them at build
+"""Seven fixes to Patchright 1.63.0's driver. The image applies them at build
 (`python -m stealthbox.box.patchright_fixes`); a caller that drives the box's browser with
 its own Patchright runs this file with that Python, from the installed app:
 
@@ -43,6 +43,15 @@ It needs only the standard library and finds the Patchright of the Python runnin
    root, so Chrome could not write there and every download failed. The folder is now
    1733: anyone may create a file in it, only its owner (root) lists it.
 
+7. When the CDP connection closes (the box's control server restarts), the driver failed
+   the calls in flight on its root session only. A call on any other session sent just
+   before the close, such as a browser CDP session's detach, was never answered or failed,
+   and the Python thread that made it waited forever: the pool's worker for a task
+   waiting on the person never connected again, and the box closed the browser they were
+   signing in in (seen 1 run in 20 to 60 of the stack tests, 2026-11-23). Every session
+   now fails its calls in flight when the connection closes, and such a call raises
+   Patchright's Error, which the pool takes for a lost connection.
+
 Anything else that drives Stealthbox with its own Patchright should run it too, so every
 client behaves the same. Running it again changes nothing. It fails if Patchright's code
 no longer matches: the version is pinned in pyproject.toml.
@@ -82,6 +91,12 @@ PATCHES = [
           // Stealthbox: the browser runs as another user and saves downloads here.
           await import_fs27.default.promises.chmod(artifactsDir, 0o1733);
           tempDirectories.push(artifactsDir);""", 1),
+    ("""        this.rootSession.dispose();
+        Promise.resolve().then(() => this.emit(ConnectionEvents.Disconnected));""",
+     """        // Stealthbox: every session fails its calls in flight, not only the root one.
+        for (const session of [...this._sessions.values()])
+          session.dispose();
+        Promise.resolve().then(() => this.emit(ConnectionEvents.Disconnected));""", 1),
 ]
 
 

@@ -58,6 +58,9 @@ class Console:
         if self.records_scripts:
             self.context.add_init_script(RECORD_PROBLEMS)
         self.page: Page = self.context.new_page()
+        # The context's colour scheme reaches a page only through Patchright's default media
+        # emulation, which Stealthbox's driver fixes (applied in CI as in the image) leave out.
+        self.page.emulate_media(color_scheme=color_scheme)
         self.allowed: set[int] = set()
         self.network_may_fail = False
         self.failures: list[str] = []

@@ -37,6 +37,10 @@ jobs:
         run: pip install -e ".[test,box]"
       - name: Install Patchright's Chromium
         run: python -m patchright install --with-deps chromium
+      - name: Apply Stealthbox's Patchright fixes, as the image does
+        # So the browser tests run the driver the product runs (fix 7: a call in flight when
+        # the CDP connection closed waited forever).
+        run: python -m stealthbox.box.patchright_fixes
       - name: Run the browser tests
         run: python -m pytest -m browser tests/browser tests/console tests/stack
 

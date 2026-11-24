@@ -37,6 +37,7 @@ from tests.support.fake_rfb import socket_folder
 
 CHROMIUM_START_SECONDS = 20.0
 CLOSE_SECONDS = 5.0
+RESTART_SOCKETS_SECONDS = 5.0
 _executable: str | None = None
 
 
@@ -117,6 +118,7 @@ class FakeBox:
         nothing listening (a slow restart): every CDP socket through it ends, and the browsers
         stay up."""
         self._call(self.runner.cleanup())
+        self._call(self._sockets_ended())
         time.sleep(down_seconds)
         self._call(self._serve())
 
@@ -129,6 +131,17 @@ class FakeBox:
         shutil.rmtree(self.screens)
 
     # Underneath, on the box's own loop
+
+    async def _sockets_ended(self) -> None:
+        """Until every CDP socket through the old server has ended, as a real control server's
+        do when its process exits: cleanup cancels their handlers, which count the socket
+        gone a moment later. Before, a test saw the old socket counted and took it for the
+        pool's new one (2026-11-23)."""
+        deadline = time.monotonic() + RESTART_SOCKETS_SECONDS
+        while any(browser.connections for browser in self.browsers.values()):
+            if time.monotonic() > deadline:
+                raise AssertionError(f"CDP sockets still open {RESTART_SOCKETS_SECONDS} s after the restart")
+            await asyncio.sleep(0.01)
 
     def _call(self, coroutine):
         return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(60)
