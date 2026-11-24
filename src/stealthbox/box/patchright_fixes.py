@@ -49,7 +49,8 @@ It needs only the standard library and finds the Patchright of the Python runnin
    and the Python thread that made it waited forever: the pool's worker for a task
    waiting on the person never connected again, and the box closed the browser they were
    signing in in (seen 1 run in 20 to 60 of the stack tests, 2026-11-23). Every session
-   now fails its calls in flight when the connection closes.
+   now fails its calls in flight when the connection closes, and such a call raises
+   Patchright's Error, which the pool takes for a lost connection.
 
 Anything else that drives Stealthbox with its own Patchright should run it too, so every
 client behaves the same. Running it again changes nothing. It fails if Patchright's code
