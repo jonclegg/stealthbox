@@ -294,6 +294,13 @@ def connected(stack, task_id: str) -> bool:
     return browser is not None and browser.running and browser.connections >= 1 and browser.unattended is None
 
 
+def connected_and_open(stack, task_id: str, device: dict) -> bool:
+    """Connected, and the pool done connecting: the box counts the socket as Patchright
+    reaches it, the pool calls the browser open a moment later (2026-11-23)."""
+    return connected(stack, task_id) and stack.http(
+        "GET", f"/viewer/{task_id}", headers=device) == (200, {"browser_open": True})
+
+
 def test_a_waiting_tasks_browser_is_connected_again_at_once_after_the_control_server_restarts(make_stack):
     """The box closes a task browser no client is connected to: the person finishing a
     sign-in must not lose it because the control server restarted."""
@@ -303,9 +310,10 @@ def test_a_waiting_tasks_browser_is_connected_again_at_once_after_the_control_se
     stack = make_stack(unattended_seconds=30)
     task = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
     assert task["state"] == "waiting" and connected(stack, task["id"])
+    device = stack.device()
     stack.box.restart()
-    until(lambda: connected(stack, task["id"]), seconds=24, what="the waiting task's browser being connected again")
-    assert stack.http("GET", f"/viewer/{task['id']}", headers=stack.device()) == (200, {"browser_open": True})
+    until(lambda: connected_and_open(stack, task["id"], device), seconds=24,
+          what="the waiting task's browser being connected again")
     answered = stack.client("chat", "Done, carry on", "--task", task["id"], "--wait", "60").json["task"]
     assert answered["result"]["text"] == "Signed in; carried on and finished."
     # Connected again to the same browser, never closed and opened anew.
