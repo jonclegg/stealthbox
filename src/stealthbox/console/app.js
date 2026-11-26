@@ -1,14 +1,13 @@
-// The console: which screen the address asks for.
+// The console: which browser the address asks for.
 //   /console               the open browsers: the newest one large, every one in the strip
 //   /console#<browser id>  that browser large
-//   /console#/settings     settings (a browser id never holds a "/")
+//   /console#/settings     the console with Settings open (a browser id never holds a "/")
+// Settings is a dialog over the console, opened by its button; it has no screen of its own.
 
 import { Browsers } from './browsers.js';
-import { byId } from './dom.js';
 import { Settings } from './settings.js';
 import './viewport.js';
 
-const app = byId('app');
 const settings = new Settings();
 const browsers = new Browsers();
 
@@ -18,18 +17,11 @@ if (location.search) history.replaceState(null, '', `/console${location.hash}`);
 function route(moved) {
   const hash = decodeURIComponent(location.hash.slice(1));
   if (hash === '/settings') {
-    app.dataset.screen = 'settings';
-    byId('settings-link').setAttribute('aria-current', 'page');
-    browsers.hide();
-    byId('settings-screen').hidden = false;
-    document.title = 'Settings · Stealthbox console';
+    history.replaceState(null, '', '/console');
+    browsers.pick(null, false);
     settings.open();
-    if (moved) byId('settings-title').focus();
     return;
   }
-  app.dataset.screen = 'browser';
-  byId('settings-link').removeAttribute('aria-current');
-  byId('settings-screen').hidden = true;
   browsers.pick(hash || null, moved);
 }
 
