@@ -44,6 +44,35 @@ def test_settings_opens_over_the_console_and_closes_three_ways(console, server, 
     open_settings(console)
     page.mouse.click(5, page.viewport_size["height"] - 5)
     expect(dialog).to_be_hidden()
+    # A press that begins in the dialog and ends outside (selecting text) does not close it.
+    open_settings(console)
+    console.tap(dialog.get_by_role("button", name="Change…"))
+    field = page.get_by_label("Current password")
+    field.fill("typed, then dragged over")
+    box = field.bounding_box()
+    page.mouse.move(box["x"] + box["width"] - 10, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(5, page.viewport_size["height"] - 5)
+    page.mouse.up()
+    expect(dialog).to_be_visible()
+    expect(field).to_have_value("typed, then dragged over")
+    # Closed, it keeps nothing half done: shown passwords are hidden again, a question is put away.
+    console.tap(page.get_by_role("button", name="Show"))
+    console.tap(dialog.get_by_role("button", name="Sign out everywhere"))
+    expect(page.locator("#sign-out-all-confirm")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    open_settings(console)
+    expect(page.locator("#sign-out-all-confirm")).to_be_hidden()
+    expect(page.locator("#password-form")).to_be_hidden()
+    console.tap(dialog.get_by_role("button", name="Change…"))
+    expect(field).to_have_value("")
+    expect(page.get_by_label("New password")).to_have_attribute("type", "password")
+    expect(page.get_by_role("button", name="Show")).to_have_attribute("aria-pressed", "false")
+    # It ends above the window's edge, whatever it holds.
+    edges = dialog.bounding_box()
+    assert edges["y"] + edges["height"] <= page.viewport_size["height"]
+    page.keyboard.press("Escape")
     expect(page.locator("#browser-title")).to_have_text("shop.example")
 
 

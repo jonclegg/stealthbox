@@ -15,13 +15,24 @@ export class Settings {
     this.dialog = byId('settings');
     byId('settings-link').addEventListener('click', () => this.open());
     byId('settings-close').addEventListener('click', () => this.dialog.close());
-    // A press outside the dialog lands on the dialog element itself (its backdrop).
+    // A press outside the dialog lands on the dialog element itself (its backdrop). Only a
+    // press that also began there closes it: a drag that selects text in a field and ends
+    // outside is a click on the dialog too, and would throw away what was typed.
+    let pressedOutside = false;
+    this.dialog.addEventListener('pointerdown', (event) => { pressedOutside = event.target === this.dialog; });
     this.dialog.addEventListener('click', (event) => {
-      if (event.target === this.dialog) this.dialog.close();
+      if (event.target === this.dialog && pressedOutside) this.dialog.close();
     });
-    this.dialog.addEventListener('close', () => this.showPasswordForm(false));
+    // Closed, it keeps nothing half done: no open form, no question waiting for a yes.
+    this.dialog.addEventListener('close', () => {
+      this.showPasswordForm(false);
+      this.shutSignOutAll();
+      for (const slot of ['sign-out-all-error', 'copy-error']) byId(slot).replaceChildren();
+    });
+    this.loads = { devices: 0, status: 0 };
+    this.passwordNote = null;
     this.wirePassword();
-    confirmFirst(byId('sign-out-all'), byId('sign-out-all-confirm'), byId('sign-out-all-yes'), byId('sign-out-all-no'),
+    this.shutSignOutAll = confirmFirst(byId('sign-out-all'), byId('sign-out-all-confirm'), byId('sign-out-all-yes'), byId('sign-out-all-no'),
       async () => {
         const answer = await act(byId('sign-out-all-yes'), byId('sign-out-all-error'), 'Signing out…',
                                  () => request('POST', '/v1/devices/sign-out-all'));
@@ -35,7 +46,9 @@ export class Settings {
   open() {
     if (this.dialog.open) return;
     for (const note of ['devices-note', 'copy-note']) byId(note).textContent = '';
-    byId('password-note').textContent = PASSWORD_IS_FOR;
+    // A change that finished after the dialog was closed is said now.
+    byId('password-note').textContent = this.passwordNote ?? PASSWORD_IS_FOR;
+    this.passwordNote = null;
     this.dialog.showModal();
     this.loadDevices();
     this.loadStatus();
@@ -44,11 +57,13 @@ export class Settings {
   async loadDevices() {
     const list = byId('devices');
     list.replaceChildren(element('li', { className: 'hint', text: 'Loading…' }));
+    // An answer to an older asking never replaces a newer one's.
+    const asking = ++this.loads.devices;
     try {
       const { devices } = await request('GET', '/v1/devices');
-      list.replaceChildren(...devices.map((device) => this.device(device)));
+      if (asking === this.loads.devices) list.replaceChildren(...devices.map((device) => this.device(device)));
     } catch (error) {
-      list.replaceChildren(element('li', {}, this.failure(error, () => this.loadDevices())));
+      if (asking === this.loads.devices) list.replaceChildren(element('li', {}, this.failure(error, () => this.loadDevices())));
     }
   }
 
@@ -56,13 +71,15 @@ export class Settings {
   async loadStatus() {
     const slot = byId('settings-error');
     slot.replaceChildren();
+    const asking = ++this.loads.status;
     try {
       const status = await request('GET', '/v1/status');
+      if (asking !== this.loads.status) return;
       byId('key-alert').hidden = status.model_key_set;
       byId('version').textContent = `Stealthbox ${status.version}`;
       this.showShare(status.share_url);
     } catch (error) {
-      slot.replaceChildren(this.failure(error, () => this.loadStatus()));
+      if (asking === this.loads.status) slot.replaceChildren(this.failure(error, () => this.loadStatus()));
     }
   }
 
@@ -125,6 +142,8 @@ export class Settings {
     const recheck = wireNewPassword(fields, (pairValid) => { valid = pairValid; decide(); });
     this.resetPassword = () => {
       form.reset();
+      // Shown passwords are hidden again: the next one must not be typed in plain sight.
+      if (fields.password.type === 'text') fields.show.click();
       byId('password-error').replaceChildren();
       recheck();
     };
@@ -140,9 +159,14 @@ export class Settings {
       const answer = await act(button, byId('password-error'), 'Changing…', () => request('POST', '/v1/password', { body }));
       decide();
       if (answer === undefined) return;
+      const changed = 'Password changed. Every other device is signed out.';
+      announce(changed);
+      if (!this.dialog.open) {
+        this.passwordNote = changed;
+        return;
+      }
       this.showPasswordForm(false);
-      byId('password-note').textContent = 'Password changed. Every other device is signed out.';
-      announce(byId('password-note').textContent);
+      byId('password-note').textContent = changed;
       byId('password-open').focus();
       this.loadDevices();
     });
