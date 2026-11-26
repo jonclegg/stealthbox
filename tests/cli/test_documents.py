@@ -29,9 +29,10 @@ VALUES = {"working", "waiting", "stopped", "done", "failed", "cancelled", "user"
           "installing", "starting", "ready", "stopping", "true", "false", "null",
           "reported", "stuck", "step_cap", "cost_cap", "model", "browser", "interrupted", "error"}
 LAUNCHER_COMMANDS = {"start", "stop", "update"}
-# The box's POST /input: its actions, what they carry, and its answer's cursor.
+# The box's POST /input: its actions, what they carry, and its answer's cursor, origin and zoom.
 INPUT_WORDS = native_input.INPUT_ACTION_TYPES | {name for names in native_input.NUMBERS.values() for name in names} | {
-    "type", "button", "clicks", "delay_ms", "direction", "keys", "points", "text", "cursor"}
+    "type", "button", "clicks", "delay_ms", "direction", "keys", "points", "text", "cursor",
+    "origin", "zoom"}
 
 
 def read(name: str) -> str:
