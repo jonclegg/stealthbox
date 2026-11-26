@@ -1,10 +1,14 @@
-"""The whole product, driven the way a bot drives it (conftest.py says how it is put together)."""
+"""The whole product, driven the way a bot drives it (conftest.py says how it is put together):
+a browser of the bot's own, opened, driven, helped in and closed."""
 
 from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import json
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import aiohttp
@@ -24,223 +28,279 @@ def until(condition, seconds: float = 30, what: str = "the condition") -> None:
         time.sleep(0.1)
 
 
-def housekeeping_ran(stack, task_id: str, times: int = 2) -> None:
-    """Wait until the pool has checked the task's browser `times` more times (every 0.5 s
-    here): a positive sign that a moment has passed in which anything due would have happened."""
-    key = f"s_{task_id}"
+def housekeeping_ran(stack, key: str, times: int = 2) -> None:
+    """Wait until the pool has read the browser's pages `times` more times (every 0.5 s here):
+    a positive sign that a moment has passed in which anything due would have happened."""
     before = stack.box.json_reads.get(key, 0)
     until(lambda: stack.box.json_reads.get(key, 0) >= before + times, what="the pool's housekeeping")
 
 
-def started_working(stack, words: str) -> str:
-    """A task started with `chat` that does not wait; its id once its run has taken a step."""
-    result = stack.client("chat", words, "--wait", "0")
+def help_in(stack, browser: dict, words: str, *arguments: str, wait: str = "60"):
+    """`stealthbox chat --browser`: a help run in the bot's browser."""
+    return stack.client("chat", "--browser", browser["id"], words, *arguments, "--wait", wait)
+
+
+def started_working(stack, browser: dict, words: str) -> str:
+    """A help run that does not wait; its task id once its run has taken a step."""
+    result = help_in(stack, browser, words, wait="0")
     assert result.code == 0, result.out + result.err
     task_id = result.json["task"]["id"]
     until(lambda: steps(stack, task_id) >= 2, what=f"{words!r} taking steps")
     return task_id
 
 
-def test_a_task_finishes_with_an_answer_and_a_saved_file(stack):
-    result = stack.client("chat", f"download {nonce()}", "--wait", "60")
+def box_input(stack, body: dict) -> tuple[int, dict]:
+    request = urllib.request.Request(f"{stack.box.url}/input", method="POST", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            return answer.status, json.load(answer)
+    except urllib.error.HTTPError as error:
+        return error.code, json.load(error)
+
+
+def first_page(stack, key: str) -> dict:
+    with urllib.request.urlopen(f"{stack.box.url}/sessions/{key}/json/list", timeout=10) as listing:
+        return [target for target in json.load(listing) if target["type"] == "page"][0]
+
+
+# A browser of the bot's own
+
+def test_a_bot_opens_a_browser_of_its_own_drives_it_and_closes_it(stack, sites, playwright):
+    browser = stack.open()
+    key = browser["id"]
+    assert browser["cdp"] == f"{stack.box.url}/sessions/{key}" and browser["input"] == f"{stack.box.url}/input"
+    assert stack.box.opened == [(key, {})] and stack.box.open_keys() == [key]
+    driving = playwright.chromium.connect_over_cdp(browser["cdp"])
+    try:
+        page = driving.contexts[0].pages[0]
+        page.goto(sites.base + "/shop/")
+        # The pool reads its front page at each check: the console's list follows the bot.
+        until(lambda: stack.browser(key)["url"] == sites.base + "/shop/", what="the front page being read")
+        listed = stack.client("browsers").json["browsers"]
+        assert [(item["id"], item["held"], item["helping"]) for item in listed] == [(key, False, None)]
+        status, answer = box_input(stack, {"browser": key, "target": first_page(stack, key)["id"],
+                                           "actions": [{"type": "move", "x": 10, "y": 10}]})
+        assert status == 200 and answer["cursor"] == [0, 0]
+    finally:
+        driving.close()
+    closed = stack.client("close", key)
+    assert closed.code == 0 and closed.json == {"ok": True, "browser_id": key, "closed": True}
+    assert stack.box.closed == [key] and stack.client("browsers").json["browsers"] == []
+
+
+def test_the_main_browser_is_stealthboxs_own(stack):
+    for path in ("/json/version", "/json/list"):
+        try:
+            urllib.request.urlopen(f"{stack.box.url}{path}", timeout=10)
+            raise AssertionError(f"{path} answered without the API token")
+        except urllib.error.HTTPError as error:
+            assert error.code == 403 and "open a browser of your own" in json.load(error)["error"]
+
+
+def test_two_bots_never_reach_each_others_pages(stack):
+    """The X input of one bot never goes to another's page: the input names its browser."""
+    mine, theirs = stack.open(), stack.open()
+    their_page = first_page(stack, theirs["id"])["id"]
+    status, refused = box_input(stack, {"browser": mine["id"], "target": their_page, "actions": []})
+    assert status == 404 and f"has no page {their_page}" in refused["error"]
+    assert stack.box.inputs == []
+
+
+def test_at_the_cap_a_bot_is_told_no_and_shown_the_browsers(make_stack):
+    stack = make_stack(task_browsers=2)
+    stack.open()
+    stack.open()
+    refused = stack.client("open")
+    assert refused.code == 1
+    assert refused.json["error"] == "all 2 browsers are in use" and refused.json["next"] == "stealthbox browsers"
+
+
+def test_an_unused_browser_closes_but_one_the_owner_holds_does_not(make_stack):
+    stack = make_stack(browser_idle_seconds=2)
+    idle, held = stack.open(), stack.open()
+    status, _ = stack.http("POST", f"/v1/browsers/{held['id']}/take", {}, headers=stack.device())
+    assert status == 200 and stack.box.browsers[held["id"]].held
+    until(lambda: idle["id"] in stack.box.closed, seconds=15, what="the unused browser closing")
+    housekeeping_ran(stack, held["id"], times=3)
+    assert held["id"] in stack.box.open_keys(), "the owner has it"
+
+
+def test_a_sign_in_made_in_one_browser_is_in_every_browser_opened_after_it(stack):
+    first = stack.open()
+    signed_in = help_in(stack, first, f"sign-in {nonce()}").json["task"]
+    assert signed_in["result"]["text"].startswith("Signed in as amy@example.com."), stack.logs()[-3000:]
+    assert stack.client("close", first["id"]).code == 0      # its cookies go back to the main browser first
+    other = stack.open()
+    who = help_in(stack, other, f"who {nonce()}").json["task"]
+    assert who["result"]["text"].startswith("Signed in as amy@example.com"), who["result"]["text"]
+
+
+# Help runs
+
+def test_a_help_run_finishes_with_an_answer_and_a_saved_file(stack, sites):
+    browser = stack.open()
+    result = help_in(stack, browser, f"download {nonce()}")
     assert result.code == 0, result.err + stack.logs()[-3000:]
     task = result.json["task"]
-    assert task["state"] == "stopped" and task["result"]["outcome"] == "done"
-    assert task["result"]["text"] == "The November report is saved as report.csv."
+    assert task["state"] == "stopped" and task["result"]["outcome"] == "done" and task["browser"] == browser["id"]
+    page = first_page(stack, browser["id"])
+    assert task["result"]["text"] == (f"The November report is saved as report.csv. Your page {page['id']} is open at "
+                                      f"{sites.base}/download/, where Stealthbox left it: carry on in it.")
     assert task["result"]["files"] == ["downloads/report.csv"]
     saved = stack.data.task(task["id"]) / "files" / "downloads" / "report.csv"
     assert saved.read_text().startswith("date,total")
-    assert stack.box.opened == [(f"s_{task['id']}", {})]
-    # It worked while it ran, and was let rest once done: the pool's browser thread says so a moment
-    # after the task's last answer, which a loaded Linux runner shows.
-    awake = stack.box.browsers[f"s_{task['id']}"].awake
+    # It worked while it ran, and was let rest once done.
+    awake = stack.box.browsers[browser["id"]].awake
     until(lambda: awake[-2:] == [True, False], what="the box told to let the browser rest")
-    # What the site it entered showed, for the box's egress table, with the API token.
-    [report] = stack.box.reports
-    assert (report["site"], report["egress"], report["observation"]["title"]) == ("localhost", "direct", "Reports")
-    assert report["observation"]["final_url"].endswith("/download/") and report["observation"]["worked"] is False
+    assert stack.browser(browser["id"])["helping"] is None
 
 
-def test_a_site_on_another_egress_moves_the_tasks_browser_there(stack):
-    stack.box.egress_table["localhost"] = "proxy"
-    task = stack.client("chat", f"download {nonce()}", "--wait", "60").json["task"]
-    assert task["result"]["files"] == ["downloads/report.csv"], stack.logs()[-3000:]
-    key = f"s_{task['id']}"
-    assert stack.box.opened == [(key, {}), (key, {"site": "localhost"})]
-    assert stack.box.browsers[key].egress == "proxy" and stack.box.closed == [key]
-    did = [step["did"] for step in stack.http("GET", f"/v1/tasks/{task['id']}/steps")[1]["steps"]]
-    assert any(line.startswith("[egress direct -> proxy: the test's table puts it on proxy] open ") for line in did)
-    assert stack.box.reports[0]["egress"] == "proxy"
-
-
-def test_a_task_that_needs_the_user_is_answered_from_the_console_and_carries_on(stack):
-    result = stack.client("chat", f"needs-user {nonce()}", "--wait", "60")
+def test_a_task_that_needs_the_owner_waits_while_they_take_the_browser_over_then_carries_on(stack):
+    browser = stack.open()
+    result = help_in(stack, browser, f"needs-user {nonce()}")
     assert result.code == 0, result.err
     task = result.json["task"]
-    assert task["state"] == "waiting" and task["waiting"]["for"] == "user"
-    assert task["waiting"]["url"] == f"{stack.url}/console#{task['id']}"
-    # What the console's "Done, carry on" sends, signed in as a device.
-    status, answered = stack.http("POST", f"/v1/tasks/{task['id']}/messages",
-                                  {"id": "done-carry-on", "text": "Done, carry on"}, headers=stack.device())
-    assert status == 201, answered
-    task = stack.wait_for(task["id"], lambda task: task["state"] == "stopped")
-    assert task["result"]["outcome"] == "done" and task["result"]["text"] == "Signed in; carried on and finished."
-    message = [entry for entry in task["entries"] if entry["kind"] == "message"][-1]
-    question = [entry for entry in task["entries"] if entry["kind"] == "question"][-1]
-    assert message["from"] == "user" and message["answers"] == question["seq"]
+    assert task["state"] == "waiting" and task["waiting"]["for"] == "caller"
+    assert task["waiting"]["url"] == f"{stack.url}/console#{browser['id']}"
+    assert stack.browser(browser["id"])["helping"] == task["id"]
+    device = stack.device()
+    assert stack.http("POST", f"/v1/browsers/{browser['id']}/take", {}, headers=device)[1]["held"] is True
+    page = first_page(stack, browser["id"])["id"]
+    assert box_input(stack, {"browser": browser["id"], "target": page, "actions": []})[0] == 409
+    assert stack.http("POST", f"/v1/browsers/{browser['id']}/give", {}, headers=device)[1]["held"] is False
+    answered = stack.client("chat", "Done, carry on", "--task", task["id"], "--wait", "60").json["task"]
+    assert answered["result"]["text"].startswith("Signed in; carried on and finished."), answered["result"]
+    message = [entry for entry in answered["entries"] if entry["kind"] == "message"][-1]
+    question = [entry for entry in answered["entries"] if entry["kind"] == "question"][-1]
+    assert message["from"] == "caller" and message["answers"] == question["seq"]
 
 
-def test_a_dialog_while_the_task_waits_on_the_user_is_left_for_them(stack):
-    """Between runs the task's browser is the person's: the worker's idle checks must not let
-    the driver dismiss a dialog the page raises."""
-    task = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
+def test_a_dialog_while_the_task_waits_on_the_owner_is_left_for_them(stack):
+    """Between runs the browser is the person's: the worker's idle checks must not let the
+    driver dismiss a dialog the page raises."""
+    browser = stack.open()
+    task = help_in(stack, browser, f"needs-user {nonce()}").json["task"]
     assert task["state"] == "waiting", stack.logs()[-3000:]
-    chrome = f"http://127.0.0.1:{stack.box.browsers[f's_{task['id']}'].port}"
+    chrome = f"http://127.0.0.1:{stack.box.browsers[browser['id']].port}"
     with Person(chrome, "/signin/") as person:
         person.value("setTimeout(() => { window.answer = confirm('Pay $50?'); }, 100); 1")
         until(lambda: "A confirm dialog opened; it is left for the person" in stack.logs(),
-              what="the task's browser seeing the dialog")
+              what="the browser seeing the dialog")
         assert "error" not in person.answer_dialog(accept=False), "the dialog was answered for the person"
         assert person.value("window.answer") is False
 
 
-def test_a_dialog_left_open_while_the_task_waited_is_dismissed_when_it_carries_on(stack):
-    """The agent never says OK to what the page asked the person: "Pay $480?" left open while
-    the task waited is cancelled when the agent takes the browser back, and it is told."""
-    task = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
+def test_a_dialog_left_open_while_the_task_waited_is_never_accepted_unasked(stack):
+    """In the bot's page a dialog open when the agent takes it back may be what the bot is
+    stuck on: it is put to the model, never accepted unasked."""
+    browser = stack.open()
+    task = help_in(stack, browser, f"needs-user {nonce()}").json["task"]
     assert task["state"] == "waiting", stack.logs()[-3000:]
-    chrome = f"http://127.0.0.1:{stack.box.browsers[f's_{task['id']}'].port}"
+    chrome = f"http://127.0.0.1:{stack.box.browsers[browser['id']].port}"
     with Person(chrome, "/signin/") as person:
         person.value("setTimeout(() => { window.answer = confirm('Pay $480?'); }, 100); 1")
         until(lambda: "A confirm dialog opened; it is left for the person" in stack.logs(),
-              what="the task's browser seeing the dialog")
-        status, answered = stack.http("POST", f"/v1/tasks/{task['id']}/messages",
-                                      {"id": "done-carry-on", "text": "Done, carry on"}, headers=stack.device())
-        assert status == 201, answered
-        task = stack.wait_for(task["id"], lambda task: task["state"] == "stopped")
-        assert person.value("window.answer") is False
-    assert "'Pay $480?', was dismissed" in task["result"]["text"], task["result"]["text"]
+              what="the browser seeing the dialog")
+        answered = stack.client("chat", "Done, carry on", "--task", task["id"], "--wait", "60").json["task"]
+        assert answered["result"]["text"].startswith("Signed in; carried on and finished."), stack.logs()[-3000:]
+        assert person.value("window.answer") is False, "answered as the model said, Cancel"
 
 
 def test_a_question_for_the_caller_is_answered_with_chat_task(stack):
-    result = stack.client("chat", f"needs-input {nonce()}", "--wait", "60")
-    task = result.json["task"]
+    browser = stack.open()
+    task = help_in(stack, browser, f"needs-input {nonce()}").json["task"]
     assert task["state"] == "waiting" and task["waiting"] == {**task["waiting"], "for": "caller", "url": None}
     assert task["waiting"]["text"] == "Which size do you want?"
     answered = stack.client("chat", "Large", "--task", task["id"], "--wait", "60")
-    assert answered.code == 0 and answered.json["task"]["result"]["text"] == "Ordered the Large kettle."
+    assert answered.code == 0 and answered.json["task"]["result"]["text"].startswith("Ordered the Large kettle.")
 
 
 def test_what_the_model_remembered_is_there_for_the_next_message(stack):
-    first = stack.client("chat", f"remember {nonce()}", "--wait", "60").json["task"]
-    assert first["result"]["text"] == "Found the price."
+    browser = stack.open()
+    first = help_in(stack, browser, f"remember {nonce()}").json["task"]
+    assert first["result"]["text"].startswith("Found the price.")
     again = stack.client("chat", "What did it cost?", "--task", first["id"], "--wait", "60").json["task"]
-    assert again["result"]["text"] == "Working memory: - The steel kettle costs $25"
+    assert again["result"]["text"].startswith("Working memory: - The steel kettle costs $25")
 
 
-def test_stop_ends_a_run_in_progress(stack):
-    task_id = started_working(stack, f"clock {nonce()}")
+def test_stop_ends_a_run_in_progress_and_the_browser_stays_the_bots(stack):
+    browser = stack.open()
+    task_id = started_working(stack, browser, f"clock {nonce()}")
     stopped = stack.client("stop-task", task_id)
     assert stopped.code == 0, stopped.out
     task = stack.wait_for(task_id, lambda task: task["state"] == "stopped", seconds=10)
-    assert task["result"]["outcome"] == "cancelled" and task["result"]["text"] == "Stopped before it was done."
-    assert f"s_{task_id}" in stack.box.open_keys(), "a stop ends the run, not the task's browser"
+    assert task["result"]["outcome"] == "cancelled" and task["result"]["text"].startswith("Stopped before it was done.")
+    assert browser["id"] in stack.box.open_keys(), "a stop ends the run, not the bot's browser"
 
 
-def test_taking_over_holds_the_agent_and_handing_back_makes_it_look_again(stack):
-    task_id = started_working(stack, f"clock {nonce()}")
-    status, task = stack.http("POST", f"/v1/tasks/{task_id}/pause", {})
-    assert status == 200 and task["paused"]
+def test_taking_the_browser_over_holds_the_agent_and_handing_it_back_makes_it_look_again(stack):
+    browser = stack.open()
+    task_id = started_working(stack, browser, f"clock {nonce()}")
+    device = stack.device()
+    status, taken = stack.http("POST", f"/v1/browsers/{browser['id']}/take", {}, headers=device)
+    assert status == 200 and taken["held"] and stack.task(task_id)["paused"]
     until(lambda: f"Task {task_id}: the user has taken over; holding" in stack.logs(), what="the agent holding")
     held = steps(stack, task_id)
-    housekeeping_ran(stack, task_id)
-    assert steps(stack, task_id) == held, "the agent took steps while the user had the browser"
-    assert stack.task(task_id)["state"] == "working"
-    status, task = stack.http("POST", f"/v1/tasks/{task_id}/resume", {})
-    assert status == 200 and not task["paused"]
+    housekeeping_ran(stack, browser["id"])
+    assert steps(stack, task_id) == held, "the agent took steps while the owner had the browser"
+    status, given = stack.http("POST", f"/v1/browsers/{browser['id']}/give", {}, headers=device)
+    assert status == 200 and not given["held"] and not stack.task(task_id)["paused"]
     task = stack.wait_for(task_id, lambda task: task["state"] == "stopped")
-    assert task["result"]["text"] == "Looked again after the takeover, and finished."
+    assert task["result"]["text"].startswith("Looked again after the takeover, and finished.")
 
 
-def test_two_tasks_work_at_once_in_browsers_of_their_own(stack, tmp_path):
+def test_two_bots_are_helped_at_once_in_browsers_of_their_own_and_one_run_works_in_a_browser(stack, tmp_path):
     flag = tmp_path / "release"
-    first = started_working(stack, f"until {flag} {nonce()}")
-    second = started_working(stack, f"until {flag} {nonce()}")
-    assert sorted(stack.box.open_keys()) == sorted([f"s_{first}", f"s_{second}"])
-    assert stack.task(first)["state"] == stack.task(second)["state"] == "working"
+    one, two = stack.open(), stack.open()
+    first = started_working(stack, one, f"until {flag} {nonce()}")
+    second = started_working(stack, two, f"until {flag} {nonce()}")
+    refused = help_in(stack, one, f"visit {nonce()}", wait="0")
+    assert refused.code == 1 and f"task {first} is already working in browser {one['id']}" in refused.json["error"]
     flag.touch()
     for task_id in (first, second):
-        assert stack.wait_for(task_id, lambda task: task["state"] == "stopped")["result"]["text"] == "Released."
+        text = stack.wait_for(task_id, lambda task: task["state"] == "stopped")["result"]["text"]
+        assert text.startswith("Released.")
 
 
-def test_a_fourth_task_waits_for_a_browser_then_runs(stack, tmp_path):
-    flags = [tmp_path / f"release-{number}" for number in range(3)]
-    holding = [started_working(stack, f"until {flag} {nonce()}") for flag in flags]
-    fourth = stack.client("chat", f"visit {nonce()}", "--wait", "0").json["task"]["id"]
-    until(lambda: stack.http("GET", "/v1/status")[1]["browser"]["waiting"] == 1, what="the fourth task queued")
-    housekeeping_ran(stack, holding[0])
-    assert not stack.started(fourth) and stack.task(fourth)["state"] == "working"
-    assert stack.http("GET", "/v1/status")[1]["browser"]["waiting"] == 1
-    flags[0].touch()   # the first task finishes, so its browser is the one idle
-    task = stack.wait_for(fourth, lambda task: task["state"] == "stopped")
-    assert task["result"]["text"] == "Here is the shop."
-    assert f"s_{holding[0]}" in stack.box.closed and stack.box.most_open == 3
-    for flag in flags[1:]:
-        flag.touch()
-
-
-def test_an_idle_tasks_browser_closes_but_one_waiting_on_the_user_does_not(make_stack):
-    stack = make_stack(idle_seconds=2)
-    idle = stack.client("chat", f"visit {nonce()}", "--wait", "60").json["task"]
-    waiting = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
-    assert idle["state"] == "stopped" and waiting["state"] == "waiting"
-    until(lambda: f"s_{idle['id']}" in stack.box.closed, seconds=10, what="the idle browser closing")
-    housekeeping_ran(stack, waiting["id"], times=3)
-    assert f"s_{waiting['id']}" in stack.box.open_keys(), "a task waiting on the user keeps its browser"
-    again = stack.client("chat", "Where are you?", "--task", idle["id"], "--wait", "60").json["task"]
-    assert again["result"]["text"] == "Told it starts in a new tab."
-    assert any(entry["kind"] == "note" and "starts in a new tab" in entry["text"] for entry in again["entries"])
-
-
-def test_a_sign_in_made_in_one_task_is_there_in_the_next(stack):
-    signed_in = stack.client("chat", f"sign-in {nonce()}", "--wait", "60").json["task"]
-    assert signed_in["result"]["text"] == "Signed in as amy@example.com."
-    other = stack.client("chat", f"who {nonce()}", "--wait", "60").json["task"]
-    assert other["result"]["text"] == "Signed in as amy@example.com"
-    assert len(stack.box.opened) == 2, "each task had a browser of its own"
-
-
-def test_a_restart_ends_the_run_it_cut_off_keeps_an_open_question_and_carries_on(stack):
-    asking = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
-    running = started_working(stack, f"clock {nonce()}")
+def test_a_restart_of_the_api_keeps_the_bots_browsers_ends_the_run_it_cut_off_and_keeps_a_question(stack):
+    asking_in, running_in = stack.open(), stack.open()
+    asking = help_in(stack, asking_in, f"needs-user {nonce()}").json["task"]
+    running = started_working(stack, running_in, f"clock {nonce()}")
     stack.kill_api()
     stack.start_api()
     task = stack.task(running)
     assert task["state"] == "stopped"
     assert (task["result"]["outcome"], task["result"]["why"]) == ("failed", "interrupted")
     assert stack.task(asking["id"])["waiting"]["text"] == asking["waiting"]["text"]
+    until(lambda: {item["id"] for item in stack.client("browsers").json["browsers"]} == {asking_in["id"],
+                                                                                         running_in["id"]},
+          what="the bots' browsers being taken up")
+    assert stack.box.closed == [], "taken up as they are, not opened anew"
     carried = stack.client("chat", "Carry on", "--task", running, "--wait", "60").json["task"]
-    assert carried["result"]["text"] == "Carried on from where it was."
+    assert carried["result"]["text"].startswith("Carried on from where it was.")
     answered = stack.client("chat", "Done, carry on", "--task", asking["id"], "--wait", "60").json["task"]
-    assert answered["result"]["text"] == "Signed in; carried on and finished."
+    assert answered["result"]["text"].startswith("Signed in; carried on and finished.")
 
 
 def test_a_create_repeated_after_a_timeout_runs_the_task_once(stack):
+    browser = stack.open()
     task_id = f"repeat-{nonce()}"
-    body = {"message": f"visit {nonce()}"}
+    body = {"message": f"visit {nonce()}", "browser": browser["id"]}
     assert stack.http("PUT", f"/v1/tasks/{task_id}", body)[0] == 201
     assert stack.http("PUT", f"/v1/tasks/{task_id}", body)[0] == 200
     task = stack.wait_for(task_id, lambda task: task["state"] == "stopped")
     assert [entry["kind"] for entry in task["entries"]] == ["created", "message", "started", "result"]
-    assert [key for key, _ in stack.box.opened] == [f"s_{task_id}"]
 
 
-def test_a_task_carries_on_after_the_control_server_restarts(stack):
-    task = stack.client("chat", f"visit {nonce()}", "--wait", "60").json["task"]
+def test_a_task_carries_on_in_the_same_page_after_the_control_server_restarts(stack, sites):
+    browser = stack.open()
+    help_in(stack, browser, f"visit {nonce()}")
+    task = stack.client("tasks").json["tasks"][0]
     stack.box.restart()
     again = stack.client("chat", "And now?", "--task", task["id"], "--wait", "60").json["task"]
     assert again["result"]["outcome"] == "done", stack.logs()[-3000:]
-    assert again["result"]["text"] == "Not told of a new tab.", "the browser and its tab were still there"
+    assert again["result"]["text"].startswith(f"Starts on {sites.base}/shop/"), "the browser and its page were there"
 
 
 def test_the_smoke_test_visits_each_site_and_screenshots_it(stack):
@@ -253,6 +313,7 @@ def test_the_smoke_test_visits_each_site_and_screenshots_it(stack):
     assert blocked["site"] == "access-denied.check.test" and not blocked["reached"]
     assert blocked["error"] == "a bot check is still up (access_denied)" and Path(blocked["screenshot"]).exists()
     until(lambda: not stack.box.open_keys(), what="the smoke test's browser closing")
+    assert stack.client("browsers").json["browsers"] == [], "it is no bot's browser"
 
 
 def test_status_says_ready_once_the_box_is(make_stack):
@@ -266,19 +327,19 @@ def test_status_says_ready_once_the_box_is(make_stack):
                                                               "memory": 0.0}
 
 
-def test_the_live_view_reaches_the_tasks_screen_on_its_unix_socket(stack):
+def test_the_live_view_reaches_the_browsers_screen_on_its_unix_socket(stack):
     """The box serves each screen on a unix socket; the pool hands its path to the API, which
     bridges the console's WebSocket to it."""
-    task = stack.client("chat", f"download {nonce()}", "--wait", "60").json["task"]
+    browser = stack.open()
     device = stack.device()
-    status, probe = stack.http("GET", f"/viewer/{task['id']}", headers=device)
+    status, probe = stack.http("GET", f"/viewer/{browser['id']}", headers=device)
     assert (status, probe) == (200, {"browser_open": True}), stack.logs()[-3000:]
-    screen = stack.box.browsers[f"s_{task['id']}"].rfb_socket
+    screen = stack.box.browsers[browser["id"]].rfb_socket
     assert screen is not None and Path(screen).is_socket()
 
     async def view() -> tuple[bytes, bytes]:
         async with aiohttp.ClientSession() as http:
-            async with http.ws_connect(f"{stack.url}/viewer/{task['id']}", headers=device,
+            async with http.ws_connect(f"{stack.url}/viewer/{browser['id']}", headers=device,
                                        protocols=("binary",)) as socket:
                 greeting = (await socket.receive(timeout=10)).data
                 await socket.send_bytes(b"hello")
@@ -286,60 +347,3 @@ def test_the_live_view_reaches_the_tasks_screen_on_its_unix_socket(stack):
     # On a thread of its own: Playwright's loop runs on this one.
     with concurrent.futures.ThreadPoolExecutor(1) as thread:
         assert thread.submit(asyncio.run, view()).result(30) == (b"RFB 003.008\n", b"hello")
-
-
-def connected(stack, task_id: str) -> bool:
-    """Whether the pool is connected to the task's browser, so the box keeps it."""
-    browser = stack.box.browsers.get(f"s_{task_id}")
-    return browser is not None and browser.running and browser.connections >= 1 and browser.unattended is None
-
-
-def connected_and_open(stack, task_id: str, device: dict) -> bool:
-    """Connected, and the pool done connecting: the box counts the socket as Patchright
-    reaches it, the pool calls the browser open a moment later (2026-11-23)."""
-    return connected(stack, task_id) and stack.http(
-        "GET", f"/viewer/{task_id}", headers=device) == (200, {"browser_open": True})
-
-
-def test_a_waiting_tasks_browser_is_connected_again_at_once_after_the_control_server_restarts(make_stack):
-    """The box closes a task browser no client is connected to: the person finishing a
-    sign-in must not lose it because the control server restarted."""
-    # Connected again well before the box would close it as unattended: on a slow CI runner the
-    # restart alone took most of 4 s (22.11.2026), and 12 s was missed (23.11.2026), so both
-    # sides have room and the rule stands.
-    stack = make_stack(unattended_seconds=30)
-    task = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
-    assert task["state"] == "waiting" and connected(stack, task["id"])
-    device = stack.device()
-    stack.box.restart()
-    until(lambda: connected_and_open(stack, task["id"], device), seconds=24,
-          what="the waiting task's browser being connected again")
-    answered = stack.client("chat", "Done, carry on", "--task", task["id"], "--wait", "60").json["task"]
-    assert answered["result"]["text"] == "Signed in; carried on and finished."
-    # Connected again to the same browser, never closed and opened anew.
-    assert stack.box.closed == []
-
-
-def test_a_waiting_tasks_browser_is_connected_again_after_a_slow_restart(make_stack):
-    """The first try at connecting again comes while the control server is still down: it is
-    tried again on the next idle round, not given up, or the box closes the browser the person
-    is signing in in (tried once only, a CI runner lost it, 22.11.2026). A slow runner missed
-    15 s by 18 ms (23.11.2026): the times are doubled, the wait still short of the close."""
-    stack = make_stack(unattended_seconds=60)
-    task = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
-    assert task["state"] == "waiting" and connected(stack, task["id"])
-    # Down for longer than an idle round (browser_check_seconds), so a try lands while it is down.
-    stack.box.restart(down_seconds=stack.config.browser_check_seconds + 2)
-    until(lambda: connected(stack, task["id"]), seconds=30, what="the waiting task's browser being connected again")
-    assert stack.box.closed == []
-
-
-def test_a_waiting_tasks_browser_is_connected_again_when_the_api_starts_again(make_stack):
-    stack = make_stack(unattended_seconds=10)
-    task = stack.client("chat", f"needs-user {nonce()}", "--wait", "60").json["task"]
-    stack.kill_api()
-    stack.start_api()
-    until(lambda: connected(stack, task["id"]), seconds=8, what="the waiting task's browser being taken up again")
-    answered = stack.client("chat", "Done, carry on", "--task", task["id"], "--wait", "60").json["task"]
-    assert answered["result"]["text"] == "Signed in; carried on and finished."
-    assert f"s_{task['id']}" not in stack.box.closed

@@ -11,13 +11,15 @@ first message, that play against the local test sites as a model would.
     until <path> <nonce>      wait on the ticking page until the file at <path> exists
     sign-in <nonce>           sign in to the members page (a cookie), reply done
     who <nonce>               read the members page and reply with who is signed in
-    visit <nonce>             open the shop and reply done; a later message says whether it was
-                              told it starts in a new tab
-    help <nonce>              in the caller's own tab (told so, or it fails): click "Show a notice"
+    visit <nonce>             open the shop and reply done; a later message replies with the page
+                              it starts on
+    help <nonce>              in the caller's own page (told so, or it fails): click "Show a notice"
                               where the caller left the page, reply done
-    help-until <path> <nonce> in the caller's own tab: wait until the file at <path> exists
-    help-stuck <nonce>        in the caller's own tab: click "Load more", then keep waiting
+    help-until <path> <nonce> in the caller's own page: wait until the file at <path> exists
+    help-stuck <nonce>        in the caller's own page: click "Load more", then keep waiting
     A bot check ...           the smoke test's own message: says it is done
+
+A JavaScript dialog open in the caller's page when a run starts is answered Cancel.
 
 Each step a script answers can take a moment (`step_seconds`), as a model does, so a test
 can stop or take over a run between steps.
@@ -30,14 +32,14 @@ import threading
 import time
 from pathlib import Path
 
-from stealthbox.agent.loop import IN_CALLERS_TAB
+from stealthbox.agent.loop import IN_CALLERS_PAGE
+from stealthbox.agent.prompt import DIALOG_QUESTION
 from stealthbox.agent.types import ModelAnswer, ModelRequest
 from tests.support.scripted_model import at, hint, reply, url_of
 
 LATEST = ("Caller's latest message: ", "User's latest message: ")
 SPEAKERS = ("caller: ", "user (the person, in the console): ")
 TAKEN_OVER = "The user took over the browser"
-NEW_TAB = "starts in a new tab"
 
 
 def messages(text: str) -> tuple[str, str]:
@@ -62,6 +64,8 @@ class StackModel:
         self.states: dict[str, dict] = {}
 
     def complete(self, request: ModelRequest) -> ModelAnswer:
+        if request.image_jpeg is None and DIALOG_QUESTION in request.text:   # a dialog open in the caller's page
+            return ModelAnswer(content='{"answer": "cancel", "reason": "scripted"}', cost_usd=0.0, reasoning="scripted")
         if request.image_jpeg is None:   # the lessons after a troubled message
             return ModelAnswer(content='{"notes": []}', cost_usd=0.0, reasoning="scripted")
         first, latest = messages(request.text)
@@ -146,11 +150,11 @@ class StackModel:
             if "/shop/" not in url_of(request):
                 return self._open("/shop/")
             return reply("Here is the shop.")
-        return reply("Told it starts in a new tab." if NEW_TAB in request.text else "Not told of a new tab.")
+        return reply(f"Starts on {url_of(request)}")
 
     def help(self, request, state, first, latest):
-        if IN_CALLERS_TAB not in request.text:
-            return reply("I was not told I work in the caller's tab.", "failed")
+        if IN_CALLERS_PAGE not in request.text:
+            return reply("I was not told I work in the caller's page.", "failed")
         if state["phase"] == 0:
             state["phase"] = 1
             return at(hint(request, text="Show a notice"))

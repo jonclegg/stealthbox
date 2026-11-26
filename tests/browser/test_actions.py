@@ -130,17 +130,10 @@ def test_search_clears_bings_one_last_step_with_one_click(harness):
 
 def test_open_loads_the_front_page_then_the_page_asked_for(harness):
     harness.open("/shop/")
-    entered = []
-
-    def enter_site(site, page):
-        entered.append(site)
-        return page, "[way out: direct] "
     job = harness.job({"action": "open", "text": f"{harness.sites.base}/shop/item.html?id=2"}, reply())
-    job.enter_site = enter_site
     before = len(harness.sites.requests)
     work(job)
-    assert entered == ["localhost"]
-    assert harness.did()[0] == f"[way out: direct] open {harness.sites.base}/shop/item.html?id=2 -> " \
+    assert harness.did()[0] == f"open {harness.sites.base}/shop/item.html?id=2 -> " \
                                f"{harness.sites.base}/shop/item.html?id=2"
     loaded = [path for path in harness.sites.requests[before:] if path in ("/", "/shop/item.html")]
     assert loaded == ["/", "/shop/item.html"]
