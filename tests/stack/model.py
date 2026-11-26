@@ -3,11 +3,11 @@ first message, that play against the local test sites as a model would.
 
     download <nonce>          open the reports page, download the report, reply done
     needs-user <nonce>        open the sign-in page, ask the user; "Done..." then finishes, quoting
-                              any dialog it was told was dismissed
+                              any dialog it was told was dismissed; "Not yet..." asks the user again
     needs-input <nonce>       ask the caller which size; the answer finishes it
     remember <nonce>          remember a price; a later message replies with its working memory
-    clock <nonce>             wait on a page whose clock ticks, until stopped; after a takeover it
-                              looks again and finishes; a later message finishes at once
+    clock <nonce>             wait on a page whose clock ticks, until stopped; after the owner had
+                              the browser it looks again and finishes; a later message finishes at once
     until <path> <nonce>      wait on the ticking page until the file at <path> exists
     sign-in <nonce>           sign in to the members page (a cookie), reply done
     who <nonce>               read the members page and reply with who is signed in
@@ -22,7 +22,7 @@ first message, that play against the local test sites as a model would.
 A JavaScript dialog open in the caller's page when a run starts is answered Cancel.
 
 Each step a script answers can take a moment (`step_seconds`), as a model does, so a test
-can stop or take over a run between steps.
+can stop a run, or hand its browser over, between steps.
 """
 
 from __future__ import annotations
@@ -94,6 +94,8 @@ class StackModel:
         if latest.startswith("Done"):
             dismissed = [line for line in request.text.split("\n") if "was dismissed" in line]
             return reply("Signed in; carried on and finished." + "".join(f" Told: {line}" for line in dismissed))
+        if latest.startswith("Not yet"):
+            return reply("Please finish signing in to the shop in the console.", "needs_user")
         if "/signin/" not in url_of(request):
             return self._open("/signin/")
         return reply("Please sign in to the shop in the console, then press Done, carry on.", "needs_user")
@@ -117,7 +119,7 @@ class StackModel:
         if "/clock/" not in url_of(request):
             return self._open("/clock/")
         if TAKEN_OVER in request.text:
-            return reply("Looked again after the takeover, and finished.")
+            return reply("Looked again after the owner had the browser, and finished.")
         self._tick()
         return {"action": "wait", "reason": "still working"}
 

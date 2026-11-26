@@ -118,11 +118,10 @@ def test_at_the_cap_a_bot_is_told_to_close_one_of_its_own_or_wait(make_stack):
     assert refused.json["next"] == "stealthbox close <your browser's id>"
 
 
-def test_an_unused_browser_closes_but_one_the_owner_holds_does_not(make_stack):
+def test_an_unused_browser_closes_but_one_the_owner_has_does_not(make_stack):
     stack = make_stack(browser_idle_seconds=2)
     idle, held = stack.open(), stack.open()
-    status, _ = stack.http("POST", f"/v1/browsers/{held['id']}/take", {}, headers=stack.device())
-    assert status == 200 and stack.box.browsers[held["id"]].held
+    assert stack.client("hand-over", held["id"]).code == 0 and stack.box.browsers[held["id"]].held
     until(lambda: idle["id"] in stack.box.closed, seconds=15, what="the unused browser closing")
     housekeeping_ran(stack, held["id"], times=3)
     assert held["id"] in stack.box.open_keys(), "the owner has it"
@@ -158,24 +157,64 @@ def test_a_help_run_finishes_with_an_answer_and_a_saved_file(stack, sites):
     assert stack.browser(browser["id"])["helping"] is None
 
 
-def test_a_task_that_needs_the_owner_waits_while_they_take_the_browser_over_then_carries_on(stack):
+def test_a_task_that_needs_the_owner_hands_the_browser_over_and_its_answer_takes_it_back(stack):
+    """The bot runs no hand-over or take-back: asking hands the browser over, and "done, carry
+    on" takes it back before the run goes on. A second question hands it over again."""
     browser = stack.open()
     result = help_in(stack, browser, f"needs-user {nonce()}")
     assert result.code == 0, result.err
     task = result.json["task"]
     assert task["state"] == "waiting" and task["waiting"]["for"] == "caller"
     assert task["waiting"]["url"] == f"{stack.url}/console#{browser['id']}"
-    assert stack.browser(browser["id"])["helping"] == task["id"]
-    device = stack.device()
-    assert stack.http("POST", f"/v1/browsers/{browser['id']}/take", {}, headers=device)[1]["held"] is True
+    assert "which is handed over to them already" in result.json["next"]
+    view = stack.browser(browser["id"])
+    assert view["helping"] == task["id"] and view["held"] is True and stack.box.browsers[browser["id"]].held
     page = first_page(stack, browser["id"])["id"]
-    assert box_input(stack, {"browser": browser["id"], "target": page, "actions": []})[0] == 409
-    assert stack.http("POST", f"/v1/browsers/{browser['id']}/give", {}, headers=device)[1]["held"] is False
+    status, refused = box_input(stack, {"browser": browser["id"], "target": page, "actions": []})
+    assert status == 409 and f"stealthbox take-back {browser['id']}" in refused["error"]
+    # The owner cannot change who has it: the console has no such route.
+    device = stack.device()
+    assert stack.http("POST", f"/v1/browsers/{browser['id']}/take-back", {}, headers=device)[0] == 403
+    assert stack.http("POST", f"/v1/browsers/{browser['id']}/give", {}, headers=device)[0] == 404
+    again = stack.client("chat", "Not yet, carry on", "--task", task["id"], "--wait", "60").json["task"]
+    assert again["state"] == "waiting" and again["waiting"]["text"].startswith("Please finish signing in")
+    assert stack.browser(browser["id"])["held"] is True and stack.box.browsers[browser["id"]].held
     answered = stack.client("chat", "Done, carry on", "--task", task["id"], "--wait", "60").json["task"]
     assert answered["result"]["text"].startswith("Signed in; carried on and finished."), answered["result"]
     message = [entry for entry in answered["entries"] if entry["kind"] == "message"][-1]
     question = [entry for entry in answered["entries"] if entry["kind"] == "question"][-1]
     assert message["from"] == "caller" and message["answers"] == question["seq"]
+    assert not answered["paused"] and not any(entry["kind"] == "paused" for entry in answered["entries"])
+    assert stack.browser(browser["id"])["held"] is False and not stack.box.browsers[browser["id"]].held
+    assert box_input(stack, {"browser": browser["id"], "target": page, "actions": []})[0] == 200
+
+
+def test_stopping_a_task_that_waits_on_the_owner_gives_the_browser_back_to_the_bot(stack):
+    browser = stack.open()
+    task = help_in(stack, browser, f"needs-user {nonce()}").json["task"]
+    assert task["state"] == "waiting" and stack.browser(browser["id"])["held"] is True
+    assert stack.client("stop-task", task["id"]).code == 0
+    assert stack.browser(browser["id"])["held"] is False and not stack.box.browsers[browser["id"]].held
+    page = first_page(stack, browser["id"])["id"]
+    assert box_input(stack, {"browser": browser["id"], "target": page, "actions": []})[0] == 200
+
+
+def test_a_bot_hands_its_browser_over_itself_and_takes_it_back(stack):
+    """What a bot does when it meets a sign-in while it drives: no task, two commands."""
+    browser = stack.open()
+    page = first_page(stack, browser["id"])["id"]
+    handed_over = stack.client("hand-over", browser["id"])
+    assert handed_over.code == 0, handed_over.out + handed_over.err
+    assert handed_over.json["console_url"] == f"{stack.url}/console#{browser['id']}"
+    assert handed_over.json["browser"]["held"] is True and stack.box.browsers[browser["id"]].held
+    assert f"stealthbox take-back {browser['id']}" in handed_over.json["next"]
+    assert stack.client("hand-over", browser["id"]).json["browser"]["held"] is True, "handed over already: the same"
+    assert box_input(stack, {"browser": browser["id"], "target": page, "actions": []})[0] == 409
+    taken_back = stack.client("take-back", browser["id"])
+    assert taken_back.code == 0 and taken_back.json["browser"]["held"] is False
+    assert not stack.box.browsers[browser["id"]].held
+    assert stack.client("take-back", browser["id"]).json["browser"]["held"] is False, "not handed over: the same"
+    assert box_input(stack, {"browser": browser["id"], "target": page, "actions": []})[0] == 200
 
 
 def test_a_dialog_while_the_task_waits_on_the_owner_is_left_for_them(stack):
@@ -236,20 +275,22 @@ def test_stop_ends_a_run_in_progress_and_the_browser_stays_the_bots(stack):
     assert browser["id"] in stack.box.open_keys(), "a stop ends the run, not the bot's browser"
 
 
-def test_taking_the_browser_over_holds_the_agent_and_handing_it_back_makes_it_look_again(stack):
+def test_handing_the_browser_over_holds_the_agent_and_taking_it_back_makes_it_look_again(stack):
     browser = stack.open()
     task_id = started_working(stack, browser, f"clock {nonce()}")
-    device = stack.device()
-    status, taken = stack.http("POST", f"/v1/browsers/{browser['id']}/take", {}, headers=device)
-    assert status == 200 and taken["held"] and stack.task(task_id)["paused"]
+    handed_over = stack.client("hand-over", browser["id"])
+    assert handed_over.code == 0 and handed_over.json["browser"]["held"] and stack.task(task_id)["paused"]
     until(lambda: f"Task {task_id}: the user has taken over; holding" in stack.logs(), what="the agent holding")
     held = steps(stack, task_id)
     housekeeping_ran(stack, browser["id"])
     assert steps(stack, task_id) == held, "the agent took steps while the owner had the browser"
-    status, given = stack.http("POST", f"/v1/browsers/{browser['id']}/give", {}, headers=device)
-    assert status == 200 and not given["held"] and not stack.task(task_id)["paused"]
+    waiting = stack.client("task", task_id).json["next"]
+    assert f"run `stealthbox take-back {browser['id']}`" in waiting
+    taken_back = stack.client("take-back", browser["id"])
+    assert taken_back.code == 0 and not taken_back.json["browser"]["held"] and not stack.task(task_id)["paused"]
+    assert f"task {task_id} is in it" in taken_back.json["next"]
     task = stack.wait_for(task_id, lambda task: task["state"] == "stopped")
-    assert task["result"]["text"].startswith("Looked again after the takeover, and finished.")
+    assert task["result"]["text"].startswith("Looked again after the owner had the browser, and finished.")
 
 
 def test_two_bots_are_helped_at_once_in_browsers_of_their_own_and_one_run_works_in_a_browser(stack, tmp_path):
@@ -279,10 +320,13 @@ def test_a_restart_of_the_api_keeps_the_bots_browsers_ends_the_run_it_cut_off_an
                                                                                          running_in["id"]},
           what="the bots' browsers being taken up")
     assert stack.box.closed == [], "taken up as they are, not opened anew"
+    # The box kept the question's hand-over and the log the question: the answer still takes the browser back.
+    assert stack.browser(asking_in["id"])["held"] is True and stack.browser(running_in["id"])["held"] is False
     carried = stack.client("chat", "Carry on", "--task", running, "--wait", "60").json["task"]
     assert carried["result"]["text"].startswith("Carried on from where it was.")
     answered = stack.client("chat", "Done, carry on", "--task", asking["id"], "--wait", "60").json["task"]
     assert answered["result"]["text"].startswith("Signed in; carried on and finished.")
+    assert stack.browser(asking_in["id"])["held"] is False and not stack.box.browsers[asking_in["id"]].held
 
 
 def test_a_create_repeated_after_a_timeout_runs_the_task_once(stack):
