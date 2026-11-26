@@ -1,6 +1,6 @@
-"""The live browser: what it says when there is no picture, pointer positions under scaling
-and pinch zoom, the phone's keyboard, and paste. The screen is the fake RFB server, not a
-real browser."""
+"""The live browser: what it says when there is no picture, a dropped view coming back,
+pointer positions under scaling and pinch zoom, the phone's keyboard, and paste. The screen
+is the fake RFB server, not a real browser."""
 
 from __future__ import annotations
 
@@ -16,10 +16,12 @@ from tests.support.fake_rfb import socket_folder
 pytestmark = pytest.mark.browser
 
 
-def working_task(server, task_id="task-live"):
-    server.create(task_id, "Find a coffee maker under $50")
-    server.started(task_id)
-    server.step(task_id, 'click (45,355) "Under $50"', "48 results", "Only makers under $50.", shot=jpeg((200, 60, 60)))
+def a_browser(server, held: bool = False) -> str:
+    browser = server.open_browser("https://shop.example/coffee", "Coffee makers")
+    server.shot(browser, jpeg((200, 60, 60), (640, 400)))
+    if held:
+        server.pool.take(browser)
+    return browser
 
 
 def a_closed_socket() -> str:
@@ -30,53 +32,47 @@ def a_closed_socket() -> str:
     return str(folder / "screen")
 
 
-def test_no_browser_says_so_and_shows_the_last_screenshot(console, server, screen):
-    console.allow(503)
-    working_task(server)
-    server.pool.viewer_socket = None
-    page = console.sign_in("task-live")
+def test_no_screen_says_so_and_shows_the_last_screenshot(console, server, screen):
+    console.allow(502)
+    browser = a_browser(server)
+    server.pool.screen_socket = a_closed_socket()
+    page = console.sign_in(browser)
     message = page.locator("#view-message")
-    expect(message).to_contain_text("No browser can be opened for this task right now. Showing the last screenshot.")
+    expect(message).to_contain_text("The browser's screen did not answer. Showing the last screenshot.")
     expect(page.locator("#view")).to_have_attribute("data-mode", "failed")
     expect(page.locator("#view-tag")).to_have_text("Not live")
     poster = page.locator("#view-poster")
     expect(poster).to_be_visible()
-    expect(poster).to_have_attribute("src", "/v1/tasks/task-live/shots/00001.jpg")
-    assert poster.evaluate("image => image.complete && image.naturalWidth") == 1280
+    expect(poster).to_have_attribute("src", f"/v1/browsers/{browser}/shot")
+    page.wait_for_function("document.getElementById('view-poster').naturalWidth === 640")
+    console.assert_fits()
 
-    server.pool.viewer_socket = screen.path
+    server.pool.screen_socket = screen.path
     console.tap(message.get_by_role("button", name="Try again"))
     expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    expect(page.locator("#view-tag")).to_have_text("Live")
     expect(poster).to_be_hidden()
-
-
-def test_a_screen_that_does_not_answer_says_so(console, server):
-    console.allow(502)
-    working_task(server)
-    server.pool.viewer_socket = a_closed_socket()
-    page = console.sign_in("task-live")
-    expect(page.locator("#view-message")).to_contain_text(
-        "The browser's screen did not answer. Showing the last screenshot.")
-    expect(page.get_by_role("button", name="Try again")).to_be_visible()
-    console.assert_fits()
+    expect(message).to_be_hidden()
 
 
 def test_a_dropped_view_comes_back_by_itself(console, server, screen):
-    working_task(server)
-    page = console.sign_in("task-live")
+    browser = a_browser(server)
+    page = console.sign_in(browser)
     expect(page.locator("#view")).to_have_attribute("data-mode", "live")
     before = screen.connections
-    # The screen goes away under the view: the bridge closes, and the console connects again.
-    server.restart()
+    # Stealthbox restarts under the view: the bridge closes, and the console connects again
+    # to the same browser (the box kept it).
     console.lose_network()
+    server.restart()
+    server.pool.add_browser("https://shop.example/coffee", "Coffee makers", key=browser)
     expect(page.locator("#view")).to_have_attribute("data-mode", "live", timeout=15000)
     assert screen.connections > before
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
 
 
 def test_pinch_zoom_and_scaling_keep_pointer_positions(console, server, screen):
-    working_task(server)
-    server.store.pause("task-live")
-    page = console.sign_in("task-live")
+    browser = a_browser(server, held=True)
+    page = console.sign_in(browser)
     canvas = page.locator("#view canvas")
     expect(page.locator("#view-tag")).to_have_text("You have control")
     box = canvas.bounding_box()
@@ -103,9 +99,10 @@ def test_pinch_zoom_and_scaling_keep_pointer_positions(console, server, screen):
 
 @pytest.mark.parametrize("size", ["phone"])
 def test_the_view_stays_in_sight_with_the_phone_keyboard_up(console, server, screen):
-    working_task(server)
-    server.store.pause("task-live")
-    page = console.sign_in("task-live")
+    server.open_browser("https://bank.example/", "Bank")
+    browser = a_browser(server, held=True)
+    page = console.sign_in(browser)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
     page.get_by_role("button", name="Keyboard").tap()
     expect(page.locator("#view-keys")).to_be_focused()
     expect(page.get_by_role("button", name="Keyboard")).to_have_attribute("aria-pressed", "true")
@@ -114,35 +111,39 @@ def test_the_view_stays_in_sight_with_the_phone_keyboard_up(console, server, scr
     page.wait_for_function("document.getElementById('view').getBoundingClientRect().bottom <= 420")
     view = page.locator("#view").bounding_box()
     assert view["y"] >= 0 and view["y"] + view["height"] <= 420 and view["height"] >= 200, view
-    expect(page.locator("#task-message")).to_be_hidden()
-    expect(page.locator("#banner")).to_be_hidden()
+    # The screen gets the room: the heading and the strip step aside while typing.
+    expect(page.locator("#browser-title")).to_be_hidden()
+    expect(page.locator("#strip")).to_be_hidden()
+    expect(page.get_by_role("button", name="Paste")).to_be_in_viewport()
     page.keyboard.type("ok")
     page.keyboard.press("Enter")
     screen.wait_for(lambda: "ok" in screen.typed() and (True, 0xff0d) in screen.keys())
     console.assert_fits()
+    page.get_by_role("button", name="Keyboard").tap()
+    expect(page.locator("#view-keys")).not_to_be_focused()
+    expect(page.locator("#browser-title")).to_be_visible()
+    expect(page.locator("#strip")).to_be_visible()
 
 
 @pytest.mark.parametrize("size", ["phone"])
-def test_a_wide_font_keeps_the_view_buttons_on_one_row_with_the_tag(console, server, screen):
+def test_a_wide_font_keeps_keyboard_and_paste_on_one_row(console, server, screen):
     """With the keyboard up every pixel counts: a font wider than the Mac's (Linux's) must not push Paste onto a row
-    of its own, which took 52 px from the view."""
-    working_task(server)
-    server.store.pause("task-live")
-    page = console.sign_in("task-live")
+    of its own, which takes 52 px from the view."""
+    browser = a_browser(server, held=True)
+    page = console.sign_in(browser)
     expect(page.locator("#view-tag")).to_have_text("You have control")
-    page.locator("#view-tag").evaluate("tag => { tag.textContent = 'You have control of the browser, all of it'; }")
-    tag = page.locator("#view-tag").bounding_box()
+    page.add_style_tag(content=".keys-bar .button { letter-spacing: 6px; font-size: 18px; }")
     keyboard = page.locator("#keyboard-button").bounding_box()
     paste = page.locator("#paste-button").bounding_box()
     assert keyboard["y"] == paste["y"], (keyboard, paste)
-    assert keyboard["y"] < tag["y"] + tag["height"] and tag["y"] < keyboard["y"] + keyboard["height"], (tag, keyboard)
+    assert keyboard["x"] >= 0 and paste["x"] + paste["width"] <= 375, (keyboard, paste)
+    console.assert_fits()
 
 
 @pytest.mark.parametrize("size", ["desktop"])
 def test_ctrl_v_on_the_view_pastes_what_this_computer_copied(console, server, screen):
-    working_task(server)
-    server.store.pause("task-live")
-    page = console.sign_in("task-live")
+    browser = a_browser(server, held=True)
+    page = console.sign_in(browser)
     expect(page.locator("#view-tag")).to_have_text("You have control")
     page.locator("#view canvas").click()
     console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
@@ -164,9 +165,12 @@ def test_ctrl_v_on_the_view_pastes_what_this_computer_copied(console, server, sc
 
 
 def test_a_clipboard_the_browser_will_not_read_is_explained(console, server, screen):
-    working_task(server)
-    server.store.pause("task-live")
-    page = console.sign_in("task-live")
+    browser = a_browser(server, held=True)
+    page = console.sign_in(browser)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
     console.tap(page.get_by_role("button", name="Paste"))
-    expect(page.locator("#view-error")).to_contain_text("This browser did not let the console read the clipboard.")
+    error = page.locator("#view-error")
+    expect(error).to_contain_text("This browser did not let the console read the clipboard.")
+    expect(error).to_contain_text("Tap Keyboard, then paste there." if console.phone
+                                  else "Click the browser, then press Ctrl+V (⌘V on a Mac).")
     assert screen.clipboard() == []

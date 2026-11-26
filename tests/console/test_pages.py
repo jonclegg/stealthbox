@@ -11,6 +11,7 @@ from stealthbox.api.auth import GUESSABLE, strength
 from stealthbox.api.links import KEY, PASSWORD
 from stealthbox.api.pages import CONSOLE
 from stealthbox.config import Config
+from tests.support.console_server import PASSWORD as CONSOLE_PASSWORD
 
 pytestmark = pytest.mark.browser
 
@@ -18,16 +19,21 @@ SAMPLES = ["", "short", "abcdefghij", "aaaaaaaaaaaa", "MyPassword123", "stealthb
            "sunshinee", "Summer2024!", "correct horse battery staple", "Tr0ub4dor&3xyz", "ñandú-über-straße"]
 
 
-def test_a_wrong_password_says_how_many_tries_are_left_and_keeps_the_task(console, server):
+def test_a_wrong_password_says_how_many_tries_are_left_and_keeps_the_browser(console, server):
     console.allow(401)
+    browser = server.open_browser("https://shop.example/", "Shop")
     page = console.page
-    page.goto("/console#task-mine")
+    page.goto(f"/console#{browser}")
     page.get_by_label("Console password").fill("not it")
     page.get_by_role("button", name="Sign in").click()
     expect(page.get_by_role("alert")).to_have_text("Wrong password. 4 tries left, then sign-in locks for 15 minutes.")
-    expect(page.locator("#task")).to_have_value("task-mine")
+    expect(page.locator("#task")).to_have_value(browser)
     expect(page.locator("#signed-out")).to_be_hidden()
     console.assert_fits()
+    page.get_by_label("Console password").fill(CONSOLE_PASSWORD)
+    page.get_by_role("button", name="Sign in").click()
+    expect(page).to_have_url(re.compile(f"/console#{browser}$"))
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
 
 
 def test_locked_out_says_for_how_long(console, server):
@@ -89,8 +95,7 @@ def test_the_key_page_says_it_is_checking_then_that_it_is_saved(console, server)
     button.click()
     expect(page.get_by_role("heading", name="Saved")).to_be_visible()
     expect(page.locator("body")).to_contain_text("OpenRouter accepted the key.")
-    expect(page.locator(".next-step")).to_have_text(
-        "You can close this tab. If a task is waiting on you, go back to the console and press “Done, carry on”.")
+    expect(page.locator(".next-step")).to_contain_text("You can close this tab.")
     expect(page.locator("body")).not_to_contain_text("only you can read")
     assert page.evaluate("JSON.parse(sessionStorage.getItem('seen'))", isolated_context=False) == ["Checking the key…", True]
     assert server.data.model_key.read_text() == "sk-or-v1-new\n"

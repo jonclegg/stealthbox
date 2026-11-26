@@ -38,9 +38,9 @@ addEventListener('unhandledrejection', (event) => window.__problems.push('unhand
 
 ELSEWHERE = "console.test"
 
-# A long poll or a steps request the console itself abandoned (it opened another task, or
-# the page navigated): not a failure.
-ABANDONED = re.compile(r"(wait=\d+|/steps\?after=\d+)$")
+# A long poll or a screenshot the console itself abandoned (it showed another browser, or the
+# page navigated): not a failure.
+ABANDONED = re.compile(r"(wait=\d+|/shot(\?at=\d+)?)$")
 
 
 class Console:
@@ -93,33 +93,28 @@ class Console:
     def phone(self) -> bool:
         return self.size == "phone"
 
-    def sign_in(self, task: str | None = None, password: str = PASSWORD) -> Page:
+    def sign_in(self, browser: str | None = None, password: str = PASSWORD) -> Page:
+        """Open the console (at `browser`, when given) and sign in."""
         page = self.page
-        page.goto(f"/console#{task}" if task else "/console")
+        page.goto(f"/console#{browser}" if browser else "/console")
         expect(page.get_by_role("heading", name="Sign in to the console")).to_be_visible()
         page.get_by_label("Console password").fill(password)
         page.get_by_role("button", name="Sign in").click()
-        self.wait_until_loaded(task)
+        self.wait_until_loaded()
         return page
 
-    def wait_until_loaded(self, task: str | None = None) -> None:
-        """The console has its script and its first answers."""
-        expect(self.page.locator("#list-empty")).not_to_have_text("Loading…")
-        if task:
-            expect(self.page.locator("#task-title")).not_to_have_text("Loading…")
+    def wait_until_loaded(self) -> None:
+        """The console has its script and its first answer: a browser, or the empty screen."""
+        expect(self.page.locator("#browser-screen:not([hidden]), #empty-screen:not([hidden])")).to_have_count(1)
 
-    def open_task(self, task_id: str) -> None:
-        self.page.evaluate(f"location.hash = {task_id!r}", isolated_context=False)
-        expect(self.page.locator("#task-screen")).to_be_visible()
+    def pick(self, browser: str) -> None:
+        """Show `browser` large, as the address does."""
+        self.page.evaluate(f"location.hash = {browser!r}", isolated_context=False)
+        expect(self.preview(browser)).to_have_attribute("aria-current", "page")
 
-    def show_conversation(self) -> None:
-        """On a phone the conversation is a tab away; on a desktop it is beside the browser."""
-        if self.phone:
-            self.page.get_by_role("tab", name="Conversation").click()
-
-    def show_browser(self) -> None:
-        if self.phone:
-            self.page.get_by_role("tab", name="Browser").click()
+    def preview(self, browser: str):
+        """The browser's preview in the strip."""
+        return self.page.locator(f'#strip .preview[href="#{browser}"]')
 
     def tap(self, locator) -> None:
         """A tap on a phone, a click on a desktop."""
@@ -136,13 +131,14 @@ class Console:
         return recorded + self.failures
 
     def assert_fits(self) -> None:
-        """Nothing is wider than the screen: no sideways scrolling, of the page or any part of it."""
+        """Nothing is wider than the screen: no sideways scrolling, of the page or any part of it
+        but the strip of previews, which is made to scroll sideways."""
         wide = self.page.evaluate("""() => {
             const root = document.documentElement;
             const out = [];
             if (root.scrollWidth > root.clientWidth) out.push(`page ${root.scrollWidth} > ${root.clientWidth}`);
             for (const node of document.querySelectorAll('body *')) {
-              if (!node.getClientRects().length) continue;
+              if (!node.getClientRects().length || node.closest('#strip')) continue;
               const style = getComputedStyle(node);
               if (['auto', 'scroll'].includes(style.overflowX) && node.scrollWidth > node.clientWidth + 1) {
                 out.push(`${node.id || node.className} ${node.scrollWidth} > ${node.clientWidth}`);

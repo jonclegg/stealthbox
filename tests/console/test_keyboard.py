@@ -1,5 +1,5 @@
-"""The main flow with the keyboard alone: sign in, start a task, open one that needs you,
-press Done, take over and type into the browser, hand back."""
+"""The main flow with the keyboard alone: sign in, Tab to a preview and pick it with Enter,
+take over and type into the browser, leave the view with F6, hand back."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import re
 import pytest
 from patchright.sync_api import expect
 
-from stealthbox.tasks.log import USER
 from tests.support.console_server import PASSWORD
 
 pytestmark = pytest.mark.browser
@@ -24,42 +23,31 @@ def tab_to(page, locator, most=60, key="Tab"):
 
 
 def test_the_main_flow_works_with_the_keyboard_alone(console, server, screen):
-    server.create("task-needs", "Download my bills")
-    server.started("task-needs")
-    server.ask("task-needs", USER, "Sign in, then press Done, carry on.")
+    shop = server.open_browser("https://shop.example/", "Shop", opened=1_700_000_000)
+    server.open_browser("https://bank.example/", "Bank", opened=1_700_000_100)
     page = console.page
     page.goto("/console")
     expect(page.get_by_label("Console password")).to_be_focused()
     page.keyboard.type(PASSWORD)
     page.keyboard.press("Enter")
     console.wait_until_loaded()
+    expect(page.locator("#browser-title")).to_have_text("bank.example")
 
-    start = page.get_by_label("Ask Stealthbox to do something")
-    tab_to(page, start)
-    page.keyboard.type("Check my order status")
+    tab_to(page, console.preview(shop))
     page.keyboard.press("Enter")
-    expect(page).to_have_url(re.compile(r"#task-[a-z0-9]+$"))
-    expect(page.locator("#task-message")).to_have_text("Check my order status")
-    expect(page.locator("#task-title")).to_be_focused()
-    new_task = page.url.split("#")[1]
-
-    if console.phone:
-        tab_to(page, page.locator("#task-screen .back"))
-        page.keyboard.press("Enter")
-    row = page.locator('.row[href="#task-needs"]')
-    tab_to(page, row)
-    page.keyboard.press("Enter")
-    expect(page.locator("#task-state")).to_have_text("Needs you")
-    tab_to(page, page.get_by_role("button", name="Done, carry on"))
-    page.keyboard.press("Enter")
-    expect(page.locator("#task-state")).to_have_text("Working")
-
-    server.started("task-needs")
-    take_over = page.get_by_role("button", name="Take over")
-    tab_to(page, take_over)
-    page.keyboard.press("Enter")
-    expect(page.locator("#task-state")).to_have_text("Paused")
+    expect(page).to_have_url(re.compile(f"#{shop}$"))
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
+    expect(page.locator("#browser-title")).to_be_focused()
     expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    # Watching, the view is not a stop on the way: Tab passes it by, and the phone's typing
+    # field (focused by the Keyboard button only) never is one.
+    assert page.locator("#view canvas").get_attribute("tabindex") == "-1"
+    assert page.locator("#view-keys").get_attribute("tabindex") == "-1"
+
+    tab_to(page, page.get_by_role("button", name="Take over"))
+    page.keyboard.press("Enter")
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    expect(page.get_by_role("button", name="Hand back")).to_be_focused()
     tab_to(page, page.locator("#view canvas"))
     page.keyboard.type("abc")
     expect(page.locator(".view-hint")).to_be_visible()
@@ -69,5 +57,6 @@ def test_the_main_flow_works_with_the_keyboard_alone(console, server, screen):
     page.keyboard.press("F6")
     expect(page.get_by_role("button", name="Hand back")).to_be_focused()
     page.keyboard.press("Enter")
-    expect(page.locator("#task-state")).to_have_text("Working")
-    assert server.pool.runs(new_task) == [2]
+    expect(page.locator("#view-tag")).to_have_text("Live")
+    expect(page.get_by_role("button", name="Take over")).to_be_focused()
+    assert server.browser(shop)["held"] is False
