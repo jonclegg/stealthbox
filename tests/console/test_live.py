@@ -175,3 +175,80 @@ def test_a_clipboard_the_browser_will_not_read_is_explained(console, server, scr
     expect(error).to_contain_text("Tap Keyboard, then paste there." if console.phone
                                   else "Click the browser, then press Ctrl+V (⌘V on a Mac).")
     assert screen.clipboard() == []
+
+
+def header_under_screen(page) -> bool:
+    head = page.locator(".browser-head").bounding_box()
+    frame = page.locator("#frame").bounding_box()
+    return head["y"] >= frame["y"] + frame["height"] - 1
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_full_screen_fills_the_screen_with_the_header_under_it(console, server, screen):
+    """As Stealthbox 1 had it: the browser's own full screen, Take over still to hand, and
+    the header under the screen, where the Mac's menu bar cannot take its clicks."""
+    browser = a_browser(server)
+    page = console.sign_in(browser)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    button = page.locator("#full-screen")
+    expect(button).to_have_text("Full screen")
+    console.tap(button)
+    page.wait_for_function("document.fullscreenElement && document.fullscreenElement.id === 'browser-screen'")
+    expect(button).to_have_text("Exit full screen")
+    expect(button).to_have_attribute("aria-pressed", "true")
+    assert header_under_screen(page)
+    # Taking over works from full screen.
+    console.tap(page.get_by_role("button", name="Take over"))
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    console.tap(page.get_by_role("button", name="Hand back"))
+    expect(page.locator("#view-tag")).to_have_text("Live")
+    console.tap(button)
+    page.wait_for_function("document.fullscreenElement === null")
+    expect(button).to_have_text("Full screen")
+    expect(button).to_have_attribute("aria-pressed", "false")
+    assert not header_under_screen(page)
+
+
+def test_without_element_full_screen_the_view_covers_the_window(console, server, screen):
+    """iPhone Safari cannot make an element full screen: the view covers the window, and
+    Escape or the button brings it back."""
+    console.context.add_init_script("delete Element.prototype.requestFullscreen; "
+                                    "delete Element.prototype.webkitRequestFullscreen;")
+    browser = a_browser(server)
+    page = console.sign_in(browser)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    button = page.locator("#full-screen")
+    console.tap(button)
+    expect(page.locator("body")).to_have_class(re.compile(r"\bexpanded\b"))
+    expect(button).to_have_text("Exit full screen")
+    view = page.locator("#browser-screen").bounding_box()
+    size = page.viewport_size
+    assert view["x"] <= 0.5 and view["y"] <= 0.5
+    assert view["width"] >= size["width"] - 1 and view["height"] >= size["height"] - 1
+    assert header_under_screen(page)
+    # The strip is under it: what is at the strip's place is the view.
+    covered = page.evaluate("""() => {
+        const strip = document.getElementById('strip').getBoundingClientRect();
+        const top = document.elementFromPoint(strip.left + strip.width / 2, strip.top + strip.height / 2);
+        return Boolean(top && top.closest('#browser-screen'));
+    }""", isolated_context=False)
+    assert covered
+    console.tap(button)
+    expect(page.locator("body")).not_to_have_class(re.compile(r"\bexpanded\b"))
+    console.tap(button)
+    expect(page.locator("body")).to_have_class(re.compile(r"\bexpanded\b"))
+    page.keyboard.press("Escape")
+    expect(page.locator("body")).not_to_have_class(re.compile(r"\bexpanded\b"))
+    expect(button).to_have_text("Full screen")
+
+
+def test_leaving_the_browser_ends_full_screen(console, server, screen):
+    console.context.add_init_script("delete Element.prototype.requestFullscreen; "
+                                    "delete Element.prototype.webkitRequestFullscreen;")
+    browser = a_browser(server)
+    page = console.sign_in(browser)
+    console.tap(page.locator("#full-screen"))
+    expect(page.locator("body")).to_have_class(re.compile(r"\bexpanded\b"))
+    server.close_browser(browser)
+    expect(page.get_by_role("heading", name="This browser has closed")).to_be_visible()
+    expect(page.locator("body")).not_to_have_class(re.compile(r"\bexpanded\b"))
