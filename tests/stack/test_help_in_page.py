@@ -5,6 +5,7 @@ bot left it, and leaves it open where it stopped for the bot to carry on in."""
 from __future__ import annotations
 
 import json
+import time
 import urllib.request
 
 import pytest
@@ -74,7 +75,11 @@ def test_the_help_lets_go_of_the_bots_browser_and_its_downloads(stack, sites, dr
     helpers = box_browser.commands[commands_before:]
     downloads = [command["params"] for command in helpers if command["method"] == "Browser.setDownloadBehavior"]
     assert downloads and downloads[-1] == {"behavior": "default"}, downloads
-    assert box_browser.connections == connected_before, "still connected to the bot's browser after the help"
+    # The box counts a socket gone a moment after its client closed it.
+    deadline = time.monotonic() + 10
+    while box_browser.connections != connected_before:
+        assert time.monotonic() < deadline, "still connected to the bot's browser after the help"
+        time.sleep(0.05)
 
 
 def test_a_dialog_already_open_in_the_bots_browser_ends_the_help_saying_so(make_stack, sites, playwright):
