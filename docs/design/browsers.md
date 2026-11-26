@@ -99,3 +99,34 @@ stealthbox chat --browser <id> "<what you need>" [--task <id>] [--message-id <id
   view opening a browser for a task.
 - Tasks in the caller's tab (`tab`), `TabUnreachable`, the main browser's connect timeout.
 - The smoke test keeps its borrowed browser.
+
+## Notes from building it (2026-11-26)
+
+Where the build had to choose, or the design could not work exactly as written:
+
+- **The connect timeout stays, for help runs.** Patchright's connect waits for ever while any
+  page of the bot's browser has a JavaScript dialog open, as it did in the main browser, so
+  the bounded connect is kept (`connect_seconds`, was `main_connect_seconds`); the run ends
+  telling the bot to answer the dialog.
+- **Questions are the caller's.** `waiting.for` is always `caller`; one only the owner can
+  do (the agent's "ask the user") carries `waiting.url`, the console at the task's browser
+  (`/console#<browser id>`).
+- **`stealthbox close <id>` closes a browser**, so closing a task is `stealthbox close-task`.
+- **`chat --browser` is needed for a new task only.** A task's browser is fixed at its
+  creation; a later message may name it again, and another browser is `409`.
+- **The box closes no browser by itself.** Its close of a browser with no CDP client
+  (`STEALTHBOX_UNATTENDED_SECONDS`) would close a bot's browser between its scripts, so it
+  goes; the API idle-closes by the box's own count of use, and at its start takes up the
+  bots' browsers the box still runs (closing any other).
+- **Idle close also spares a browser with a help run working in it**, and the memory guard
+  (above 85%) closes the one unused longest of those nobody watches, holds or works in.
+- **Downloads go back to Chrome's way when a help run lets go**, not as it connects: set at
+  connect, the run's own download saved an empty file.
+- `take` and `give` answer the browser; an open the box fails is `502`; the smoke test's
+  borrowed browser waits for a place rather than being refused; `cdp` and `input` are on
+  the port compose publishes (`STEALTHBOX_HOST_CDP_PORT`).
+- **The egress report goes** with the egress switch mid-run that fed it; a browser keeps the
+  way out it opened on.
+- A dialog left open while a task waited is put to the model when the run carries on, as
+  any dialog in a bot's page is, instead of being dismissed.
+- Tasks from before this change named no browser and take no new message.

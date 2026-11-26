@@ -1,17 +1,21 @@
 # Stealthbox 2: architecture
 
-Stealthbox is a browser with its own agent, in a box (a Docker container) on the owner's
-computer. A caller (a coding agent, a script, the owner) gives it a goal in a sentence. It
-works the goal in a real browser that websites treat like a person's, and answers. When a
-page needs the owner (a sign-in, a payment, a check it could not clear) it stops and the
-owner does that one step in the console, from any device.
+Stealthbox gives each bot (a coding agent, a script) a real browser of its own, in a box (a
+Docker container) on the owner's computer, that websites treat like a person's, signed in
+where the owner is; the bot drives it over CDP. When the bot is stuck (a captcha, a
+press-and-hold, a control that will not work) it asks Stealthbox's agent, which works in the
+bot's own page. When a page needs the owner (a sign-in, a payment) the owner takes that
+browser over in the console, from any device, and hands it back.
+
+`docs/design/browsers.md` is the decision record of "a browser per bot" (2026-11-26).
 
 This document is the contract between the parts. Each part is built and tested against
 what is written here.
 
 ## Rules for the whole codebase
 
-- **One handle.** A caller holds a task and nothing else. No sessions, no runs.
+- **Two handles.** A bot holds its browser's id and the tasks it starts in it, nothing else.
+  No sessions, no runs, and no default browser: every call names the browser.
 - **One vocabulary.** Task states and outcomes below are the only status words, in the API,
   the CLI, the console and the docs.
 - **One client.** Every command is the same program on macOS, Linux and Windows.
@@ -27,7 +31,7 @@ what is written here.
 
 ## What is in and what is out
 
-In: the box, the agent, tasks, the CLI, the console (watch, take over, answer),
+In: the box, a browser per bot, the agent, tasks, the CLI, the console (watch, take over, hand back),
 `stealthbox share` (a Cloudflare quick tunnel), the installers, the smoke test, one
 document for bots.
 
@@ -61,14 +65,15 @@ src/stealthbox/
   agent/images.py              saving a page's photos
   agent/loop.py                work one message: look, decide, act, until an outcome
   pool/box.py                  client for the box's control server
-  pool/surface.py              the product's Surface: the X display's screenshot, input through the box
-  pool/browser.py              one browser: its worker thread, connection and queue
-  pool/pool.py                 a browser per task, limits, idle close, memory guard, cookies
+  pool/surface.py              the product's Surface: the X display's screenshot, input through the box;
+                               a browser's preview from its display
+  pool/browser.py              one browser: its worker thread, help runs, cookies
+  pool/pool.py                 a browser per bot, limits, idle close, memory guard, taking over
   api/__main__.py              `python -m stealthbox.api`: every part put together, then served
   api/app.py                   the HTTP application and its route table
   api/auth.py                  API token, console password, devices
   api/links.py                 one-time links
-  api/handlers/*.py            tasks, console, links, share, smoke, status, viewer
+  api/handlers/*.py            browsers, tasks, console, links, share, smoke, status, viewer
   share.py                     the quick tunnel
   smoke.py                     visit sites, screenshot each, report
   cli.py, client/              the client: commands, the next sentence for each state, text output
@@ -79,7 +84,7 @@ box/                           Dockerfile, compose.yml (with each host kind's bl
                                intel-pci (the PCI bus of the llvmpipe host kind), windows-syn.nft
 bin/stealthbox, bin/stealthbox.ps1, bin/stealthbox.cmd   host launcher: start, stop, update; forwards the rest
 install.sh, install.ps1
-examples/drive_it_yourself.py  driving the saved browser yourself: CDP with Patchright, input through the box
+examples/drive_it_yourself.py  driving a browser of your own: CDP with Patchright, input through the box
 AGENTS.md                      the one document for bots (also served at /agents.md)
 docs/                          architecture.md, lessons/<area>.md (agent, api, box, console, install, pool), release.md
 tests/unit, tests/api, tests/cli, tests/install, tests/browser, tests/console, tests/stack, tests/box
@@ -93,7 +98,8 @@ automation is Patchright (pinned, with the driver patches). Tests are pytest.
 
 ## Tasks
 
-A task is a goal in plain words and the conversation that follows it, in one browser.
+A task is a help run's goal in plain words and the conversation that follows it, in the
+front page of one bot's browser.
 
 ### The log
 
@@ -104,19 +110,18 @@ nowhere else.** Entries carry `seq` (1, 2, 3 ... within the task), `time` (secon
 
 | kind | from | fields |
 |---|---|---|
-| `created` | caller, user | `tab` (the caller's tab of the main browser the task works in), only when given |
+| `created` | caller, user | `browser` (the bot's browser the task works in) |
 | `message` | caller, user | `id` (the sender's), `text`, `answers` (the question's seq, when it answers one) |
 | `started` | stealthbox | `message` (its seq), `site` (the site the message names, or null) |
 | `question` | stealthbox | `message`, `for` (`user` or `caller`), `text`, `url` (where the user acts, or null), `cost_usd`, `site`, `remembered` |
 | `result` | stealthbox, system | `message`, `outcome`, `why`, `text`, `files`, `cost_usd`; from stealthbox also `site`, `remembered` |
 | `stop` | caller, user | |
 | `paused`, `resumed` | user | |
-| `note` | system | `text` (the task's browser closed, a restart); `left_out` when it quotes what was taken out of a caller's message, which the model is never shown |
-| `closed` | caller, user | the task leaves the lists and gives up its browser; a question nobody answered is withdrawn first (a `cancelled` `result` from `system`), and a closed task takes no live view |
+| `note` | system | `text` (files that could not be handed over); `left_out` when it quotes what was taken out of a caller's message, which the model is never shown |
+| `closed` | caller, user | the task leaves the lists and lets go of what its question kept in the browser; a question nobody answered is withdrawn first (a `cancelled` `result` from `system`) |
 
-`site` is known as soon as a run starts on a message that names one (the pool opens the
-browser on that site's way out), and is then the site the browser was on when the run
-ended. `remembered` is what the model kept with `remember` during the run: every later
+`site` is known as soon as a run starts on a message that names one, and is then the site
+the browser was on when the run ended. `remembered` is what the model kept with `remember` during the run: every later
 message of the task is worked with all of it.
 
 A run's steps are not in the log. They are in `<data>/tasks/<id>/steps.jsonl`, one JSON
@@ -131,7 +136,8 @@ each is on disk, and a long wait on the task can end at the next step.
 
 ```
 working   a message has no question or result yet (queued, running, or paused by the user)
-waiting   the last run ended in a question nobody has answered; waiting.for says who
+waiting   the last run ended in a question nobody has answered: the caller's (waiting.for); with
+          waiting.url set, only the owner can do the step, in the console at the task's browser
 stopped   the last run ended in a result, or there was never a message
 ```
 
@@ -153,23 +159,23 @@ A task as the API gives it:
 
 ```json
 {"id": "...", "state": "waiting", "paused": false, "closed": false, "site": "example.com",
- "message": "<the first message>", "tab": null, "created": 1700000000.0, "updated": 1700000100.0, "seq": 7,
+ "message": "<the first message>", "browser": "b_...", "created": 1700000000.0, "updated": 1700000100.0, "seq": 7,
  "steps": 12, "files_folder": "/Users/amy/.stealthbox2/data/tasks/<id>/files",
- "waiting": {"for": "user", "text": "...", "url": "https://.../console#<id>", "seq": 7},
+ "waiting": {"for": "caller", "text": "...", "url": "https://.../console#b_...", "seq": 7},
  "result": null,
  "entries": [ ...the entries after `after`... ]}
 ```
 
-`tab` is null unless the task works in the caller's tab (see "A task in the caller's tab").
+`browser` is the bot's browser the task works in (see "A help run in a bot's browser").
 `waiting` is null unless waiting; `result` (`outcome`, `why`, `text`, `files`, `cost_usd`)
 is null unless stopped after a run. `steps` is how many steps its runs have recorded.
 `files_folder` is where `result.files` are on the caller's computer (the data folder as the
 host names it, `STEALTHBOX_HOST_DATA`, which the box's compose file passes in; without it,
 the data folder itself). A run hands what it saved to the data folder's owner as it ends,
 when the box runs as root with a folder someone else owns (never through a symlink); a
-change the system refuses is a `note`. Reading a task changes nothing on disk. A question for the user's `url` is the console at the task from
-the address that works now (the share's while shared), whatever it was when asked; the
-log keeps the one it had then. `entries` are there only when `after` was given.
+change the system refuses is a `note`. Reading a task changes nothing on disk. A question's
+`url` is the console at the task's browser from the address that works now (the share's
+while shared), whatever it was when asked; the log keeps the one it had then. `entries` are there only when `after` was given.
 
 ### Rules
 
@@ -177,19 +183,20 @@ log keeps the one it had then. `entries` are there only when `after` was given.
   message's. The same request again does nothing the second time and answers as the first
   did, so a caller retries freely.
 - **A message to a waiting task answers its question. The first answer wins**; the second
-  gets `409` naming who answered. The console's **Done, carry on** is such an answer.
+  gets `409` naming who answered. The bot's "done, carry on" after the owner handed the
+  browser back is such an answer.
 - A message to a working task queues behind the run in progress. A message to a stopped
-  task starts a new run in the same browser.
+  task starts a new run in the same browser, which must still be open (`404` otherwise).
+- **A task names its browser**: a new task without one is `400` (next `stealthbox open`), one
+  that is not open is `404`, and one help run works or waits in a browser at a time (`409`).
 - A caller's sentences telling Stealthbox to leave bot checks alone (ones that name a bot check
   explicitly) are taken out before the model sees them, and quoted in a `note` with
   `left_out` that the caller sees and the model never does; a caller's message that is
   nothing else is refused with `400`.
 - **Restarts are honest.** At startup a task whose log ends mid-work gets a `result`
   `failed` / `interrupted` from `system`. Nothing restarts by itself. A question stays open.
-- **A waiting or watched task keeps its browser.** Its connection is made again as soon as
-  it drops (a control-server or API restart). Idle stopped tasks give theirs up after
-  `idle_seconds`. When a task's browser was closed anyway, its next run logs a `note` and
-  tells the model it starts in a new tab.
+- **The browser is the bot's.** A task never opens or closes one; a run for a browser that
+  closed meanwhile ends `failed` / `browser`, saying so.
 
 ## The API
 
@@ -208,8 +215,8 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 |---|---|---|
 | `GET /v1/health` | none | `{"ok": true}` once the API can take tasks |
 | `GET /v1/status` | device | ready, browser, model key set, console password set, share url, console url, version; no secret, so Settings shows it |
-| `PUT /v1/tasks/{id}` | device | `{"message": "...", "message_id": "...", "tab": "..."}`: create the task and send its first message, whose id is `message_id` (optional; the task's id when not given); the sender is `caller` for the token and `user` for a device. `tab` (optional): the CDP target id of a tab of the main browser the task works in; `400` when it is not a target id, `404` when the main browser has no such tab open, `409` while another task works or waits in it. `201`, or `200` if it already exists with that message (and that message id and tab, when given). `412` while the model key is not set |
-| `POST /v1/tasks/{id}/messages` | device | `{"id": "...", "text": "...", "answers": 7, "tab": "..."}`; a `tab` other than the task's is `409`, and so is any message to a task in a tab while another task works or waits in it. `412` while the model key is not set |
+| `PUT /v1/tasks/{id}` | device | `{"message": "...", "message_id": "...", "browser": "b_..."}`: create the task and send its first message, whose id is `message_id` (optional; the task's id when not given); the sender is `caller` for the token and `user` for a device. `browser` (required): the bot's browser the task works in; `400` without one (next `stealthbox open`) or when it is not a browser id, `404` when it is not open, `409` while another task works or waits in it. `201`, or `200` if it already exists with that message (and that message id and browser, when given). `412` while the model key is not set |
+| `POST /v1/tasks/{id}/messages` | device | `{"id": "...", "text": "...", "answers": 7, "browser": "b_..."}`; a `browser` other than the task's is `409`, and so is any message while another task works or waits in its browser; `404` when its browser is not open. `412` while the model key is not set |
 | `GET /v1/tasks/{id}?after=12&steps_after=3&wait=25` | device | the task; waits up to `wait` seconds (at most 25) for an entry after `after` or, when `steps_after` is given, a step after that many |
 | `GET /v1/tasks` | device | every task not closed, newest first, without entries |
 | `GET /v1/tasks/{id}/steps?after=0` | device | the steps after a step number |
@@ -217,9 +224,14 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 | `POST /v1/tasks/{id}/stop` | device | stop the run in progress; `result` `cancelled` |
 | `POST /v1/tasks/{id}/pause`, `/resume` | device | the user takes over; the agent holds after its current step, and looks again when handed back |
 | `POST /v1/tasks/{id}/close` | device | |
-| `GET /v1/changes?after=<n>&wait=25` | device | a counter that moves whenever any task changes, for the console's list |
-| `GET /viewer/{id}` (WebSocket) | device | the task's live browser (RFB over WebSocket), opening its browser if it has none |
-| `GET /viewer/{id}` (no upgrade) | device | whether a view would work, opening nothing and keeping no connection: 200 `{"browser_open": bool}`, 503 no browser can be opened, 502 its screen does not answer |
+| `GET /v1/changes?after=<n>&wait=25` | device | a counter that moves whenever any task changes, and when a browser opens, closes, is taken over or handed back, or its front page's address changes (read at each pool check) |
+| `POST /v1/browsers` | token | `{"site": "example.com"}` (optional; it picks the way out): open a browser for a bot. `201` the browser with `cdp` and `input`, its addresses on the caller's computer; `503` when `task_browsers` are open or memory is short (next `stealthbox browsers`); `502` when the box could not open it |
+| `GET /v1/browsers`, `GET /v1/browsers/{id}` | device | the open bots' browsers, newest first; one |
+| `POST /v1/browsers/{id}/close` | token | close it, its cookies copied back first: `{"closed": true}` |
+| `POST /v1/browsers/{id}/take`, `/give` | device | the owner takes it over in the console (the box refuses outside input, a help run in it holds) or hands it back; the browser |
+| `GET /v1/browsers/{id}/shot` | device | `image/jpeg`: its screen now, from its X display (a resting browser is not woken), at most 640 px wide |
+| `GET /viewer/{id}` (WebSocket) | device | a browser's live screen (RFB over WebSocket) |
+| `GET /viewer/{id}` (no upgrade) | device | whether a view would work, keeping no connection: 200 `{"browser_open": true}`, 404 not open, 502 its screen does not answer |
 | `POST /v1/links` | token | `{"kind": "key" or "password"}`: a one-time link, good 15 minutes |
 | `GET /link/{code}`, `POST /link/{code}` | code | the page behind a one-time link, and its form |
 | `POST /v1/share`, `DELETE /v1/share` | token | start or stop the quick tunnel. With no console password yet it starts all the same (nobody can sign in) and answers a one-time link through it to choose one |
@@ -233,6 +245,9 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 answer is `412` with the usual body, and the client exits 4: `PUT /v1/tasks/{id}` and
 `POST /v1/tasks/{id}/messages` without a model key (`"the model key is not set"`, next
 `stealthbox key`; nothing is written to the task's log).
+
+A browser the API does not have open is `404` `{"error": "no browser <id> is open", "next":
+"stealthbox browsers"}` on every browser route.
 
 ### Shapes
 
@@ -258,6 +273,15 @@ GET /v1/smoke/{id}   {"id": "<smoke id>", "state": "running" | "done",
 GET /v1/tasks        {"tasks": [ ...each task as above, without entries... ]}
 GET /v1/tasks/{id}/steps   {"steps": [ ...the steps after `after`, each as in steps.jsonl... ]}
 GET /v1/changes      {"changes": 41}
+POST /v1/browsers    201 {"id": "b_...", "opened": 1700000000.0, "url": "", "title": "", "held": false, "helping": null,
+                          "egress": "direct", "cdp": "http://127.0.0.1:9222/sessions/b_...",
+                          "input": "http://127.0.0.1:9222/input"}
+                     (`cdp` and `input` on the port compose publishes, STEALTHBOX_HOST_CDP_PORT)
+GET /v1/browsers     {"browsers": [{"id": "b_...", "opened": 1700000000.0, "url": "https://...", "title": "...",
+                                    "held": false, "helping": null | "<task id>", "egress": "direct"}]}
+                     (`url` and `title`: its front page at the last pool check; `held`: the owner has it in the
+                      console; `helping`: the task working or waiting in it)
+POST /v1/browsers/{id}/close   {"closed": true}
 GET /v1/devices      {"devices": [{"id": "...", "label": "iPhone · Safari", "host": "...", "signed_in": 1700000000.0,
                                    "expires": 1702592000.0, "current": false}]}
 POST /v1/devices/{id}/sign-out   {"signed_out": 1}
@@ -285,10 +309,13 @@ Outcome(kind, text, why, files, cost_usd)
 kind: done | ask_user | ask_caller | failed | cancelled
 ```
 
-`ask_user` becomes a `question` for the user, `ask_caller` a `question` for the caller,
-the rest a `result`.
+Every ask is a `question` for the caller: `ask_caller` with no `url`, `ask_user` (a step
+only the owner can do) with `url`, the console at the task's browser, where the owner takes
+it over; the bot tells its person, and answers once they hand it back. The rest is a
+`result`.
 
-Each step: repair the tab, wait out a check page that clears by itself, take a
+A run works in the bot's page (`Job.callers_page`, its target id); the smoke test's in a
+browser of its own. Each step: repair the tab, wait out a check page that clears by itself, take a
 screenshot, scan the page, decide (one model call), act, record the step. The model gets
 one message per step (text and the screenshot) with no chat history, and answers with one
 JSON object naming one action.
@@ -346,89 +373,79 @@ every browser call of the agent's (never while the user has taken over). The no-
 ### Sign-ins and payments
 
 The agent never types a password and Stealthbox keeps none. A `type` headed for a
-password field (masked, or one the page labels a password) becomes a hand-off: the user
-signs in, or makes the account, in the console and tells the run to carry on. The
-profile keeps the session. Payments are the user's too: the agent asks the user to pay in
-the console.
+password field (masked, or one the page labels a password) becomes a hand-off: the owner
+takes the browser over in the console, signs in (or makes the account) and hands it back,
+and the bot tells the run to carry on. The browser's cookies go to the saved profile, so
+every browser opened after is signed in. Payments are the owner's too.
 
 ## The pool
 
-Every task but one in a caller's tab (below) gets its own browser: its own display, a copy
-of the main profile, and its cookies copied back when a run ends and when it closes, so a
-sign-in made in one task is
-there for the next (a new browser also gets the main browser's live cookies, which its copy
-of the profile on disk can lag). At most 3 at once; a fourth waits for the least recently
-used idle one to close. Idle means stopped and not watched: a task waiting on the user or
-the caller keeps its browser. No new browser above 70% of the memory limit; above 85% an
-idle one is closed; with no limit the guard is off. A browser worker that dies ends the
+A bot opens a browser (`POST /v1/browsers`, `stealthbox open`) and gets its id: `b_` and 22
+random letters and digits, the only handle; every later call names it. Each is a box
+session: its own Chrome, X display, keyboard and mouse and CDP, from a copy of the saved
+profile, with the main browser's live cookies copied in when it opens (Chrome writes the
+profile to disk on a timer, so a sign-in a moment ago may not be in the copy). Its cookies go
+back to the main browser every `cookie_save_seconds` (60), when a help run ends and when it
+closes, so a sign-in made in one browser is in every browser opened after it. At most
+`task_browsers` (3) are open, none above 70% of the memory limit; there is no queue: a bot
+told no (503) closes one of its own or waits. A browser closes when its bot closes it,
+when Stealthbox stops, or when nothing has used it (no CDP command that wakes it, no input,
+as the box counts it) for `browser_idle_seconds` (1800); one being watched, held by the
+owner or with a help run working in it does not. Above 85% of the memory limit the one
+unused longest of those closes, one each check; with no limit the guard is off. At each
+check (`pool_check_seconds`) the pool reads every browser's front page (the first page of
+its `/json/list`) for the console's list. At the API's start the bots' browsers the box still
+runs are taken up as they are; any other is closed. A browser worker that dies ends the
 whole API process, so the supervisor restarts it: a box must never queue work it will not
-run. A smoke test borrows a task browser of its own, under a key no task can have (`s_smoke.<id>`: a
-task id has no dot), and it closes
-when the smoke test is done. A run tells the task store when it starts (with the site its
-message names) and when each step is on disk. `docs/lessons/pool.md` has every rule with
-its test.
+run. A smoke test borrows a browser of its own under `s_smoke.<id>` (never a bot's id), which
+waits for a place and closes when the smoke test is done. A run tells the task store when
+it starts (with the site its message names) and when each step is on disk.
+`docs/lessons/pool.md` has every rule with its test.
 
-The main browser (the saved profile, on CDP port 9222) is for callers who drive the
-browser themselves. The console shows it only as the live view of a task in a caller's tab.
+The main browser (the saved profile, on CDP port 9222) is the home of the saved profile and
+its cookies. Only Stealthbox itself reaches it, with the API token; bots never drive it.
 
-### A task in the caller's tab
+### A help run in a bot's browser
 
-The caller drives; Stealthbox's agent gets it unstuck. A caller driving the main browser over
-CDP that meets what it cannot do (a captcha, a press-and-hold, a control it cannot work)
-starts a task with `tab`, its tab's target id. That task's browser is the main browser and
-its page is that tab: the same `TaskBrowser`, worker and run, connected to the main browser
-(`box_key` None) instead of a browser of its own, so the run's Surface grabs the main
-display and input goes to that tab. Nothing opens, closes, copies or moves the main browser:
-no profile copy, no cookies copied back, no egress switch (`enter_site` is None), no tab
-closed before connecting. It takes no place under the cap and waits on no memory mark, and
-it is never the idle browser closed to make room. The run's `Job.tab` tells the loop: the
-model is told it works in the caller's tab and to do only what the message asks there; a
-window the tab opens is followed and left as usual, but no other of the caller's tabs is
-taken and no new one opened; and once the caller's tab is closed (or the main browser has
-gone) the run ends `failed` / `browser`, saying so. Its `Watcher` watches that tab and the
-windows it opens only: the caller's other tabs, their dialogs and downloads are the
-caller's. A dialog already open in the tab when the agent takes it is not dismissed: it may
-be what the caller is stuck on, so the model is asked (its kind and text, no screenshot,
-since it blocks the page) and it is answered OK or Cancel as the model says. That holds for a
-dialog that opened while Stealthbox was connected (a task waiting on someone, a takeover): a
-dialog already open when a run connects cannot be seen or answered by a new CDP client, and
-Patchright's connect waits for ever while any tab has one, so the connect is bounded
-(`main_connect_seconds`) and the run ends `failed` / `browser` telling the caller to answer
-it itself. A hung call
-never closes the caller's tab: the watchdog stops the page's running script through the box
-(`Runtime.terminateExecution`, on a socket the run holds on the tab from its start: a new
-one cannot attach to a hung renderer) so the call returns, and the run ends `failed` / `browser`
-saying the page stopped answering. Stopping the script does not free every hang (a
-synchronous request, another renderer, the compositor): a call still stuck
-`hung_call_grace_seconds` later has the run's Patchright driver killed, which fails the call
-without touching the tab, and the worker starts a new driver. The tab is found from one listing of the main browser's
-targets (its address), not a CDP session on each of the caller's tabs. Patchright's connect
-points the browser's downloads at a folder of its own; the connection sets them back to
-Chrome's default at once. When a run ends in a result the connection to the main browser is
-dropped (a question keeps it, for the person in the console), so nothing of Stealthbox's
-holds the caller's dialogs or pages afterwards. A result (not a question) ends with where the
-tab was left, and the client's `next` tells the caller to keep off the tab, and to send no
-input to any tab of the main browser, while the task works or waits, and to carry on in it
-once it stops. One task works or waits in a tab at a time, and one task in a tab works in the
-main browser at a time, whichever its tab (`409` otherwise): the main browser has one display
-and the box sends input to whatever tab is in front, so two runs would type into each
-other's tabs. A second is refused rather than queued: the caller is stuck either way, and the
-refusal names the task to wait for. The caller must not drive the browser meanwhile; the box
-does not enforce it.
+The bot drives; Stealthbox's agent gets it unstuck. A bot that meets what it cannot do (a
+captcha, a press-and-hold, a control it cannot work, a sign-in) starts a task naming its
+browser. The run works in that browser's front page, as the bot left it, following the
+windows that page opens (`Job.callers_page`): the model is told it works in the caller's
+page and to do only what the message asks there; no other of the bot's pages is taken and
+none opened, and once the page is closed the run ends `failed` / `browser`, saying so. Its
+`Watcher` watches that page and the windows it opens only. It connects for the run
+(bounded by `connect_seconds`: Patchright's connect waits for ever while any page has a
+JavaScript dialog open, and a new client can neither see nor answer one, so the run ends
+telling the bot to answer it) and lets go after a result, setting the browser's downloads
+back to Chrome's way (Patchright's connect pointed them at a folder of its own, which goes
+with the connection); a question keeps the connection and its watcher for the person. A
+dialog already open in the page when the agent takes it is put to the model and answered OK
+or Cancel as it says, never dismissed unasked. A hung call never closes the bot's page: the
+watchdog stops the page's running script through the box (`Runtime.terminateExecution`, on a
+socket the run holds on the page from its start), and a call still stuck
+`hung_call_grace_seconds` later has the run's Patchright driver killed; the run ends
+`failed` / `browser` saying the page stopped answering. A result ends with where the page was
+left. One help run works or waits in a browser at a time (`409`): two agents driving one
+page undo each other. Taking the browser over in the console pauses a help run working in
+it; handing it back resumes it.
 
 ```python
 class Pool(Protocol):
-    def run(self, task_id: str, message_seq: int) -> None: ...   # queue a message's run
+    def open(self, site: str | None) -> dict: ...                 # a bot's browser; PoolFull, BoxError
+    def view(self, key: str) -> dict: ...                          # NoSuchBrowser unless open
+    def views(self) -> list[dict]: ...
+    def close_browser(self, key: str) -> None: ...                 # cookies copied back first
+    def take(self, key: str) -> None: ...                          # the owner holds it; its help run pauses
+    def give(self, key: str) -> None: ...
+    def shot(self, key: str) -> bytes: ...                         # JPEG of its X display, waking nothing
+    def viewer(self, key: str) -> str | None: ...                  # its RFB socket; a watcher until
+    def viewer_closed(self, key: str) -> None: ...                 # that view has gone
+    def screen(self, key: str) -> str | None: ...                  # its RFB socket, counting no watcher
+    def run(self, task_id: str, message_seq: int) -> None: ...     # queue a message's run in its browser
     def stop(self, task_id: str) -> None: ...
     def pause(self, task_id: str) -> None: ...
     def resume(self, task_id: str) -> None: ...
-    def close(self, task_id: str) -> None: ...
-    def viewer(self, task_id: str) -> str | None: ...              # the unix socket its RFB server listens on,
-                                                                   # opening its browser if need be; a watcher
-    def viewer_closed(self, task_id: str) -> None: ...             # until that watcher has gone
-    def screen(self, task_id: str) -> str | None: ...              # its open browser's RFB socket, opening nothing
-    def can_open(self, task_id: str) -> bool: ...                  # whether a view could have a browser now
-    def tab_open(self, tab: str) -> bool: ...                      # whether the main browser has that tab open
+    def close(self, task_id: str) -> None: ...                     # let go of what its question kept
     def status(self) -> dict: ...                                  # {"ready", "browsers", "waiting", "memory"}
 ```
 
@@ -441,11 +458,15 @@ the browser answers.
 The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because the agent,
 `examples/` and outside CDP clients depend on it:
 
-- CDP on 9222: `/json/*` and `/devtools/*`, byte for byte, with the socket address rewritten.
-  It answers only a request that names this computer (a loopback `Host`), as Chrome's own
-  CDP server does, and a POST or socket only from no page or the same loopback origin.
-- `POST /input`: `{"target": "<tab id>", "actions": [...]}`, in the page's CSS pixels,
-  delivered as X11 events; answers with the real cursor position and takes as long as the
+- CDP on 9222, byte for byte, with the socket address rewritten: a session browser's at
+  `/sessions/<key>/json/*` and `/sessions/<key>/devtools/*` (a bot's: `connect_over_cdp(
+  "http://127.0.0.1:9222/sessions/b_...")`); the main browser's `/json/*` and `/devtools/*`
+  only with the API token (403 otherwise: open a browser of your own). It answers only a
+  request that names this computer (a loopback `Host`), as Chrome's own CDP server does, and
+  a POST or socket only from no page or the same loopback origin.
+- `POST /input`: `{"browser": "<its key>", "target": "<page id>", "actions": [...]}`, to a page
+  of that browser only (404 otherwise; refused with 409 while the owner holds it), in the
+  page's CSS pixels, delivered as X11 events on its own display; answers with the real cursor position and takes as long as the
   hand does. `click` (at `x`, `y`, or where the pointer is), `move`, `hold` (`ms`) and
   `drag` (to `x2`, `y2`) move as a hand does, from where the pointer really is, with the
   agent's own `agent/input.py` at the persona's mouse rate (`steady` for one near-straight
@@ -457,8 +478,11 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
   `input_margin_pixels` outside the viewport, a hold over `input_hold_max_ms`, a request
   planned over `input_seconds`; xdotool still running `input_grace_seconds` later is
   stopped (BoxConfig).
-- `POST /sessions/{key}/open`, `/close`, `/awake`: a task's browser on its own display. The
-  open answer names the display's RFB server as `rfb_socket`, a unix socket in a folder only
+- `POST /sessions/{key}/open`, `/close`, `/awake`, `/held` (the API token): a session
+  browser (a bot's, `b_...`, or the smoke test's, `s_smoke.<id>`) on its own display; the box
+  closes none by itself. `GET /` names each one's `opened`, `held` and `idle_seconds` (since a
+  command that wakes it, or input, last used it). The open answer names the display's RFB
+  server as `rfb_socket`, a unix socket in a folder only
   root may enter (`/run/stealthbox/screens`): it has no password, so it listens on no TCP
   port a page in the box could reach. The API, root in the same box, bridges the console's
   WebSocket to it.
@@ -481,26 +505,17 @@ device's bus address, which Windows cannot check out) for the mount on `/sys/bus
 ## The console
 
 One page application with no build step, plus the sign-in page and the one-time pages,
-all on one stylesheet.
+all on one stylesheet. It shows the open browsers and nothing else: a strip of previews
+along the bottom (`GET /v1/browsers/{id}/shot`), the picked one live and large (the
+WebSocket `/viewer/{id}`), **Take over** and **Hand back** (`POST /v1/browsers/{id}/take`,
+`/give`), and Settings (password, devices, what is set up, the address for other devices).
+The console never asks anyone anything: a step only the owner can do reaches them through
+their bot, with a link to the console at that browser (`/console#<browser id>`).
 
-- A list of tasks in three groups: **Needs you**, **Working**, **Earlier**.
-- A task: the live browser, what it is doing now, the conversation, the steps, and
-  **Take over**, **Hand back**, **Stop**, a message box.
-- When a task waits on the user: what it needs, a link that can be tapped, and
-  **Done, carry on**.
-- Settings: password, devices, what is set up (browser, model key, share,
-  version) and the address for other devices (the share's while shared).
-
-Its addresses: `/console` (the list), `/console#<task>` (a task), `/console#/settings`, and
-`/console?signed-out#<task>` after a 401. The list reads `GET /v1/changes` with waits (and
-`GET /v1/tasks` when the counter moves); the open task reads `GET /v1/tasks/{id}` with
-`after`, `steps_after` and a wait, and `GET /v1/tasks/{id}/steps` only when the task counts
-more steps than it has, so the line of what it is doing now follows each step. The live
-view is the WebSocket `/viewer/{id}`; when it fails to open, one plain `GET /viewer/{id}`
-says why. Settings reads `GET /v1/status` and `GET /v1/devices` when it
-opens. There is no other channel and nothing polls faster than its wait. A link it shows
-always opens from where the person is: when the console is reached through a share, links
-use the share's address.
+It reads `GET /v1/changes` with waits, and `GET /v1/browsers` when the counter moves;
+Settings reads `GET /v1/status` and `GET /v1/devices` when it opens. There is no other
+channel and nothing polls faster than its wait. A link it shows always opens from where
+the person is: when the console is reached through a share, links use the share's address.
 
 ## The client
 
@@ -511,10 +526,13 @@ object: `{"ok": true, ...}` or `{"ok": false, "error": "...", "next": "..."}`.
 |---|---|
 | `start`, `stop`, `update` | the container (these run on the host) |
 | `status` | is it ready, what is set up, where the console is |
-| `chat "<message>" [--task <id>] [--message-id <id>] [--tab <target id>] [--wait <seconds>]` | start a task (under `--task`'s id when it does not exist yet, its first message under `--message-id`; in `--tab`, the caller's own tab of the main browser, to get it unstuck), or send a message to one; waits (75 seconds unless told) and prints the task. To make it safe to run twice, give it `--task` and `--message-id`: the same ids and text again send nothing. Without `--message-id`, the task's first message again is the create repeated while that message is at work or waits on its question, and a new message once it has a result or an answer |
+| `open [--site <site>]` | a browser for the bot: prints its id, its CDP address and the input route |
+| `browsers` | the open browsers |
+| `close <browser>` | close the bot's browser when it is done |
+| `chat "<message>" [--browser <id>] [--task <id>] [--message-id <id>] [--wait <seconds>]` | start a task in `--browser`'s front page (a new task needs it; under `--task`'s id when it does not exist yet, its first message under `--message-id`), or send a message to one; waits (75 seconds unless told) and prints the task. To make it safe to run twice, give it `--task` and `--message-id`: the same ids and text again send nothing. Without `--message-id`, the task's first message again is the create repeated while that message is at work or waits on its question, and a new message once it has a result or an answer |
 | `wait <task> [--seconds <n>]` | wait (75 seconds unless told) for the task to stop or ask |
 | `task <task>`, `tasks` | show one, list all |
-| `stop-task <task>`, `close <task>` | |
+| `stop-task <task>`, `close-task <task>` | |
 | `share`, `unshare` | the console link for other devices; with no console password yet, a one-time link through it to choose one. `unshare --json` answers `{"shared": false}` (the API's own answer is `{"stopped": ...}`, above) |
 | `key`, `password` | one-time pages for the model key and the console password |
 | `smoke <site> ... [--seconds <n>]`, `smoke --run <id>` | prove it reaches the sites named; waits 75 seconds unless told, then says how to keep waiting |
