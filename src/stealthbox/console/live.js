@@ -1,5 +1,5 @@
 // A browser's live screen: noVNC on the WebSocket /viewer/{id}. View only while its agent
-// drives, interactive once the owner takes it over. When there is no live picture it says
+// drives, interactive once its agent hands it over. When there is no live picture it says
 // why and shows the browser's last screenshot instead of a blank box.
 
 import RFB from './novnc/core/rfb.js';
