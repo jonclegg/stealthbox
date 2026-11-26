@@ -9,7 +9,7 @@
     POST /sessions/<key>/open [{"egress"} | {"site"}]   a session's browser on its own display (API token)
     POST /sessions/<key>/close                 close it and delete its profile copy (API token)
     POST /sessions/<key>/awake {"awake": bool} (API token)
-    POST /sessions/<key>/held {"held": bool}   the owner has it in the console (API token)
+    POST /sessions/<key>/held {"held": bool}   its bot handed it over to the owner (API token)
     GET  /sessions/<key>/json/version|list     a session browser's, as above
     GET  /sessions/<key>/devtools/<path>
     GET  /egress[?site=], POST /egress/report  egress.py (the report with the API token)
@@ -218,8 +218,9 @@ async def handle_awake(request: web.Request) -> web.Response:
 
 
 async def handle_held(request: web.Request) -> web.Response:
-    """The owner takes a session browser over in the console, or hands it back: while held,
-    input from outside is refused. Only the API sets it."""
+    """A session browser is handed over to the owner in the console, or taken back: while
+    held, input on this route is refused (the owner's goes through its screen). Only the API
+    sets it."""
     refused = refuse_without_token(request)
     if refused is not None:
         return refused
@@ -245,8 +246,8 @@ async def handle_input(request: web.Request) -> web.Response:
     # The browser that has the page, and so the display its input goes to.
     browser = await request.app[BROWSERS].page_of(key, target)
     if browser.held:
-        return error(f"the owner has this browser in the console; wait until GET /v1/browsers/{key} says held "
-                     "false", 409)
+        return error(f"the owner has this browser: you handed it over (take it back with `stealthbox take-back "
+                     f"{key}`), or a question is waiting on the owner (answer it once they are done)", 409)
     # A frozen page would take the input without drawing it.
     await resting.wake(browser, request.app[BROWSERS].config.input_grace_seconds)
     async with cdp.session(cdp.page_url(browser.port, target)) as session:

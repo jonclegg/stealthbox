@@ -380,8 +380,9 @@ class FakeBox:
         if not any(page["id"] == body.get("target") and page["type"] == "page" for page in pages):
             return web.json_response({"error": f"browser {key} has no page {body.get('target')}"}, status=404)
         if browser.held:
-            return web.json_response({"error": f"the owner has this browser in the console; wait until GET "
-                                               f"/v1/browsers/{key} says held false"}, status=409)
+            return web.json_response({"error": f"the owner has this browser: you handed it over (take it back "
+                                               f"with `stealthbox take-back {key}`), or a question is waiting on "
+                                               f"the owner (answer it once they are done)"}, status=409)
         browser.last_active = time.monotonic()
         self.inputs.append(body)
         return web.json_response({"ok": True, "origin": [0, 0], "zoom": 1.0, "actions": len(body["actions"]),

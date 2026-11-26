@@ -33,12 +33,15 @@ class Pool(Protocol):
         """Close it, its cookies copied back first. Blocks until it has closed."""
         ...
 
-    def take(self, key: str) -> None:
-        """The owner takes it over in the console: outside input is refused, and a help run
-        working in it holds."""
+    def hand_over(self, key: str) -> None:
+        """The bot hands it to the owner: every input but the owner's in the console is
+        refused, and a help run working in it holds. One handed over already stays so."""
         ...
 
-    def give(self, key: str) -> None: ...
+    def take_back(self, key: str) -> None:
+        """It is the bot's again, and a help run held by the hand-over carries on. One not
+        handed over stays so."""
+        ...
 
     def shot(self, key: str) -> bytes:
         """Its screen now, a JPEG at most 640 px wide, waking nothing. Raises SurfaceError when

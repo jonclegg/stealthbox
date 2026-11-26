@@ -14,12 +14,15 @@ longest closes, one each check. Tabs that CDP clients left open once filled a la
 memory and swap, the kernel killed processes host-wide, and Chrome hung for three hours.
 
 A help run (a task's message) works in the bot's browser the task names; the store makes
-sure one task at a time works or waits there. Taking a browser over in the console holds it
-(the box refuses outside input) and pauses a help run working in it; handing it back
-resumes it.
+sure one task at a time works or waits there. The bot hands its browser over to the owner
+(`hand_over`): the box refuses every input but the owner's in the console, and a help run
+working in it is paused; `take_back` makes it the bot's again and the run goes on. A help
+run that asks what only the owner can do hands the browser over itself, and the bot's
+answer to that question takes it back before the run goes on. Nobody else changes who has
+a browser.
 
 At each check the pool reads each open browser's front page, so the console's list follows
-it; a browser opening, closing, taken over, handed back or moving to another address moves
+it; a browser opening, closing, handed over, taken back or moving to another address moves
 the task store's change counter.
 
 One lock guards the pool's own state. It is never held across a call to a browser or to
@@ -57,6 +60,8 @@ ID_LENGTH = 22
 # What a bot told no does: never another bot's browser, which it cannot tell from its own.
 CLOSE_YOURS = "close a browser you opened yourself (stealthbox close <your browser's id>) or wait; there is no queue"
 SHOT_WIDTH = 640
+NOT_TAKEN_BACK = ("Stealthbox could not take your browser {browser} back from the owner: {why}. Nothing was done. "
+                  "Run `stealthbox take-back {browser}`, then send the message again.")
 
 class PoolBrowser(Protocol):
     """A browser as the pool holds it (browser.BoxBrowser)."""
@@ -203,14 +208,15 @@ class TaskPool:
         if browser.thread.is_alive():
             raise BoxError(f"browser {key} is still closing; ask again in a moment")
 
-    def take(self, key: str) -> None:
-        """The owner takes the browser over in the console: the box refuses outside input, and
-        a help run working in it holds after its current step."""
+    def hand_over(self, key: str) -> None:
+        """The bot hands its browser to the owner: the box refuses every input but the owner's
+        in the console, and a help run working in it holds after its current step. One handed
+        over already stays so."""
         self._hold(key, True)
 
-    def give(self, key: str) -> None:
-        """The owner hands the browser back: outside input is let in again, and a help run held
-        by the takeover carries on."""
+    def take_back(self, key: str) -> None:
+        """The browser is the bot's again: its input is let in, and a help run held by the
+        hand-over carries on. One not handed over stays so."""
         self._hold(key, False)
 
     def shot(self, key: str) -> bytes:
@@ -248,8 +254,22 @@ class TaskPool:
 
     def run(self, task_id: str, message: int) -> None:
         """Queue a message's run in the browser its task names. A browser closed meanwhile ends
-        the run at once, failed, saying so; one the owner holds starts it held."""
+        the run at once, failed, saying so; one the owner holds starts it held. The answer to
+        a question only the owner could act on takes the browser back first: the owner is
+        done, and the box must let the agent's input in again."""
         state = self.store.state(task_id)
+        if self._answers_the_owners_question(task_id, message):
+            try:
+                self.take_back(state.browser)
+            except NoSuchBrowser:
+                pass  # it closed meanwhile: the run ends below, saying so
+            except BoxError as error:
+                logger.warning("Task %s: browser %s was not taken back: %s", task_id, state.browser,
+                               first_line(error))
+                if self.store.started(task_id, message, None):
+                    self.store.result(task_id, message, FAILED, BROWSER, NOT_TAKEN_BACK.format(
+                        browser=state.browser, why=first_line(error)), [], 0.0, None)
+                return
         with self.lock:
             held = state.browser in self.held
         if held and not state.paused:
@@ -316,6 +336,16 @@ class TaskPool:
     def watched(self, key: str) -> bool:
         with self.lock:
             return self.viewers.get(key, 0) > 0 or key in self.held
+
+    def question_for_the_owner(self, key: str) -> None:
+        """The help run in the browser is about to ask what only the owner can do: the browser
+        is the owner's until the bot answers. Called by the browser's own worker, before the
+        question is in the task's log, so the bot never reads a question whose browser the
+        owner cannot yet work in; the run has ended, so there is nothing to pause."""
+        self.box.held(key, True)
+        with self.lock:
+            self.held.add(key)
+        self.store.note_change()
 
     def closed(self, browser: PoolBrowser) -> None:
         use = self._memory_use()
@@ -419,7 +449,7 @@ class TaskPool:
                 with self.lock:
                     self._add(key).put(Open(None, session["egress"]))
                     if session["held"]:
-                        self.held.add(key)       # the owner still has it in the console
+                        self.held.add(key)       # handed over before the restart: still the owner's
                 continue
             try:
                 self.box.close(key)
@@ -461,9 +491,16 @@ class TaskPool:
             browser.pause_run(held)
         self.store.note_change()
 
+    def _answers_the_owners_question(self, task_id: str, message: int) -> bool:
+        """Whether the message answers a question only the owner could act on (one with a
+        `url`). Read from the task's log, so it holds after a restart of the API too."""
+        entries = {entry["seq"]: entry for entry in self.store.entries(task_id)}
+        question = entries.get(entries[message].get("answers"))
+        return question is not None and question["url"] is not None
+
     def _pause_quietly(self, task_id: str) -> None:
-        """Mark the task's run taken over if it is still working: one that ended meanwhile has
-        nothing to take over, which is no failure of the hold."""
+        """Mark the task's run held if it is still working: one that ended meanwhile has
+        nothing to hold, which is no failure of the hand-over."""
         try:
             self.store.pause(task_id)
         except Refused:

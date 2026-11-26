@@ -1,6 +1,6 @@
 """The pool's rules, with browsers that only record what they are asked and a box that answers
 from memory: a browser per bot and its id, the cap with no queue, idle close and its
-exceptions, the memory guard, taking over, help runs in the browser a task names, live
+exceptions, the memory guard, handing over and taking back, help runs in the browser a task names, live
 views, the front page each check, and never a lock held across a browser or box call."""
 
 from __future__ import annotations
@@ -97,6 +97,7 @@ class FakeBox:
         self.running: dict[str, dict] = {}          # what GET / says the box runs
         self.pages_of: dict[str, list[dict]] = {}
         self.held_calls: list[tuple[str, bool]] = []
+        self.refuses_hold: str | None = None        # set: the box refuses the held flag, saying this
         self.closed: list[str] = []
 
     def ready(self) -> bool:
@@ -113,6 +114,8 @@ class FakeBox:
 
     def held(self, key: str, held: bool) -> None:
         self.probe("held")
+        if self.refuses_hold is not None:
+            raise BoxError(self.refuses_hold)
         self.held_calls.append((key, held))
 
     def close(self, key: str) -> bool:
@@ -166,7 +169,20 @@ class World:
         if state == "stopped":
             self.store.result(task_id, 2, DONE, None, "Found.", [], 0.0, None)
         if state == "waiting":
-            self.store.question(task_id, 2, CALLER, "Sign in, please.", "http://console", 0.0, None)
+            self.store.question(task_id, 2, CALLER, "Which size?", None, 0.0, None)
+
+    def asks_the_owner(self, task_id: str, browser: FakeBrowser) -> None:
+        """The run in progress ends in a question only the owner can act on, as the browser's
+        worker reports it: the browser handed over first, then the question."""
+        running = self.store.state(task_id).running
+        self.pool.question_for_the_owner(browser.key)
+        self.store.question(task_id, running, CALLER, "Sign in, please.", "http://console#" + browser.key, 0.0, None)
+
+    def answer(self, task_id: str, message_id: str, text: str = "done, carry on") -> int:
+        """The bot's answer, as the API takes it: in the log, then its run handed to the pool."""
+        accepted = self.store.message(task_id, message_id, text, CALLER)
+        self.pool.run(task_id, accepted.run)
+        return accepted.run
 
     def unused_for(self, browser: FakeBrowser, seconds: float) -> None:
         self.box.running[browser.key]["idle_seconds"] = seconds
@@ -236,7 +252,7 @@ def test_a_browser_the_box_is_still_starting_keeps_its_place_until_it_is_closed_
 
 
 def test_a_browser_that_is_not_open_is_no_such_browser(world):
-    for call in (world.pool.view, world.pool.take, world.pool.give, world.pool.close_browser, world.pool.shot):
+    for call in (world.pool.view, world.pool.hand_over, world.pool.take_back, world.pool.close_browser, world.pool.shot):
         with pytest.raises(NoSuchBrowser):
             call("b_" + "0" * 22)
 
@@ -284,38 +300,146 @@ def test_pause_and_resume_reach_the_run(world):
     assert browser.pauses == [True, False]
 
 
-# Taking over
+# Handing over and taking back
 
-def test_taking_over_holds_the_browser_in_the_box_and_pauses_its_help_run_until_handed_back(world):
+def test_handing_over_holds_the_browser_in_the_box_and_pauses_its_help_run_until_taken_back(world):
     browser = world.open()
     world.task("task-one", browser)
     changes = world.store.changes
-    world.pool.take(browser.key)
+    world.pool.hand_over(browser.key)
     assert world.box.held_calls == [(browser.key, True)] and world.pool.view(browser.key)["held"]
     assert world.store.state("task-one").paused and browser.pauses == [True]
     assert world.pool.watched(browser.key), "held awake while the owner has it"
-    world.pool.give(browser.key)
+    world.pool.take_back(browser.key)
     assert world.box.held_calls[-1] == (browser.key, False) and not world.pool.view(browser.key)["held"]
     assert not world.store.state("task-one").paused and browser.pauses == [True, False]
     assert world.store.changes > changes + 1
 
 
-def test_taking_over_a_browser_whose_run_has_ended_or_asks_is_no_failure(world):
-    """The run can end between the check and the pause: the hold stands, and the owner is
+def test_handing_over_twice_and_taking_back_what_is_not_handed_over_change_nothing(world):
+    browser = world.open()
+    world.task("task-one", browser)
+    world.pool.take_back(browser.key)
+    assert not world.pool.view(browser.key)["held"] and not world.store.state("task-one").paused
+    world.pool.hand_over(browser.key)
+    world.pool.hand_over(browser.key)
+    assert world.pool.view(browser.key)["held"]
+    assert [entry["kind"] for entry in world.store.entries("task-one")].count("paused") == 1
+    world.pool.take_back(browser.key)
+    world.pool.take_back(browser.key)
+    assert not world.pool.view(browser.key)["held"]
+    assert [entry["kind"] for entry in world.store.entries("task-one")].count("resumed") == 1
+
+
+def test_handing_over_a_browser_whose_run_has_ended_or_asks_is_no_failure(world):
+    """The run can end between the check and the pause: the hold stands, and the bot is
     not told 409."""
     browser = world.open()
     world.task("task-one", browser, state="waiting")
-    world.pool.take(browser.key)
+    world.pool.hand_over(browser.key)
     assert world.pool.view(browser.key)["held"] and not world.store.state("task-one").paused
-    world.pool.give(browser.key)
+    world.pool.take_back(browser.key)
 
 
 def test_a_run_started_in_a_browser_the_owner_holds_starts_paused(world):
     browser = world.open()
-    world.pool.take(browser.key)
+    world.pool.hand_over(browser.key)
     world.store.create("task-one", "Find it", CALLER, browser=browser.key)
     world.pool.run("task-one", 2)
     assert world.store.state("task-one").paused and browser.items[-1] == RunMessage("task-one", 2)
+
+
+def test_a_question_for_the_owner_hands_the_browser_over_and_pauses_nothing(world):
+    browser = world.open()
+    world.task("task-one", browser)
+    changes = world.store.changes
+    world.asks_the_owner("task-one", browser)
+    assert world.box.held_calls == [(browser.key, True)] and world.pool.view(browser.key)["held"]
+    assert world.pool.watched(browser.key), "held awake while the owner has it"
+    kinds = [entry["kind"] for entry in world.store.entries("task-one")]
+    assert kinds[-1] == "question" and "paused" not in kinds and browser.pauses == []
+    assert world.store.changes > changes + 1
+
+
+def test_the_answer_to_the_owners_question_takes_the_browser_back_before_its_run_is_queued(world):
+    """Held, the box refuses the agent's input as it does the bot's, and the run would start
+    paused with nobody to resume it."""
+    browser = world.open()
+    world.task("task-one", browser)
+    world.asks_the_owner("task-one", browser)
+    order = []
+    world.box.held = lambda key, held: order.append(("held", held))
+    browser.put = lambda item: order.append(item)
+    answer = world.answer("task-one", "answer-1")
+    assert [step for step in order if step != AWAKE] == [("held", False), RunMessage("task-one", answer)]
+    assert not world.pool.view(browser.key)["held"] and not world.store.state("task-one").paused
+
+
+def test_a_second_question_for_the_owner_hands_the_browser_over_again(world):
+    browser = world.open()
+    world.task("task-one", browser)
+    world.asks_the_owner("task-one", browser)
+    answer = world.answer("task-one", "answer-1")
+    world.store.started("task-one", answer, None)
+    world.asks_the_owner("task-one", browser)
+    assert world.pool.view(browser.key)["held"]
+    world.answer("task-one", "answer-2")
+    assert not world.pool.view(browser.key)["held"]
+    assert world.box.held_calls == [(browser.key, True), (browser.key, False)] * 2
+
+
+def test_only_the_answer_to_the_owners_question_takes_the_browser_back(world):
+    """A browser the bot handed over itself stays the owner's through an answer to a question
+    of the bot's own, and through a new message: the bot takes it back."""
+    browser = world.open()
+    world.task("task-one", browser, state="waiting")
+    world.pool.hand_over(browser.key)
+    world.answer("task-one", "answer-1", "Medium")
+    assert world.pool.view(browser.key)["held"] and world.store.state("task-one").paused
+    world.pool.take_back(browser.key)
+    assert not world.store.state("task-one").paused
+
+
+def test_an_answer_whose_browser_the_box_will_not_give_back_ends_its_run_failed_saying_so(world):
+    browser = world.open()
+    world.task("task-one", browser)
+    world.asks_the_owner("task-one", browser)
+    world.box.refuses_hold = "the box did not answer"
+    answer = world.answer("task-one", "answer-1")
+    result = world.store.state("task-one").result
+    assert (result.outcome, result.why) == (FAILED, BROWSER) and RunMessage("task-one", answer) not in browser.items
+    assert result.text == (f"Stealthbox could not take your browser {browser.key} back from the owner: the box did "
+                           f"not answer. Nothing was done. Run `stealthbox take-back {browser.key}`, then send the "
+                           f"message again.")
+    assert world.pool.view(browser.key)["held"], "still the owner's, as the box has it"
+
+
+def test_the_answer_for_a_browser_closed_while_the_owner_had_it_ends_failed_saying_it_closed(world):
+    browser = world.open()
+    world.task("task-one", browser)
+    world.asks_the_owner("task-one", browser)
+    world.pool.close_browser(browser.key)
+    browser.finish_closing()
+    assert browser.key not in world.pool.held, "closing it ends the hold"
+    held_calls = list(world.box.held_calls)
+    world.answer("task-one", "answer-1")
+    result = world.store.state("task-one").result
+    assert (result.outcome, result.why, result.text) == (FAILED, BROWSER, BROWSER_CLOSED.format(browser=browser.key))
+    assert world.box.held_calls == held_calls
+
+
+def test_a_question_asked_before_a_restart_is_still_answered_by_taking_the_browser_back(world):
+    """The API's restart keeps the box's hold (`take_up`) and the question; which answer takes
+    the browser back is read from the task's log, not remembered."""
+    key = "b_" + "Held12" * 3 + "Zz99"
+    world.box.running = {key: {"egress": "direct", "opened": 1_699_000_000.0, "idle_seconds": 3, "held": True}}
+    world.store.create("task-one", "Find it", CALLER, browser=key)
+    world.store.started("task-one", 2, None)
+    world.store.question("task-one", 2, CALLER, "Sign in, please.", "http://console#" + key, 0.0, None)
+    world.pool.take_up()
+    assert world.pool.view(key)["held"]
+    world.answer("task-one", "answer-1")
+    assert world.box.held_calls == [(key, False)] and not world.pool.view(key)["held"]
 
 
 # Closing
@@ -359,13 +483,13 @@ def test_a_browser_whose_help_run_waits_on_a_question_does_not_idle_close_or_clo
 def test_a_watched_held_or_working_browser_does_not_idle_close(world):
     watched, held = world.open(), world.open()
     world.pool.viewer(watched.key)
-    world.pool.take(held.key)
+    world.pool.hand_over(held.key)
     for browser in (watched, held):
         world.unused_for(browser, 10_000)
     world.pool.tick()
     assert not watched.closing and not held.closing
     world.pool.viewer_closed(watched.key)
-    world.pool.give(held.key)
+    world.pool.take_back(held.key)
     held.working = True
     world.pool.tick()
     assert watched.closing and not held.closing
@@ -470,7 +594,7 @@ def test_at_the_start_the_bots_browsers_the_box_runs_are_taken_up_and_the_rest_c
     world.pool.take_up()
     assert set(world.pool.browsers) == {bots, held} and world.pool.browsers[bots].items == [Open(None, "proxy")]
     assert world.box.closed == ["s_smoke.0a1b", "s_task-one"]
-    # The owner's hold outlives the API's restart: still held, still spared.
+    # A hand-over outlives the API's restart: still the owner's, still spared.
     assert world.pool.view(held)["held"] and not world.pool.view(bots)["held"]
 
 

@@ -54,6 +54,8 @@ CONNECT_STALLED = ("it could not connect to your browser within {seconds:g} s. T
                    "dialog (alert, confirm, prompt or leave-page) open in one of its pages: it stops new CDP "
                    "connections, and only the client that saw it open can answer it, so answer or dismiss it from "
                    "your own CDP client, then ask again")
+NOT_HANDED_OVER = ("This needs the owner in your browser ({question}), but Stealthbox could not hand the browser "
+                   "over to them: {why}.")
 FILES_NOT_HANDED_OVER = ("This task's files could not be handed to the owner of the data folder, so on the computer "
                          "running Stealthbox only an administrator may be able to open them")
 # A domain written in a message: labels, a dot, letters for the top level; with a scheme
@@ -125,6 +127,11 @@ class Owner(Protocol):
 
     def watched(self, key: str) -> bool: ...
 
+    def question_for_the_owner(self, key: str) -> None:
+        """The browser's help run is about to ask what only the owner can do: the browser is
+        handed over to the owner. BoxError when the box did not take the hold."""
+        ...
+
     def closed(self, browser: BoxBrowser) -> None:
         """The browser's worker has finished; its place is free."""
         ...
@@ -153,8 +160,8 @@ def cookie_key(cookie: dict) -> tuple[str, str, str]:
 def report(store: TaskStore, task_id: str, message: int, outcome: Outcome, console_link: str) -> None:
     """A run's outcome in the task's log: a question or a result. Every question is the
     caller's: one the owner must act on (the agent's "ask the user": a sign-in, a payment)
-    carries `console_link`, the console at the caller's browser, where the owner takes it
-    over; the caller tells its person, and answers the question once they are done."""
+    carries `console_link`, the console at the caller's browser, which the run has handed over
+    to the owner; the caller tells its person, and answers the question once they are done."""
     if outcome.kind in (ASK_USER, ASK_CALLER):
         url = console_link if outcome.kind == ASK_USER else None
         store.question(task_id, message, CALLER, outcome.text, url, outcome.cost_usd, outcome.site,
@@ -510,6 +517,8 @@ class BoxBrowser:
                 hold.close()
             if self.shutting_down and outcome.kind == CANCELLED:
                 return  # the API is stopping: at its next start the run reads as interrupted
+            if outcome.kind == ASK_USER:
+                outcome = self._hand_to_owner(task_id, outcome)
             outcome = self._hand_back(outcome, page, target)
             refused = services.data.hand_to_owner(PurePosixPath("tasks", task_id, "files"))
             if refused is not None:
@@ -551,6 +560,18 @@ class BoxBrowser:
             return Outcome(kind=FAILED, why=ERROR, text=INTERNAL_ERROR)
         finally:
             self.controls = previous
+
+    def _hand_to_owner(self, task_id: str, outcome: Outcome) -> Outcome:
+        """A run that ends in a question only the owner can act on hands the browser over to
+        them before it asks, so the console takes their mouse and keyboard by the time the bot
+        sends them the link. The bot's answer takes it back (the pool, as it queues the run)."""
+        try:
+            self.owner.question_for_the_owner(self.key)
+        except BoxError as error:
+            logger.warning("Task %s: browser %s was not handed over: %s", task_id, self.key, first_line(error))
+            return dataclasses.replace(outcome, kind=FAILED, why=BROWSER, text=NOT_HANDED_OVER.format(
+                question=outcome.text, why=first_line(error)))
+        return outcome
 
     def _hand_back(self, outcome: Outcome, page: Page, target: str) -> Outcome:
         """A run that ends in a result says that the bot's page is open and where it was left,

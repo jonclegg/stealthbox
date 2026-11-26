@@ -95,8 +95,17 @@ class Box:
 
 
 class Owner:
+    def __init__(self):
+        self.handed_over: list[str] = []
+        self.refuses: str | None = None      # set: the box refuses the hand-over, saying this
+
     def watched(self, key):
         return False
+
+    def question_for_the_owner(self, key):
+        if self.refuses is not None:
+            raise BoxError(self.refuses)
+        self.handed_over.append(key)
 
     def closed(self, browser):
         pass
@@ -181,7 +190,7 @@ def test_what_the_model_remembered_is_given_to_every_later_message(browser, stor
 
 @pytest.mark.parametrize("kind, url", [(ASK_USER, console_link(BOTS)), (ASK_CALLER, None)])
 def test_every_ask_is_a_question_for_the_caller_and_one_for_the_owner_links_to_the_console(store, kind, url):
-    """The bot tells its person, who takes the browser over in the console; the console asks nobody."""
+    """The bot tells its person, who works in the browser in the console; the console asks nobody."""
     store.create("task-one", "Buy a kettle", CALLER, browser=BOTS)
     store.started("task-one", 2, None)
     report(store, "task-one", 2, Outcome(kind=kind, text="Over to you.", cost_usd=0.02, site="shop.example",
@@ -231,7 +240,7 @@ def test_stop_mid_run_ends_it_cancelled(browser, store, monkeypatch):
     assert store.state("task-one").result.outcome == CANCELLED and browser.controls is None
 
 
-def test_a_run_started_while_its_task_is_taken_over_starts_held_and_is_handed_back(browser, store, monkeypatch):
+def test_a_run_started_while_its_browser_is_handed_over_starts_held_and_goes_on_when_taken_back(browser, store, monkeypatch):
     seen = []
 
     def held(job):
@@ -295,6 +304,7 @@ WORKER_THAT_DIES = textwrap.dedent("""
 
     class Owner:
         def watched(self, key): return False
+        def question_for_the_owner(self, key): pass
         def closed(self, browser): pass
 
     data = Data({data!r})
@@ -424,6 +434,41 @@ def test_a_browser_with_no_page_ends_the_run_failed_saying_so(browser, store, mo
     result = store.state("task-one").result
     assert (result.outcome, result.why) == (FAILED, BROWSER) and browser.jobs == []
     assert result.text == "Stealthbox could not work in your browser: it has no page open. Nothing was done."
+
+
+def test_a_run_that_needs_the_owner_hands_the_browser_over_before_it_asks(browser, store, monkeypatch):
+    """Asked first, a bot quick to answer would have its answer's take-back undone by the hand-over."""
+    handed_over_at = []
+    browser.owner.question_for_the_owner = lambda key: handed_over_at.append(
+        (key, [entry["kind"] for entry in store.entries("task-one")][-1]))
+    plays(monkeypatch, browser, Outcome(kind=ASK_USER, text="Sign in to the shop, please."))
+    store.create("task-one", "Buy a kettle", CALLER, browser=BOTS)
+    browser._run("task-one", 2)
+    assert handed_over_at == [(BOTS, "started")]
+    waiting = store.state("task-one").waiting
+    assert (waiting.text, waiting.url) == ("Sign in to the shop, please.", console_link(BOTS))
+
+
+@pytest.mark.parametrize("outcome", [Outcome(kind=ASK_CALLER, text="Which size?"), Outcome(kind=DONE, text="Done."),
+                                     Outcome(kind=FAILED, why=STUCK, text="Stuck.")])
+def test_a_question_of_the_bots_own_or_a_result_hands_nothing_over(browser, store, monkeypatch, outcome):
+    plays(monkeypatch, browser, outcome)
+    store.create("task-one", "Buy a kettle", CALLER, browser=BOTS)
+    browser._run("task-one", 2)
+    assert browser.owner.handed_over == []
+
+
+def test_a_browser_the_box_will_not_hand_over_ends_the_run_failed_with_the_question(browser, store, monkeypatch):
+    """A question whose link opens a browser the owner cannot work in would wait for ever."""
+    browser.owner.refuses = "the box did not answer"
+    plays(monkeypatch, browser, Outcome(kind=ASK_USER, text="Sign in to the shop, please.", cost_usd=0.02))
+    store.create("task-one", "Buy a kettle", CALLER, browser=BOTS)
+    browser._run("task-one", 2)
+    result = store.state("task-one").result
+    assert (result.outcome, result.why, result.cost_usd) == (FAILED, BROWSER, 0.02)
+    assert result.text.startswith("This needs the owner in your browser (Sign in to the shop, please.), but "
+                                  "Stealthbox could not hand the browser over to them: the box did not answer.")
+    assert browser.kept_for is None, "nothing waits, so the bot's browser is let go"
 
 
 @pytest.mark.parametrize("outcome, let_go", [(Outcome(kind=DONE, text="Done."), True),

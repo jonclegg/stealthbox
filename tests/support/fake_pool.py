@@ -5,14 +5,17 @@ test plays the run it would have made.
     browser = pool.add_browser(url="https://example.com/", title="Example")   # as a bot's `stealthbox open`
     store.create("task-one", "Find the price", CALLER, browser=browser)
     pool.started("task-one")                     # the run for the task's newest queued message begins
-    pool.ask("task-one", "Sign in, please", url="http://127.0.0.1:8423/console#" + browser)
+    pool.ask("task-one", "Sign in, please", url="http://127.0.0.1:8423/console#" + browser)   # handed over
+    pool.hand_over(browser); pool.take_back(browser)             # as a bot's `stealthbox hand-over`, `take-back`
     pool.finish("task-one", "The price is $5")
     pool.navigate(browser, "https://example.com/cart", "Cart")   # its front page moves, as a pool check sees it
 
 A test that wants the runs played by themselves sets `on_run` (see `scripted_runs.py`).
-`stop` does what the real pool does: a run in progress ends with a cancelled result. `take`
-and `give` hold the browser and pause or resume the help run working in it, as the real
-pool does, and every change to a browser moves the store's change counter.
+`stop` does what the real pool does: a run in progress ends with a cancelled result.
+`hand_over` and `take_back` hold the browser for the owner and pause or resume the help run
+working in it; a run that asks with a `url` hands its browser over, and the run of the
+answer to that question takes it back first, all as the real pool does. Every change to a
+browser moves the store's change counter.
 """
 
 from __future__ import annotations
@@ -92,12 +95,12 @@ class FakePool:
         del self.browsers[key]
         self.store.note_change()
 
-    def take(self, key: str) -> None:
-        self.calls.append(("take", key))
+    def hand_over(self, key: str) -> None:
+        self.calls.append(("hand_over", key))
         self._hold(key, True)
 
-    def give(self, key: str) -> None:
-        self.calls.append(("give", key))
+    def take_back(self, key: str) -> None:
+        self.calls.append(("take_back", key))
         self._hold(key, False)
 
     def shot(self, key: str) -> bytes:
@@ -124,6 +127,12 @@ class FakePool:
 
     def run(self, task_id: str, message: int) -> None:
         self.calls.append(("run", task_id, message))
+        entries = {entry["seq"]: entry for entry in self.store.entries(task_id)}
+        question = entries.get(entries[message].get("answers"))
+        browser = self.store.state(task_id).browser
+        if question is not None and question["url"] is not None and browser in self.browsers:
+            # The owner is done: the browser is the bot's again before the run goes on.
+            self._hold(browser, False)
         if self.on_run is not None:
             self.on_run(task_id, message)
 
@@ -170,8 +179,12 @@ class FakePool:
         return message
 
     def ask(self, task_id: str, text: str, url: str | None = None, site: str | None = "example.com") -> None:
-        """The run asks its caller; with `url` (the console at the browser) the owner must act there."""
+        """The run asks its caller; with `url` (the console at the browser) the owner must act
+        there, and the browser is handed over to them first."""
         message = self._running(task_id)
+        if url is not None:
+            self._browser(self.store.state(task_id).browser).held = True
+            self.store.note_change()
         self.store.question(task_id, message, CALLER, text, url, 0.01, site)
 
     def finish(self, task_id: str, text: str, outcome: str = DONE, why: str | None = None,

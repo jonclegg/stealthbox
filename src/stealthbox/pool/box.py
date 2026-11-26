@@ -89,8 +89,8 @@ class Box:
         self._request("POST", f"/sessions/{key}/awake", {"awake": awake}, self.call_seconds, authorised=True)
 
     def held(self, key: str, held: bool) -> None:
-        """The owner has the browser in the console (or has handed it back): the box refuses
-        input from outside while it is held."""
+        """The browser is handed over to the owner (or taken back): the box refuses its input
+        route while it is held."""
         self._request("POST", f"/sessions/{key}/held", {"held": held}, self.call_seconds, authorised=True)
 
     def sessions(self) -> dict[str, dict]:

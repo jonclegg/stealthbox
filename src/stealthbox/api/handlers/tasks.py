@@ -23,6 +23,7 @@ from stealthbox.api.http import (
     reply,
     text_field,
 )
+from stealthbox.pool.box import BoxError
 from stealthbox.pool.types import NoSuchBrowser
 from stealthbox.tasks.log import BROWSER_ID, CALLER, TASK_ID, USER, State, StepsFile, view
 from stealthbox.tasks.store import Accepted, NoSuchTask
@@ -221,9 +222,32 @@ async def get_file(request: web.Request) -> web.StreamResponse:
     return response
 
 
+def owners_browser(context: Context, task_id: str) -> str | None:
+    """The task's browser, when the task waits on a question only the owner can act on: its
+    run handed that browser over to the owner."""
+    state = context.store.state(task_id)
+    return state.browser if state.waiting is not None and state.waiting.url is not None else None
+
+
+def take_back(context: Context, browser: str | None, what: str) -> None:
+    """A question withdrawn (its task stopped or closed) ends the hand-over its run made: the
+    answer that would have taken the browser back never comes."""
+    if browser is None:
+        return
+    try:
+        context.pool.take_back(browser)
+    except NoSuchBrowser:
+        pass  # it closed meanwhile, which ended the hand-over
+    except BoxError as error:
+        raise ApiError(502, f"{what}, but the box did not take browser {browser} back from the owner: {error}",
+                       f"stealthbox take-back {browser}") from None
+
+
 def stopped(context: Context, task_id: str, sender: str) -> dict:
+    handed_over = owners_browser(context, task_id)
     context.store.stop(task_id, sender)
     context.pool.stop(task_id)
+    take_back(context, handed_over, "the task is stopped")
     # Read after the pool: a run it ends reports its cancelled result at once, or a moment later.
     return current(context, task_id)
 
@@ -241,8 +265,10 @@ def resumed(context: Context, task_id: str) -> dict:
 
 
 def closed(context: Context, task_id: str, sender: str) -> dict:
+    handed_over = owners_browser(context, task_id)
     context.store.close(task_id, sender)
     context.pool.close(task_id)
+    take_back(context, handed_over, "the task is closed")
     return current(context, task_id)
 
 

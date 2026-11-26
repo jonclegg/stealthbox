@@ -465,7 +465,8 @@ async def test_input_to_a_browser_the_owner_holds_is_refused(session, xdotool):
     await box.client.post("/sessions/s_one/held", json={"held": True}, headers=AUTH)
     refused = await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111", "actions": []})
     assert refused.status == 409 and (await refused.json()) == {
-        "error": "the owner has this browser in the console; wait until GET /v1/browsers/s_one says held false"}
+        "error": "the owner has this browser: you handed it over (take it back with `stealthbox take-back s_one`), "
+                 "or a question is waiting on the owner (answer it once they are done)"}
     assert xdotool.scripts == []
     await box.client.post("/sessions/s_one/held", json={"held": False}, headers=AUTH)
     assert (await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111",

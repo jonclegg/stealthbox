@@ -1,4 +1,5 @@
-"""Bots' browsers: open, list, read, close, take over and hand back, and a preview of the screen.
+"""Bots' browsers: open, list, read, close, hand over to the owner and take back, and a preview of
+the screen.
 
 Every pool call runs off the event loop: opening one takes seconds to minutes, closing
 waits for its cookies to be copied back, and the rest asks the box."""
@@ -63,23 +64,26 @@ async def close_browser(request: web.Request) -> web.Response:
     return reply({"closed": True})
 
 
-async def take_browser(request: web.Request) -> web.Response:
+async def hand_over_browser(request: web.Request) -> web.Response:
+    """The bot hands its browser to the owner. The answer carries where the owner works in it:
+    the console at that browser, from the address that works now (the share's while shared)."""
     context = context_of(request)
     key = browser_id(request)
     try:
-        await asyncio.to_thread(context.pool.take, key)
+        await asyncio.to_thread(context.pool.hand_over, key)
     except BoxError as error:
-        raise ApiError(502, f"the box did not take the browser over: {error}", None) from None
-    return reply(await asyncio.to_thread(context.pool.view, key))
+        raise ApiError(502, f"the box did not hand the browser over: {error}", f"stealthbox hand-over {key}") from None
+    view = await asyncio.to_thread(context.pool.view, key)
+    return reply({**view, "console_url": context.share.console_link(key)})
 
 
-async def give_browser(request: web.Request) -> web.Response:
+async def take_back_browser(request: web.Request) -> web.Response:
     context = context_of(request)
     key = browser_id(request)
     try:
-        await asyncio.to_thread(context.pool.give, key)
+        await asyncio.to_thread(context.pool.take_back, key)
     except BoxError as error:
-        raise ApiError(502, f"the box did not take the browser back: {error}", None) from None
+        raise ApiError(502, f"the box did not take the browser back: {error}", f"stealthbox take-back {key}") from None
     return reply(await asyncio.to_thread(context.pool.view, key))
 
 

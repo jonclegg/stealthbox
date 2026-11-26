@@ -11,11 +11,15 @@ data, as a restart (the browsers are the fake pool's, so a restart starts with n
     server.create("task-one", "Get past the check", browser=browser)  # a help run in it
     server.started("task-one")
     server.step("task-one", "Clicked Search", observation="The shop's front page")
-    server.ask("task-one", "Sign in to the shop, please.", url=server.console_link(browser))
+    server.ask("task-one", "Sign in to the shop, please.", url=server.console_link(browser))   # handed over
+    server.hand_over(browser)                                         # as a bot's `stealthbox hand-over`
+    server.take_back(browser)                                         # as a bot's `stealthbox take-back`
     server.close_browser(browser)
 
-Taking a browser over and handing it back are the console's own calls (POST
-/v1/browsers/{id}/take and /give); `server.browser(id)` reads what the API answers for it.
+Who has a browser is the bot's to change, never the console's: `hand_over` and `take_back`
+call the API's routes with the API token, as the client does; a run that asks with a `url`
+hands its browser over, and the answer to that question (`message`) takes it back.
+`server.browser(id)` reads what the API answers for it.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ import json
 import socket
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 from aiohttp import web
@@ -169,6 +174,20 @@ class ConsoleServer:
     def browser(self, browser: str) -> dict:
         """The browser as GET /v1/browsers/{id} answers it."""
         return self.pool.view(browser)
+
+    def hand_over(self, browser: str) -> dict:
+        """Its bot hands it to the owner (POST /v1/browsers/{id}/hand-over, the API token); the answer."""
+        return self._as_the_bot(f"/v1/browsers/{browser}/hand-over")
+
+    def take_back(self, browser: str) -> dict:
+        """Its bot takes it back (POST /v1/browsers/{id}/take-back, the API token); the answer."""
+        return self._as_the_bot(f"/v1/browsers/{browser}/take-back")
+
+    def _as_the_bot(self, path: str) -> dict:
+        request = urllib.request.Request(self.url + path, data=b"", method="POST",
+                                         headers={"Authorization": f"Bearer {self.context.token.value}"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.loads(response.read())
 
     def console_link(self, browser: str) -> str:
         return self.context.share.console_link(browser)
