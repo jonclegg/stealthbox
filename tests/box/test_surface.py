@@ -35,7 +35,7 @@ def surface(playwright, site, tmp_path) -> Iterator[ScreenSurface]:
     page = browser.contexts[0].pages[0]
     page.goto(site)
     page.bring_to_front()
-    surface = ScreenSurface(box, lambda: opened.display, page, config)
+    surface = ScreenSurface(box, KEY, opened.display, page, config)
     # A loaded page reaches the display a moment later (Chrome paints, then X shows it): the
     # first run in the image grabbed the screen before it, 2 times in 16.
     # Until then the display is one flat colour where the page has content, which the surface

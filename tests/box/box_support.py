@@ -10,6 +10,8 @@ from patchright.sync_api import Page
 
 BOX = os.environ.get("STEALTHBOX_BOX_URL", "http://127.0.0.1:9222")
 API = os.environ.get("STEALTHBOX_API_URL", "http://127.0.0.1:8423")
+# The browser these tests drive, as a bot drives its own: a session browser under a bot's id.
+BOTS = "b_" + "boxtest" * 3 + "x"
 
 # The page input lands on: it records every event with its time and whether it is trusted.
 EVENTS_PAGE = """<!doctype html><html><head><title>events</title><style>
@@ -57,9 +59,13 @@ def target_id(page: Page) -> str:
         session.detach()
 
 
-def send_input(page: Page, actions: list[dict]) -> dict:
-    return box_post("/input", {"target": target_id(page), "actions": actions})
+def send_input(page: Page, actions: list[dict], browser: str = BOTS) -> dict:
+    return box_post("/input", {"browser": browser, "target": target_id(page), "actions": actions})
 
 
 def main_status() -> dict:
     return box_get("/")["processes"]["main"]
+
+
+def bots_status() -> dict:
+    return box_get("/")["processes"][BOTS]
