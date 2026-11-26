@@ -359,13 +359,7 @@ class BoxBrowser:
                 # Its driver dies after a connect cut short ("session closed" under it): a new one.
                 self._restart_driver()
                 raise PageUnreachable(CONNECT_STALLED.format(seconds=seconds)) from error
-            if self.bots:
-                # Patchright's connect points every download of the browser at a folder of its own,
-                # which goes when the connection does: the bot's downloads go back to Chrome's way.
-                session = self.connection.new_browser_cdp_session()
-                session.send("Browser.setDownloadBehavior", {"behavior": "default"})
-                session.detach()
-            else:
+            if not self.bots:
                 self.watcher.watch(self.connection.contexts[0])
         return self.connection.contexts[0]
 
@@ -564,11 +558,19 @@ class BoxBrowser:
     def _let_go(self) -> None:
         """A help run that stopped hands the bot's browser back whole: connected, its watcher
         would hold every dialog the bot meets afterwards, and Patchright would keep its pages.
-        A question keeps it, for the person who answers in the console."""
+        A question keeps it, for the person who answers in the console. Patchright's connect
+        pointed every download of the browser at a folder of its own, which goes with the
+        connection: the bot's downloads go back to Chrome's way (the run's own were saved)."""
+        connected = self.connection is not None
         if self.cut.is_set():
             self.connection = None  # its driver is dead: there is nothing to close
-        elif self.connection is not None:
+        elif connected:
             self._drop_connection()
+        if connected and self.bots:
+            try:
+                self.services.box.default_downloads(self.key)
+            except BoxError as error:
+                logger.warning("Browser %s's downloads were not set back to Chrome's way: %s", self.key, error)
         self.kept_for = None
         self.watcher = Watcher(None)
         self.surface = None

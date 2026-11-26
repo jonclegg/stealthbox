@@ -71,6 +71,10 @@ class Box:
     def __init__(self):
         self.holds = []
         self.listing: list[dict] = []
+        self.downloads_set_back: list[str] = []
+
+    def default_downloads(self, key):
+        self.downloads_set_back.append(key)
 
     def cookies(self, key):
         return []
@@ -432,6 +436,8 @@ def test_a_help_run_lets_go_of_the_bots_browser_when_it_stops(browser, store, mo
     store.create("task-one", "Press and hold the button", CALLER, browser=BOTS)
     browser._run("task-one", 2)
     assert dropped == ([True] if let_go else [])
+    # Patchright's download folder goes with the connection: the bot's downloads go back to Chrome's way.
+    assert browser.services.box.downloads_set_back == ([BOTS] if let_go else [])
 
 
 def test_a_release_lets_go_only_of_the_connection_its_own_task_kept(browser, store, monkeypatch):

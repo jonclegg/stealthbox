@@ -128,6 +128,10 @@ class Box:
             params.append(param)
         self._run(self._commands(key, [("Storage.setCookies", {"cookies": params})]))
 
+    def default_downloads(self, key: str) -> None:
+        """Downloads back to Chrome's own behaviour, after a Patchright connection set its own."""
+        self._run(self._commands(key, [("Browser.setDownloadBehavior", {"behavior": "default"})]))
+
     def close_tab(self, key: str, target: str) -> None:
         """Close a tab from the browser's side, which works when its renderer is hung and
         Patchright's own call on it is stuck."""
