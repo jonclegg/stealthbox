@@ -131,6 +131,9 @@ class RealApi:
             elif kind == "started":
                 self.store.started(task_id, fields["message"], fields.get("site"))
             elif kind == "question":
+                if fields["url"] is not None:
+                    # As the pool does: a question only the owner can act on hands the browser over first.
+                    self.pool.browsers[self.store.state(task_id).browser].held = True
                 self.store.question(task_id, fields["message"], fields["for"], fields["text"], fields["url"],
                                     fields["cost_usd"], fields.get("site"))
             elif kind == "result":

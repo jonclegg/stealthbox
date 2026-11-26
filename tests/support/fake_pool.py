@@ -103,6 +103,10 @@ class FakePool:
         self.calls.append(("take_back", key))
         self._hold(key, False)
 
+    def holds(self, key: str) -> bool:
+        browser = self.browsers.get(key)
+        return browser is not None and browser.held
+
     def shot(self, key: str) -> bytes:
         return self._browser(key).shot
 

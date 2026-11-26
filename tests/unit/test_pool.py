@@ -429,6 +429,21 @@ def test_the_answer_for_a_browser_closed_while_the_owner_had_it_ends_failed_sayi
     assert world.box.held_calls == held_calls
 
 
+def test_a_stop_right_after_a_restart_takes_back_a_browser_whose_worker_is_still_opening_it(tmp_path):
+    """`take_up` restores the hold from the box at once; the browser's worker opens it later."""
+    world = World(tmp_path)
+    world.slow = True
+    key = "b_" + "Held12" * 3 + "Zz99"
+    world.box.running = {key: {"egress": "direct", "opened": 1_699_000_000.0, "idle_seconds": 3, "held": True}}
+    world.pool.take_up()
+    assert world.pool.browsers[key].box_browser is None and world.pool.holds(key)
+    world.pool.take_back(key)
+    assert world.box.held_calls == [(key, False)] and not world.pool.holds(key)
+    with pytest.raises(NoSuchBrowser):
+        world.pool.take_back("b_" + "0" * 22)
+    assert world.probe.held == []
+
+
 def test_a_question_asked_before_a_restart_is_still_answered_by_taking_the_browser_back(world):
     """The API's restart keeps the box's hold (`take_up`) and the question; which answer takes
     the browser back is read from the task's log, not remembered."""

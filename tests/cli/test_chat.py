@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from stealthbox.client import commands
-from stealthbox.tasks.log import BROWSER_CLOSED, USER, TaskLog
+from stealthbox.tasks.log import BROWSER_CLOSED, NOT_HANDED_OVER, NOT_TAKEN_BACK, USER, TaskLog
 from tests.support.fake_pool import browser_for
 
 TASK_ID = "00000000-0000-4000-8000-000000000001"
@@ -224,6 +224,56 @@ def test_wait_on_a_working_task_says_to_wait_again(run, api):
     api.seed("workingtask", ("message", "caller", {"id": "m1", "text": "work"}))
     result = run("wait", "workingtask", "--seconds", "0", "--json")
     assert result.json["next"] == LEAVE_IT + "The task is still working: run `stealthbox wait workingtask` to keep waiting."
+
+
+def test_a_question_for_the_owner_after_the_bot_took_the_browser_back_says_to_hand_it_over_first(chat, run, api,
+                                                                                                 fixed_ids):
+    """Sent the link alone, the owner would get a console that only watches."""
+    chat("ask user", "--json")
+    run("share")
+    assert run("take-back", BROWSER, "--json").code == 0
+    body = run("task", TASK_ID, "--json").json
+    assert body["task"]["browser_held"] is False
+    assert body["next"] == LEAVE_IT + (
+        f"The owner must do this in your browser, which you have taken back since, so the console shows it view only: "
+        f"run `stealthbox hand-over {BROWSER}` first, then send the owner task.waiting.text and task.waiting.url in "
+        f"the same message, now; the link opens the console at your browser, where they then have its mouse and "
+        f"keyboard. When they tell you it is done, answer with `stealthbox chat --task {TASK_ID} --message-id "
+        f"<new-message-id> \"<done, carry on>\"`, which takes the browser back.") + PASSWORD_NOTE
+    assert run("hand-over", BROWSER, "--json").code == 0
+    assert run("task", TASK_ID, "--json").json["next"] == LEAVE_IT + OWNER_IN_THE_CONSOLE + PASSWORD_NOTE
+
+
+def test_a_task_paused_through_the_api_is_not_blamed_on_a_hand_over(run, api):
+    """Told to take the browser back, the bot would resume a run someone paused on purpose."""
+    api.seed("pausedtask", ("message", "caller", {"id": "m1", "text": "work"}),
+             ("started", "stealthbox", {"message": 2}), ("paused", "user", {}))
+    body = run("task", "pausedtask", "--json").json
+    assert body["task"]["paused"] is True and body["task"]["browser_held"] is False
+    assert body["next"] == LEAVE_IT.replace(BROWSER, body["task"]["browser"]) + (
+        "The task is paused (POST /v1/tasks/pausedtask/pause): Stealthbox's agent holds until whoever paused it "
+        "resumes it (POST /v1/tasks/pausedtask/resume). If you did not pause it, tell the owner; run `stealthbox wait "
+        "pausedtask` to keep waiting.")
+    assert "take-back" not in body["next"]
+
+
+@pytest.mark.parametrize("text, expected", [
+    (NOT_TAKEN_BACK.format(browser="{browser}", why="the box did not answer"),
+     "Stealthbox could not take your browser {browser} back from the owner, so nothing was done: run `stealthbox "
+     "take-back {browser}`, then send the message again with `stealthbox chat --task failedtask --message-id "
+     "<new-message-id> \"<message>\"`."),
+    (NOT_HANDED_OVER.format(question="Sign in to the shop.", why="the box did not answer"),
+     "Stealthbox could not hand your browser {browser} over to the owner, so the step for them in task.result.text "
+     "was not asked: run `stealthbox hand-over {browser}` and do what its `next` says; once the owner is done and you "
+     "have taken the browser back, send the message again with `stealthbox chat --task failedtask --message-id "
+     "<new-message-id> \"<message>\"`."),
+])
+def test_a_run_the_box_would_not_hand_over_or_give_back_says_which_command_mends_it(run, api, text, expected):
+    api.seed("failedtask", ("message", "caller", {"id": "m1", "text": "hi"}), ("started", "stealthbox", {"message": 2}))
+    browser = api.store.state("failedtask").browser
+    api.store.result("failedtask", 2, "failed", "browser", text.replace("{browser}", browser), [], 0.0, None)
+    result = run("task", "failedtask", "--json")
+    assert result.code == 1 and result.json["next"] == expected.format(browser=browser)
 
 
 def test_a_task_held_by_a_hand_over_says_to_take_the_browser_back(run, api):

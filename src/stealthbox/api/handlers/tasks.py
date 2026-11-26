@@ -38,8 +38,11 @@ def task_view(context: Context, task_id: str, state: State, steps: int, entries:
     """The task as the API gives it: its view, with where things are for whoever reads it.
     Its files are in `files_folder` on the caller's computer. A question that needs the owner
     in the console links to the console at the task's browser from the address that works now
-    (the share's while the console is shared), whatever address there was when it was asked."""
-    task = {**view(task_id, state, steps, entries), "files_folder": context.files_folder(task_id)}
+    (the share's while the console is shared), whatever address there was when it was asked.
+    `browser_held` is whether that browser is handed over to the owner now: the bot may have
+    taken it back since the question handed it over, or handed it over itself."""
+    task = {**view(task_id, state, steps, entries), "files_folder": context.files_folder(task_id),
+            "browser_held": context.pool.holds(state.browser) if state.browser is not None else False}
     waiting = task["waiting"]
     if waiting is not None and waiting["url"] is not None and state.browser is not None:
         task["waiting"] = {**waiting, "url": context.share.console_link(state.browser)}
@@ -237,7 +240,7 @@ def take_back(context: Context, browser: str | None, what: str) -> None:
     try:
         context.pool.take_back(browser)
     except NoSuchBrowser:
-        pass  # it closed meanwhile, which ended the hand-over
+        pass  # it closed or is closing, which ends the hand-over
     except BoxError as error:
         raise ApiError(502, f"{what}, but the box did not take browser {browser} back from the owner: {error}",
                        f"stealthbox take-back {browser}") from None

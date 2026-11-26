@@ -43,6 +43,11 @@ class Pool(Protocol):
         handed over stays so."""
         ...
 
+    def holds(self, key: str) -> bool:
+        """Whether it is handed over to the owner now (`held`); False when it is not open.
+        Never raises: a browser taken up after a restart is held before it has opened."""
+        ...
+
     def shot(self, key: str) -> bytes:
         """Its screen now, a JPEG at most 640 px wide, waking nothing. Raises SurfaceError when
         the display cannot be read."""

@@ -193,6 +193,13 @@ def test_stopping_a_task_that_waits_on_the_owner_gives_the_browser_back_to_the_b
     browser = stack.open()
     task = help_in(stack, browser, f"needs-user {nonce()}").json["task"]
     assert task["state"] == "waiting" and stack.browser(browser["id"])["held"] is True
+    # Taken back meanwhile (as a 409 says to), the task's `next` says to hand it over again first.
+    assert stack.client("take-back", browser["id"]).code == 0
+    shown = stack.client("task", task["id"]).json
+    assert shown["task"]["browser_held"] is False
+    assert f"run `stealthbox hand-over {browser['id']}` first" in shown["next"]
+    assert stack.client("hand-over", browser["id"]).code == 0
+    assert stack.client("task", task["id"]).json["task"]["browser_held"] is True
     assert stack.client("stop-task", task["id"]).code == 0
     assert stack.browser(browser["id"])["held"] is False and not stack.box.browsers[browser["id"]].held
     page = first_page(stack, browser["id"])["id"]

@@ -42,7 +42,7 @@ from stealthbox.config import Config
 from stealthbox.data import Data
 from stealthbox.pool.box import Box, BoxError, Opened
 from stealthbox.pool.surface import TabSurface
-from stealthbox.tasks.log import BROWSER, BROWSER_CLOSED, BROWSER_ID, CALLER, ERROR, NO_PAGE
+from stealthbox.tasks.log import BROWSER, BROWSER_CLOSED, BROWSER_ID, CALLER, ERROR, NO_PAGE, NOT_HANDED_OVER
 from stealthbox.tasks.store import TaskStore
 
 logger = logging.getLogger("stealthbox.pool")
@@ -54,8 +54,8 @@ CONNECT_STALLED = ("it could not connect to your browser within {seconds:g} s. T
                    "dialog (alert, confirm, prompt or leave-page) open in one of its pages: it stops new CDP "
                    "connections, and only the client that saw it open can answer it, so answer or dismiss it from "
                    "your own CDP client, then ask again")
-NOT_HANDED_OVER = ("This needs the owner in your browser ({question}), but Stealthbox could not hand the browser "
-                   "over to them: {why}.")
+# A stop that lands as a run settles on a question for the owner: the question is never asked.
+STOPPED_AS_IT_ASKED = "Stopped before it was done."
 FILES_NOT_HANDED_OVER = ("This task's files could not be handed to the owner of the data folder, so on the computer "
                          "running Stealthbox only an administrator may be able to open them")
 # A domain written in a message: labels, a dot, letters for the top level; with a scheme
@@ -130,6 +130,10 @@ class Owner(Protocol):
     def question_for_the_owner(self, key: str) -> None:
         """The browser's help run is about to ask what only the owner can do: the browser is
         handed over to the owner. BoxError when the box did not take the hold."""
+        ...
+
+    def take_back(self, key: str) -> None:
+        """The browser is the bot's again. BoxError when the box did not let go of the hold."""
         ...
 
     def closed(self, browser: BoxBrowser) -> None:
@@ -564,14 +568,33 @@ class BoxBrowser:
     def _hand_to_owner(self, task_id: str, outcome: Outcome) -> Outcome:
         """A run that ends in a question only the owner can act on hands the browser over to
         them before it asks, so the console takes their mouse and keyboard by the time the bot
-        sends them the link. The bot's answer takes it back (the pool, as it queues the run)."""
+        sends them the link. The bot's answer takes it back (the pool, as it queues the run).
+
+        A stop that landed as the run settled ends it cancelled instead, as a stop does, and
+        nothing is handed over: the stop came before the question, so nothing would take the
+        browser back. One that lands during the hand-over takes it back again."""
+        if self._stopped():
+            return Outcome(kind=CANCELLED, text=STOPPED_AS_IT_ASKED, cost_usd=outcome.cost_usd, site=outcome.site,
+                           remembered=outcome.remembered)
         try:
             self.owner.question_for_the_owner(self.key)
         except BoxError as error:
             logger.warning("Task %s: browser %s was not handed over: %s", task_id, self.key, first_line(error))
             return dataclasses.replace(outcome, kind=FAILED, why=BROWSER, text=NOT_HANDED_OVER.format(
                 question=outcome.text, why=first_line(error)))
+        if self._stopped():
+            try:
+                self.owner.take_back(self.key)
+            except BoxError as error:
+                logger.warning("Task %s: browser %s was not taken back after a stop: %s", task_id, self.key,
+                               first_line(error))
+            return Outcome(kind=CANCELLED, text=STOPPED_AS_IT_ASKED, cost_usd=outcome.cost_usd, site=outcome.site,
+                           remembered=outcome.remembered)
         return outcome
+
+    def _stopped(self) -> bool:
+        controls = self.controls
+        return controls is not None and controls.cancelled
 
     def _hand_back(self, outcome: Outcome, page: Page, target: str) -> Outcome:
         """A run that ends in a result says that the bot's page is open and where it was left,

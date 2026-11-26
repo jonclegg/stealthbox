@@ -49,7 +49,7 @@ from stealthbox.pool.box import Box, BoxError, Opened
 from stealthbox.pool.browser import AWAKE, CLOSE, Chore, Open, Owner, Release, RunMessage
 from stealthbox.pool.surface import display_shot
 from stealthbox.pool.types import NoSuchBrowser, PoolFull
-from stealthbox.tasks.log import BROWSER, BROWSER_CLOSED, BROWSER_ID, FAILED
+from stealthbox.tasks.log import BROWSER, BROWSER_CLOSED, BROWSER_ID, FAILED, NOT_TAKEN_BACK
 from stealthbox.tasks.store import Refused, TaskStore
 
 logger = logging.getLogger("stealthbox.pool")
@@ -60,8 +60,6 @@ ID_LENGTH = 22
 # What a bot told no does: never another bot's browser, which it cannot tell from its own.
 CLOSE_YOURS = "close a browser you opened yourself (stealthbox close <your browser's id>) or wait; there is no queue"
 SHOT_WIDTH = 640
-NOT_TAKEN_BACK = ("Stealthbox could not take your browser {browser} back from the owner: {why}. Nothing was done. "
-                  "Run `stealthbox take-back {browser}`, then send the message again.")
 
 class PoolBrowser(Protocol):
     """A browser as the pool holds it (browser.BoxBrowser)."""
@@ -333,6 +331,11 @@ class TaskPool:
 
     # What browsers ask (Owner)
 
+    def holds(self, key: str) -> bool:
+        """Whether the browser is handed over to the owner now; False for one not open."""
+        with self.lock:
+            return key in self.held
+
     def watched(self, key: str) -> bool:
         with self.lock:
             return self.viewers.get(key, 0) > 0 or key in self.held
@@ -473,8 +476,14 @@ class TaskPool:
         return self.memory() if self.memory is not None else None
 
     def _hold(self, key: str, held: bool) -> None:
+        """The box's flag and the pool's set. A browser still opening counts: just after a
+        restart of the API one taken up is held (read back from the box) before its worker has
+        opened it, and a stop then must still be able to take it back. NoSuchBrowser unless
+        the pool has it and it is not closing (a close ends the hold)."""
         with self.lock:
-            browser = self._open_browser(key)
+            browser = self.browsers.get(key) if BROWSER_ID.match(key) else None
+            if browser is None or browser.closing:
+                raise NoSuchBrowser(key)
         self.box.held(key, held)
         with self.lock:
             if held:

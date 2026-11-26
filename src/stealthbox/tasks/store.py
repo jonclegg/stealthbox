@@ -158,7 +158,7 @@ class TaskStore:
         with self.changed:
             state = self._log(task_id).state()
             if state.state != WORKING:
-                raise Refused("there is nothing running to take over")
+                raise Refused("there is nothing running to pause")
             if not state.paused:
                 self._append(task_id, "paused", USER)
             return self._log(task_id).state()

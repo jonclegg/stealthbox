@@ -121,7 +121,7 @@ GOLDEN = {
         'b_4c6fe1fc3d8c45a4680e90  2023-11-14 22:13 UTC  no    golden-work           about:blank',
         'b_7bb57c9346b66af507fc77  2023-11-14 22:13 UTC  no    -                     about:blank',
         'b_bf2dab36aa81941706fc69  2023-11-14 22:13 UTC  no    golden-ask            about:blank',
-        'b_3310469cdfeaf7b3d828ed  2023-11-14 22:13 UTC  no    golden-wait           about:blank',
+        'b_3310469cdfeaf7b3d828ed  2023-11-14 22:13 UTC  yes   golden-wait           about:blank',
         'b_5e26d7146bd0f49c8b40a1  2023-11-14 22:13 UTC  no    -                     about:blank',
     ),
     ('hand-over', 'b_5e26d7146bd0f49c8b40a1'): (

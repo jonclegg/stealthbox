@@ -97,6 +97,7 @@ class Box:
 class Owner:
     def __init__(self):
         self.handed_over: list[str] = []
+        self.taken_back: list[str] = []
         self.refuses: str | None = None      # set: the box refuses the hand-over, saying this
 
     def watched(self, key):
@@ -106,6 +107,9 @@ class Owner:
         if self.refuses is not None:
             raise BoxError(self.refuses)
         self.handed_over.append(key)
+
+    def take_back(self, key):
+        self.taken_back.append(key)
 
     def closed(self, browser):
         pass
@@ -305,6 +309,7 @@ WORKER_THAT_DIES = textwrap.dedent("""
     class Owner:
         def watched(self, key): return False
         def question_for_the_owner(self, key): pass
+        def take_back(self, key): pass
         def closed(self, browser): pass
 
     data = Data({data!r})
@@ -456,6 +461,35 @@ def test_a_question_of_the_bots_own_or_a_result_hands_nothing_over(browser, stor
     store.create("task-one", "Buy a kettle", CALLER, browser=BOTS)
     browser._run("task-one", 2)
     assert browser.owner.handed_over == []
+
+
+def test_a_stop_that_lands_as_a_run_settles_on_the_owners_question_hands_nothing_over(browser, store, monkeypatch):
+    """The stop came before the question, so nothing would ever take the browser back: the run
+    ends cancelled, as a stop does."""
+    def stopped_as_it_asked(job):
+        store.stop("task-one", CALLER)
+        job.controls.cancelled = True
+        return Outcome(kind=ASK_USER, text="Sign in to the shop, please.", cost_usd=0.02)
+    plays(monkeypatch, browser, stopped_as_it_asked)
+    store.create("task-one", "Buy a kettle", CALLER, browser=BOTS)
+    browser._run("task-one", 2)
+    assert browser.owner.handed_over == [] and entries(store, "question") == []
+    result = store.state("task-one").result
+    assert (store.state("task-one").state, result.outcome, result.cost_usd) == ("stopped", CANCELLED, 0.02)
+    assert browser.kept_for is None
+
+
+def test_a_stop_that_lands_during_the_hand_over_takes_the_browser_back(browser, store, monkeypatch):
+    def stops_as_it_hands_over(key):
+        store.stop("task-one", CALLER)
+        browser.stop_run()
+        browser.owner.handed_over.append(key)
+    browser.owner.question_for_the_owner = stops_as_it_hands_over
+    plays(monkeypatch, browser, Outcome(kind=ASK_USER, text="Sign in to the shop, please."))
+    store.create("task-one", "Buy a kettle", CALLER, browser=BOTS)
+    browser._run("task-one", 2)
+    assert browser.owner.handed_over == [BOTS] and browser.owner.taken_back == [BOTS]
+    assert entries(store, "question") == [] and store.state("task-one").result.outcome == CANCELLED
 
 
 def test_a_browser_the_box_will_not_hand_over_ends_the_run_failed_with_the_question(browser, store, monkeypatch):

@@ -163,7 +163,7 @@ A task as the API gives it:
 ```json
 {"id": "...", "state": "waiting", "paused": false, "closed": false, "site": "example.com",
  "message": "<the first message>", "browser": "b_...", "created": 1700000000.0, "updated": 1700000100.0, "seq": 7,
- "steps": 12, "files_folder": "/Users/amy/.stealthbox2/data/tasks/<id>/files",
+ "steps": 12, "files_folder": "/Users/amy/.stealthbox2/data/tasks/<id>/files", "browser_held": true,
  "waiting": {"for": "caller", "text": "...", "url": "https://.../console#b_...", "seq": 7},
  "result": null,
  "entries": [ ...the entries after `after`... ]}
@@ -172,7 +172,9 @@ A task as the API gives it:
 `browser` is the bot's browser the task works in (see "A help run in a bot's browser").
 `waiting` is null unless waiting; `result` (`outcome`, `why`, `text`, `files`, `cost_usd`)
 is null unless stopped after a run. `steps` is how many steps its runs have recorded.
-`files_folder` is where `result.files` are on the caller's computer (the data folder as the
+`browser_held` is whether the task's browser is handed over to the owner now (false when it
+is not open): a question's `url` says the owner must act, and only this says the bot has not
+taken the browser back since. `files_folder` is where `result.files` are on the caller's computer (the data folder as the
 host names it, `STEALTHBOX_HOST_DATA`, which the box's compose file passes in; without it,
 the data folder itself). A run hands what it saved to the data folder's owner as it ends,
 when the box runs as root with a folder someone else owns (never through a symlink); a

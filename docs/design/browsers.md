@@ -177,6 +177,14 @@ for the bot to ask for and get. This replaces `POST /v1/browsers/{id}/take` and 
   before the store withdraws it); a hand-over the bot made itself is left alone.
 - **The box's 409 on `/input`** now reads: the owner has this browser, you handed it over
   (take it back) or a question is waiting on the owner (answer it once they are done).
+- **The task answer carries `browser_held`** (the pool's `holds`, which never raises), so a
+  waiting task's `next` tells the bot to run `hand-over` first when it took the browser back
+  after the question, and a paused task's `next` blames a hand-over only when there is one.
+- **A hold does not wait for the browser's worker**: just after an API restart a browser taken
+  up is held (read back from the box) before its worker has opened it, and a stop or close of
+  the task waiting on the owner must still take it back.
+- **A stop as the run settles on a question for the owner** ends the run cancelled and hands
+  nothing over (or takes it back, when the stop lands during the hand-over).
 - **`POST /v1/tasks/{id}/pause` and `/resume` (device) stay.** They hold the agent, not the
   browser: the box still takes the bot's input, and they do not change `held`. The console
   does not call them; whether they go is a separate decision.

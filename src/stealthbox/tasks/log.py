@@ -26,6 +26,11 @@ BROWSER_CLOSED = ("Your browser {browser} closed before this could start (its bo
                   "Stealthbox restarted). Open a browser with stealthbox open and start a new task in it.")
 # A help run's failure in a browser that is open but shows no page.
 NO_PAGE = "it has no page open"
+# A help run's failures to change who has the browser: the box refused the held flag.
+NOT_TAKEN_BACK = ("Stealthbox could not take your browser {browser} back from the owner: {why}. Nothing was done. "
+                  "Run `stealthbox take-back {browser}`, then send the message again.")
+NOT_HANDED_OVER = ("This needs the owner in your browser ({question}), but Stealthbox could not hand the browser "
+                   "over to them: {why}.")
 
 CALLER, USER, STEALTHBOX, SYSTEM = "caller", "user", "stealthbox", "system"
 

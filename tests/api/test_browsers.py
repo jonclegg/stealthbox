@@ -179,6 +179,24 @@ async def test_a_question_for_the_owner_hands_the_browser_over_and_its_answer_ta
     assert (await (await api.get(f"/v1/browsers/{browser}", headers=device)).json())["held"] is False
 
 
+async def test_a_task_says_whether_its_browser_is_handed_over_now(api, bearer, device, pool):
+    """The question's `url` says the owner must act; only `browser_held` says the bot has not taken it back since."""
+    browser = pool.add_browser()
+    await api.put("/v1/tasks/task-one", json={"message": "Tick the box", "browser": browser}, headers=bearer)
+    pool.started("task-one")
+    pool.ask("task-one", "Sign in, please.", url=f"http://127.0.0.1:8423/console#{browser}")
+
+    async def held() -> list[bool]:
+        one = await (await api.get("/v1/tasks/task-one", headers=bearer)).json()
+        listed = (await (await api.get("/v1/tasks", headers=device)).json())["tasks"]
+        return [one["browser_held"], listed[0]["browser_held"]]
+    assert await held() == [True, True]
+    await api.post(f"/v1/browsers/{browser}/take-back", headers=bearer)
+    assert await held() == [False, False]
+    await api.post(f"/v1/browsers/{browser}/close", headers=bearer)
+    assert await held() == [False, False]
+
+
 @pytest.mark.parametrize("route", ["stop", "close"])
 async def test_stopping_or_closing_a_task_that_waits_on_the_owner_ends_the_hand_over(api, bearer, device, pool,
                                                                                     route):

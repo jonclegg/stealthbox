@@ -228,7 +228,7 @@ def test_stop_on_a_stopped_task_does_nothing(store):
     assert store.entries("task-one") == before
 
 
-def test_taking_over_pauses_a_working_task_until_handed_back(store):
+def test_pausing_holds_a_working_task_until_it_is_resumed(store):
     store.create("task-one", "Find the price", CALLER, browser=browser_for("task-one"))
     store.started("task-one", 2, None)
     assert store.pause("task-one").paused
@@ -237,10 +237,10 @@ def test_taking_over_pauses_a_working_task_until_handed_back(store):
     assert not store.resume("task-one").paused
 
 
-def test_nothing_to_take_over_when_no_run_is_working(store):
+def test_nothing_to_pause_when_no_run_is_working(store):
     store.create("task-one", "Find the price", CALLER, browser=browser_for("task-one"))
     finish(store, "task-one", 2)
-    with pytest.raises(Refused, match="nothing running"):
+    with pytest.raises(Refused, match="^there is nothing running to pause$"):
         store.pause("task-one")
 
 

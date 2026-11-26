@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from stealthbox.client.result import ClientError
-from stealthbox.tasks.log import BROWSER_CLOSED, NO_PAGE
+from stealthbox.tasks.log import BROWSER_CLOSED, NO_PAGE, NOT_HANDED_OVER, NOT_TAKEN_BACK
 
 LOCAL_LINK_PREFIX = "http://127.0.0.1"
 
@@ -53,6 +53,13 @@ NO_PAGE_OPEN = ("Your browser {browser} has no page open: open one in it and bri
 OLD_TASK = ("Task {id} is from before browsers per bot and cannot go on: close it with `stealthbox close-task {id}`, "
             "open a browser with `stealthbox open`, and start a new task in it with `stealthbox chat --browser <id> "
             "--task <new-task-id> --message-id <new-message-id> \"<message>\"`.")
+# The box refused to change who has the browser, so the run did not go on, or did not ask.
+NOT_TAKEN_BACK_NEXT = ("Stealthbox could not take your browser {browser} back from the owner, so nothing was done: "
+                       "run `stealthbox take-back {browser}`, then send the message again with {send}.")
+NOT_HANDED_OVER_NEXT = ("Stealthbox could not hand your browser {browser} over to the owner, so the step for them in "
+                        "task.result.text was not asked: run `stealthbox hand-over {browser}` and do what its `next` "
+                        "says; once the owner is done and you have taken the browser back, send the message again "
+                        "with {send}.")
 BROWSER_MAYBE_GONE = ("Stealthbox has stopped working in your browser {browser}; task.result.text says whether its "
                       "page is still open.")
 
@@ -81,6 +88,10 @@ def task_next(task: dict) -> str:
             return BROWSER_GONE.format(browser=task["browser"])
         if broken and NO_PAGE in result["text"]:
             return NO_PAGE_OPEN.format(browser=task["browser"], send=send(task["id"]))
+        if broken and starts_as(result["text"], NOT_TAKEN_BACK, "browser"):
+            return NOT_TAKEN_BACK_NEXT.format(browser=task["browser"], send=send(task["id"]))
+        if broken and starts_as(result["text"], NOT_HANDED_OVER, "question"):
+            return NOT_HANDED_OVER_NEXT.format(browser=task["browser"], send=send(task["id"]))
         return in_browser(task, BROWSER_MAYBE_GONE if broken else BROWSER_HANDED_BACK) + stopped(task)
     raise ClientError(f"the Stealthbox API sent a task state this client does not know: {state}")
 
@@ -91,16 +102,25 @@ def browser_gone(result: dict) -> bool:
     return result["text"].startswith(before) and after in result["text"]
 
 
+def starts_as(text: str, template: str, field: str) -> bool:
+    """Whether `text` begins as `template` does, up to its first `{field}`."""
+    return text.startswith(template.split("{" + field + "}")[0])
+
+
 def in_browser(task: dict, sentence: str) -> str:
     return sentence.format(browser=task["browser"]) + " " if task["browser"] is not None else ""
 
 
 def working(task: dict) -> str:
     identifier = task["id"]
-    if task["paused"]:
+    if task["paused"] and task["browser_held"]:
         return (f"The browser is handed over to the owner, so the task is held: once the owner is done run "
                 f"`stealthbox take-back {task['browser']}`, and the task carries on; then run `stealthbox wait "
                 f"{identifier}`.")
+    if task["paused"]:
+        return (f"The task is paused (POST /v1/tasks/{identifier}/pause): Stealthbox's agent holds until whoever "
+                f"paused it resumes it (POST /v1/tasks/{identifier}/resume). If you did not pause it, tell the owner; "
+                f"run `stealthbox wait {identifier}` to keep waiting.")
     return f"The task is still working: run `stealthbox wait {identifier}` to keep waiting."
 
 
@@ -113,10 +133,17 @@ def waiting(task: dict) -> str:
     if question["url"] is None:
         return (f"Ask the owner the question in task.waiting.text and send their answer with "
                 f"{send(identifier, 'answer')}.")
-    sentence = (f"The owner must do this in your browser, which is handed over to them already: send them "
-                f"task.waiting.text and task.waiting.url in the same message, now; the link opens the console at your "
-                f"browser, where they have its mouse and keyboard. When they tell you it is done, answer with "
-                f"{send(identifier, 'done, carry on')}, which takes the browser back.{PASSWORD_FIRST}")
+    if task["browser_held"]:
+        sentence = (f"The owner must do this in your browser, which is handed over to them already: send them "
+                    f"task.waiting.text and task.waiting.url in the same message, now; the link opens the console at "
+                    f"your browser, where they have its mouse and keyboard.")
+    else:
+        sentence = (f"The owner must do this in your browser, which you have taken back since, so the console shows "
+                    f"it view only: run `stealthbox hand-over {task['browser']}` first, then send the owner "
+                    f"task.waiting.text and task.waiting.url in the same message, now; the link opens the console at "
+                    f"your browser, where they then have its mouse and keyboard.")
+    sentence += (f" When they tell you it is done, answer with {send(identifier, 'done, carry on')}, which takes the "
+                 f"browser back.{PASSWORD_FIRST}")
     if question["url"].startswith(LOCAL_LINK_PREFIX):
         sentence += REMOTE_LINK_NOTE.format(id=identifier)
     return sentence

@@ -398,6 +398,18 @@ def test_the_hand_off_lines_name_the_password_first():
     assert "When the owner names another address" in text and "`install.sh`" in text
 
 
+def test_the_document_says_who_hands_a_browser_over_and_that_a_held_one_stays_open():
+    """A help run's question hands the browser over by itself and a stop takes it back, so the
+    bot is not the only one who changes it; and a browser left handed over never idle-closes."""
+    text = read("AGENTS.md")
+    assert "Only you change who has your browser" not in text
+    assert ("it is handed over only by you or by a help run's question for the owner, and taken back only by you, by "
+            "your answer to that question, or by stopping or closing that task") in text
+    assert ("closes by itself, but never one handed over to the owner (below): take it back, or close it, once the "
+            "owner is done") in text
+    assert "if you took it back since, run `stealthbox hand-over <id>` first" in text
+
+
 def test_the_getting_unstuck_command_works_in_the_bots_browser_and_is_safe_to_run_twice(run, api):
     """Run three times against the real API, the line AGENTS.md shows starts one run, in the browser it names."""
     text = read("AGENTS.md")
