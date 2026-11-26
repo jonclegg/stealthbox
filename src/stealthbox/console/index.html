@@ -8,111 +8,57 @@
 <script type="module" src="/console/app.js"></script>
 </head>
 <body class="console">
-<div class="app" id="app" data-screen="list">
+<div class="app" id="app" data-screen="browser">
   <header class="topbar">
     <a class="brand" href="#"><img src="/console/brand/favicon.png" alt="" width="28" height="28">Stealthbox</a>
     <nav aria-label="Console"><a href="#/settings" id="settings-link">Settings</a></nav>
   </header>
   <p class="connection" id="connection" role="status" hidden>Reconnecting…</p>
 
-  <div class="layout">
-    <nav class="rail" aria-label="Tasks">
-      <form class="start" id="start-form">
-        <label for="start-text">Ask Stealthbox to do something</label>
-        <div class="start-row">
-          <textarea id="start-text" rows="2" placeholder="e.g. check my order status on example.com"
-                    enterkeyhint="go"></textarea>
-          <button class="button primary" type="submit" id="start-button">Start</button>
+  <main class="main" id="main">
+    <section class="browser" id="browser-screen" aria-labelledby="browser-title" hidden>
+      <div class="browser-head">
+        <h1 id="browser-title" tabindex="-1"></h1>
+        <p class="view-tag" id="view-tag"></p>
+        <p class="address" id="browser-address"></p>
+        <div class="actions" id="browser-actions">
+          <button class="button primary" type="button" id="take-over">Take over</button>
+          <button class="button primary" type="button" id="hand-back" hidden>Hand back</button>
         </div>
-        <p class="error" id="start-error" role="alert"></p>
-      </form>
-      <div class="task-list" id="task-list"><p class="list-empty" id="list-empty">Loading…</p></div>
-    </nav>
+      </div>
+      <p class="helping" id="browser-helping" hidden></p>
+      <p class="error" id="actions-error" role="alert"></p>
 
-    <main class="main" id="main">
-      <section class="empty" id="empty-screen">
-        <h1>Nothing to show yet</h1>
-        <p id="empty-text">Tasks appear here when you or your agent ask Stealthbox to do something. Each one gets its own browser.</p>
-      </section>
-
-      <section class="task" id="task-screen" data-panel="browser" aria-labelledby="task-title" hidden>
-        <div class="task-head">
-          <a class="back" href="#">‹ Tasks <span class="count" id="needs-count" hidden></span></a>
-          <div class="title-row"><h1 id="task-title" tabindex="-1"></h1><span class="pill" id="task-state"></span></div>
-          <p class="task-message" id="task-message"></p>
-          <div class="now"><p id="task-now"></p><p class="cost" id="task-cost"></p></div>
-          <p class="done-note" id="task-note" role="status"></p>
-          <div class="actions" id="task-actions">
-            <button class="button primary" type="button" id="take-over">Take over</button>
-            <button class="button primary" type="button" id="hand-back">Hand back</button>
-            <button class="button danger" type="button" id="stop">Stop</button>
-            <button class="button" type="button" id="close">Close</button>
-            <p class="error" id="actions-error" role="alert"></p>
+      <div class="frame" id="frame">
+        <div class="view" id="view" data-mode="none" aria-label="Live browser">
+          <img class="view-poster" id="view-poster" alt="The browser's screen a moment ago" hidden>
+          <div class="view-frame" id="view-frame"></div>
+          <p class="view-hint" aria-hidden="true">F6 leaves the browser</p>
+          <div class="view-message" id="view-message" role="status" hidden>
+            <p id="view-message-text"></p>
+            <button class="button" type="button" id="view-retry">Try again</button>
           </div>
-          <div class="confirm" id="close-confirm" hidden>
-            <p>Close this task? It leaves the list and gives up its browser.</p>
-            <button class="button danger filled" type="button" id="close-yes">Close it</button>
-            <button class="button" type="button" id="close-no">Cancel</button>
-          </div>
+          <input class="view-keys" id="view-keys" type="text" aria-label="Type into the browser" autocomplete="off"
+                 autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
         </div>
-
-        <div class="banner" id="banner" hidden>
-          <p class="banner-title" id="banner-title"></p>
-          <p class="banner-text" id="banner-text"></p>
-          <p class="warning" id="banner-warning" hidden></p>
-          <p class="hint" id="banner-hint"></p>
-          <div class="banner-actions" id="banner-actions">
-            <button class="button needs" type="button" id="done">Done, carry on</button>
-            <button class="button" type="button" id="answer-here">Answer here</button>
-            <p class="error" id="banner-error" role="alert"></p>
-            <p class="done-note" id="banner-note" role="status"></p>
-          </div>
+        <div class="keys-bar">
+          <button class="button small" type="button" id="keyboard-button" aria-pressed="false">Keyboard</button>
+          <button class="button small" type="button" id="paste-button">Paste</button>
         </div>
+      </div>
+      <p class="error" id="view-error" role="alert"></p>
+      <p class="done-note" id="view-note" role="status"></p>
+    </section>
 
-        <div class="tabs" role="tablist" aria-label="Show">
-          <button type="button" role="tab" id="tab-browser" aria-controls="stage" aria-selected="true">Browser</button>
-          <button type="button" role="tab" id="tab-conversation" aria-controls="side" aria-selected="false">Conversation</button>
-        </div>
+    <section class="empty" id="empty-screen" hidden>
+      <h1>No browsers open</h1>
+      <p>A browser shows here while an agent has one open (<code>stealthbox open</code>).</p>
+    </section>
 
-        <div class="panels">
-          <section class="stage" id="stage" role="tabpanel" aria-labelledby="tab-browser">
-            <div class="view" id="view" data-mode="none" aria-label="Live browser">
-              <img class="view-poster" id="view-poster" alt="The last screenshot of the browser" hidden>
-              <div class="view-frame" id="view-frame"></div>
-              <p class="view-hint" aria-hidden="true">F6 leaves the browser</p>
-              <div class="view-message" id="view-message" role="status" hidden>
-                <p id="view-message-text"></p>
-                <button class="button" type="button" id="view-retry">Try again</button>
-              </div>
-              <input class="view-keys" id="view-keys" type="text" aria-label="Type into the browser" autocomplete="off"
-                     autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
-            </div>
-            <div class="view-bar" id="view-bar">
-              <p class="view-tag" id="view-tag"></p>
-              <button class="button" type="button" id="keyboard-button" aria-pressed="false">Keyboard</button>
-              <button class="button" type="button" id="paste-button">Paste</button>
-              <p class="error" id="view-error" role="alert"></p>
-              <p class="done-note" id="view-note" role="status"></p>
-            </div>
-          </section>
-
-          <section class="side" id="side" role="tabpanel" aria-labelledby="tab-conversation">
-            <ol class="thread" id="thread" aria-label="Conversation"></ol>
-            <form class="composer" id="composer">
-              <label class="visually-hidden" for="composer-text">Message to Stealthbox</label>
-              <textarea id="composer-text" rows="2"></textarea>
-              <button class="button primary" type="submit" id="send">Send</button>
-              <p class="hint" id="composer-hint"></p>
-              <p class="error" id="composer-error" role="alert"></p>
-            </form>
-          </section>
-        </div>
-      </section>
-
-      <section class="settings" id="settings-screen" aria-labelledby="settings-title" hidden>
+    <section class="settings" id="settings-screen" aria-labelledby="settings-title" hidden>
         <div class="settings-inner">
           <div>
-            <a class="back" href="#">‹ Tasks</a>
+            <a class="back" href="#">‹ Browsers</a>
             <h1 id="settings-title" tabindex="-1">Settings</h1>
           </div>
 
@@ -181,13 +127,9 @@
         </div>
       </section>
 
-      <section class="empty" id="missing-screen" hidden>
-        <h1 id="missing-title">No such task</h1>
-        <p id="missing-text"></p>
-        <a class="button" href="#">Show all tasks</a>
-      </section>
-    </main>
-  </div>
+  </main>
+
+  <nav class="strip" id="strip" aria-label="Open browsers" hidden></nav>
   <p class="visually-hidden" id="announce" aria-live="polite"></p>
 </div>
 </body></html>
