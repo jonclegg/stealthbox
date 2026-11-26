@@ -2,18 +2,21 @@
 
     GET  /                                     every browser's state
     GET  /ready                                200 once the main browser answers, else 503
-    GET  /json/version, /json/list, /json      the main browser's, socket addresses rewritten
-    GET  /devtools/<path>                      the main browser's CDP sockets, frame for frame
-    POST /input {"target", "actions"}          native input to a tab, moved as a hand moves (input.py)
-    POST /awake {"awake": bool}                the API holds the main browser awake, or lets it rest
-    POST /sessions/<key>/open [{"egress"} | {"site"}]   a task's browser on its own display
+    GET  /json/version, /json/list, /json      the main browser's, socket addresses rewritten (API token)
+    GET  /devtools/<path>                      the main browser's CDP sockets, frame for frame (API token)
+    POST /input {"browser", "target", "actions"}   native input to a page of a session browser,
+                                               moved as a hand moves (input.py)
+    POST /sessions/<key>/open [{"egress"} | {"site"}]   a session's browser on its own display
     POST /sessions/<key>/close                 close it and delete its profile copy
     POST /sessions/<key>/awake {"awake": bool}
-    GET  /sessions/<key>/json/version|list     a task browser's, as above
+    POST /sessions/<key>/held {"held": bool}   the owner has it in the console (API token)
+    GET  /sessions/<key>/json/version|list     a session browser's, as above
     GET  /sessions/<key>/devtools/<path>
-    GET  /egress[?site=], POST /egress/report  egress.py
+    GET  /egress[?site=], POST /egress/report  egress.py (the report with the API token)
 
-Every error is {"error": "..."} with a fitting status.
+The main browser is the home of the saved profile: only Stealthbox itself reaches it, with
+the API token. A bot drives a session browser of its own. Every error is {"error": "..."}
+with a fitting status.
 """
 
 from __future__ import annotations
@@ -43,6 +46,7 @@ BROWSERS = web.AppKey("browsers", Browsers)
 EGRESS = web.AppKey("egress", Egress)
 TOKEN_FILE = web.AppKey("token_file", Path)
 PAGE_TARGET = r"[A-Fa-f0-9]{8,64}"
+MAIN_IS_STEALTHBOXS = "the main browser is Stealthbox's own; open a browser of your own with stealthbox open"
 
 
 def error(message: str, status: int) -> web.Response:
@@ -110,17 +114,28 @@ async def handle_ready(request: web.Request) -> web.Response:
     return web.json_response(readiness, status=200 if readiness["ready"] else 503)
 
 
+def refuse_without_token(request: web.Request) -> web.Response | None:
+    """The main browser and the held flag answer only Stealthbox itself: the API token."""
+    if egress_module.has_api_token(request.headers.get("Authorization", ""), request.app[TOKEN_FILE]):
+        return None
+    return error(MAIN_IS_STEALTHBOXS if not request.path.startswith("/sessions/")
+                 else "this route takes the box's API token as a bearer token", 403)
+
+
 async def handle_main_json(request: web.Request) -> web.Response:
+    refused = refuse_without_token(request)
+    if refused is not None:
+        return refused
     if request.query:
         return error(f"the main browser takes no parameters ({', '.join(request.query)}); "
-                     "open a task's browser with POST /sessions/<key>/open", 400)
+                     "open a session's browser with POST /sessions/<key>/open", 400)
     browser = await request.app[BROWSERS].main()
     return await chrome_json(request, browser, request.match_info.get("endpoint", "list"), "")
 
 
-async def handle_task_json(request: web.Request) -> web.Response:
+async def handle_session_json(request: web.Request) -> web.Response:
     key = request.match_info["key"]
-    browser = request.app[BROWSERS].task(key)
+    browser = request.app[BROWSERS].session(key)
     return await chrome_json(request, browser, request.match_info["endpoint"], f"sessions/{key}/")
 
 
@@ -128,8 +143,6 @@ async def proxy_devtools(request: web.Request, browser: Browser) -> web.WebSocke
     browsers = request.app[BROWSERS]
     client = web.WebSocketResponse(max_msg_size=0)
     await client.prepare(request)
-    # While a client is connected the browser stays; once the last one leaves a task
-    # browser closes after unattended_seconds.
     browsers.connect(browser)
     try:
         await cdp.proxy_socket(client, f"ws://127.0.0.1:{browser.port}/devtools/{request.match_info['path']}",
@@ -148,65 +161,79 @@ def refuse_untrusted_socket(request: web.Request) -> web.Response | None:
 
 
 async def handle_main_devtools(request: web.Request) -> web.StreamResponse:
-    refused = refuse_untrusted_socket(request)
+    refused = refuse_untrusted_socket(request) or refuse_without_token(request)
     if refused is not None:
         return refused
     return await proxy_devtools(request, await request.app[BROWSERS].main())
 
 
-async def handle_task_devtools(request: web.Request) -> web.StreamResponse:
+async def handle_session_devtools(request: web.Request) -> web.StreamResponse:
     refused = refuse_untrusted_socket(request)
     if refused is not None:
         return refused
-    return await proxy_devtools(request, request.app[BROWSERS].task(request.match_info["key"]))
+    return await proxy_devtools(request, request.app[BROWSERS].session(request.match_info["key"]))
 
 
-async def handle_task_open(request: web.Request) -> web.Response:
+async def handle_session_open(request: web.Request) -> web.Response:
     key = request.match_info["key"]
     body = await json_body(request, required=False)
     egress = await request.app[EGRESS].requested(body.get("egress"), body.get("site"))
-    browser = await request.app[BROWSERS].open_task(key, egress)
+    browser = await request.app[BROWSERS].open_session(key, egress)
     return web.json_response({"session": key, "display": browser.display.name,
-                              "rfb_socket": str(browser.display.rfb_socket),
+                              "rfb_socket": str(browser.display.rfb_socket), "opened": browser.opened,
                               "egress": browser.egress, "exit_ip": browser.exit_ip, "timezone": browser.timezone})
 
 
-async def handle_task_close(request: web.Request) -> web.Response:
+async def handle_session_close(request: web.Request) -> web.Response:
     key = request.match_info["key"]
     return web.json_response({"session": key, "terminated": await request.app[BROWSERS].close(key)})
 
 
 async def handle_awake(request: web.Request) -> web.Response:
-    """Hold a browser awake, or let it rest again. The API holds one while it works in it
-    or someone watches it; let go, it rests after rest_seconds unused."""
+    """Hold a session browser awake, or let it rest again. The API holds one while it works
+    in it or someone watches it; let go, it rests after rest_seconds unused."""
     if request.content_type != "application/json":
         return error("Content-Type must be application/json", 415)
     awake = (await json_body(request, required=True)).get("awake")
     if not isinstance(awake, bool):
         return error("awake must be true or false", 400)
-    browsers = request.app[BROWSERS]
-    if "key" in request.match_info:
-        browser = browsers.task(request.match_info["key"])
-    else:
-        browser = browsers.running("main")
-        if browser is None:
-            return error("the main browser is not running", 404)
+    browser = request.app[BROWSERS].session(request.match_info["key"])
     browser.kept_awake = awake
     # Let go, it rests rest_seconds from now, as after any other use.
     await resting.wake(browser, request.app[BROWSERS].config.input_grace_seconds)
     return web.json_response({"awake": awake})
 
 
+async def handle_held(request: web.Request) -> web.Response:
+    """The owner takes a session browser over in the console, or hands it back: while held,
+    input from outside is refused. Only the API sets it."""
+    refused = refuse_without_token(request)
+    if refused is not None:
+        return refused
+    held = (await json_body(request, required=True)).get("held")
+    if not isinstance(held, bool):
+        return error("held must be true or false", 400)
+    request.app[BROWSERS].session(request.match_info["key"]).held = held
+    return web.json_response({"held": held})
+
+
 async def handle_input(request: web.Request) -> web.Response:
     if request.content_type != "application/json":
         return error("Content-Type must be application/json", 415)
     body = await json_body(request, required=True)
+    key = body.get("browser")
+    if not isinstance(key, str):
+        return error("browser is required: the id of your browser (stealthbox open), whose page the input is for",
+                     400)
     target = body.get("target")
     if not isinstance(target, str) or not re.fullmatch(PAGE_TARGET, target):
         return error("target must be a page target id", 400)
     actions = native_input.check_actions(body.get("actions"))
-    # The browser that has the tab, and so the display its input goes to.
-    browser = await request.app[BROWSERS].browser_for_target(target)
+    # The browser that has the page, and so the display its input goes to.
+    browser = await request.app[BROWSERS].page_of(key, target)
+    if browser.held:
+        return error(f"the owner has this browser in the console; wait until GET /v1/browsers/{key} says held "
+                     "false", 409)
     # A frozen page would take the input without drawing it.
     await resting.wake(browser, request.app[BROWSERS].config.input_grace_seconds)
     async with cdp.session(cdp.page_url(browser.port, target)) as session:
@@ -266,13 +293,13 @@ def make_app(browsers: Browsers, egress: Egress, token_file: Path) -> web.Applic
         app.router.add_get(path, handle_main_json)
     app.router.add_get("/devtools/{path:.+}", handle_main_devtools)
     app.router.add_post("/input", handle_input)
-    app.router.add_post("/awake", handle_awake)
-    app.router.add_post("/sessions/{key}/open", handle_task_open)
-    app.router.add_post("/sessions/{key}/close", handle_task_close)
+    app.router.add_post("/sessions/{key}/open", handle_session_open)
+    app.router.add_post("/sessions/{key}/close", handle_session_close)
     app.router.add_post("/sessions/{key}/awake", handle_awake)
+    app.router.add_post("/sessions/{key}/held", handle_held)
     for path in ("/sessions/{key}/json/{endpoint:version|list}", "/sessions/{key}/json/{endpoint:version|list}/"):
-        app.router.add_get(path, handle_task_json)
-    app.router.add_get("/sessions/{key}/devtools/{path:.+}", handle_task_devtools)
+        app.router.add_get(path, handle_session_json)
+    app.router.add_get("/sessions/{key}/devtools/{path:.+}", handle_session_devtools)
     app.router.add_get("/egress", handle_egress)
     app.router.add_post("/egress/report", handle_egress_report)
     app.cleanup_ctx.append(run_browsers)

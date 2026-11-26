@@ -18,13 +18,16 @@ from stealthbox.config import BoxConfig
 from tests.support.box.fakes import FakeLauncher, FakeProcess
 
 DIRECT_IP, PROXY_IP = "203.0.113.10", "198.51.100.14"
+# The API token, which the main browser's routes and the held flag take.
+AUTH = {"Authorization": "Bearer box-token"}
 
 
 @pytest.fixture
 def box_config(tmp_path):
     (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "api-token").write_text("box-token\n")
     return BoxConfig(data_dir=tmp_path / "data", run_dir=tmp_path / "run", browsers_dir=tmp_path / "browsers",
-                     profile_dir=tmp_path / "profile", rest_seconds=0, unattended_seconds=0,
+                     profile_dir=tmp_path / "profile", rest_seconds=0,
                      rest_check_seconds=0.01, hang_check_seconds=3600, input_grace_seconds=4.0)
 
 
@@ -68,7 +71,7 @@ async def test_the_main_browser_starts_with_the_server_not_on_a_first_request(bo
 async def test_ready_once_the_main_browser_answers(box):
     answer = await box.client.get("/ready")
     assert answer.status == 200
-    assert (await answer.json()) == {"ready": True, "browser": "answering", "task_browsers": 0}
+    assert (await answer.json()) == {"ready": True, "browser": "answering", "session_browsers": 0}
     box.browsers.browsers[MAIN].process.kill()
     answer = await box.client.get("/ready")
     assert answer.status == 503 and (await answer.json())["ready"] is False
@@ -76,14 +79,14 @@ async def test_ready_once_the_main_browser_answers(box):
 
 @pytest.mark.parametrize("path", ["/json/version", "/json/version/"])
 async def test_json_version_points_the_socket_at_the_box(box, path):
-    answer = await box.client.get(path)
+    answer = await box.client.get(path, headers=AUTH)
     host = f"127.0.0.1:{box.client.port}"
     assert (await answer.json())["webSocketDebuggerUrl"] == f"ws://{host}/devtools/browser/browser-guid"
 
 
 @pytest.mark.parametrize("path", ["/json/list", "/json/list/", "/json", "/json/"])
 async def test_json_list_points_every_socket_at_the_box(box, path):
-    answer = await box.client.get(path)
+    answer = await box.client.get(path, headers=AUTH)
     assert [entry["webSocketDebuggerUrl"] for entry in await answer.json()] == [
         f"ws://127.0.0.1:{box.client.port}/devtools/page/AAAA1111"]
 
@@ -91,7 +94,7 @@ async def test_json_list_points_every_socket_at_the_box(box, path):
 async def test_forwarded_headers_never_name_the_socket_address(box):
     """The control server is never forwarded: the address is the loopback one the client used."""
     answer = await box.client.get("/json/version", headers={"X-Forwarded-Host": "cdp.example.com, internal:9222",
-                                                            "X-Forwarded-Proto": "https, http"})
+                                                            "X-Forwarded-Proto": "https, http", **AUTH})
     assert (await answer.json())["webSocketDebuggerUrl"] == \
         f"ws://127.0.0.1:{box.client.port}/devtools/browser/browser-guid"
 
@@ -114,17 +117,35 @@ async def test_a_socket_for_another_name_is_refused(box):
 
 @pytest.mark.parametrize("host", ["localhost:{port}", "127.0.0.1:{port}", "[::1]:{port}", "LOCALHOST.:{port}"])
 async def test_this_computers_names_are_answered(box, host):
-    answer = await box.client.get("/json/version", headers={"Host": host.format(port=box.client.port)})
+    answer = await box.client.get("/json/version", headers={"Host": host.format(port=box.client.port), **AUTH})
     assert answer.status == 200
 
 
+@pytest.mark.parametrize("authorization", [None, "Bearer guess", "Bearer "])
+@pytest.mark.parametrize("path", ["/json/list", "/json/version", "/json"])
+async def test_the_main_browser_answers_only_stealthbox(box, path, authorization):
+    """The main browser is the saved profile's home: a bot drives a browser of its own."""
+    answer = await box.client.get(path, headers={"Authorization": authorization} if authorization else {})
+    assert answer.status == 403 and (await answer.json()) == {
+        "error": "the main browser is Stealthbox's own; open a browser of your own with stealthbox open"}
+
+
+async def test_the_main_browsers_sockets_answer_only_stealthbox(box):
+    with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
+        await box.client.ws_connect("/devtools/page/AAAA1111")
+    assert refused.value.status == 403 and box.browsers.browsers[MAIN].connections == 0
+    async with box.client.ws_connect("/devtools/page/AAAA1111", headers=AUTH) as socket:
+        await socket.send_str(json.dumps({"id": 1, "method": "Page.enable"}))
+        assert json.loads((await socket.receive()).data)["id"] == 1
+
+
 async def test_the_main_browser_takes_no_parameters(box):
-    answer = await box.client.get("/json/version?fingerprint=12345")
+    answer = await box.client.get("/json/version?fingerprint=12345", headers=AUTH)
     assert answer.status == 400 and "fingerprint" in (await answer.json())["error"]
 
 
 async def test_cdp_frames_pass_through_unchanged(box):
-    async with box.client.ws_connect("/devtools/page/AAAA1111") as socket:
+    async with box.client.ws_connect("/devtools/page/AAAA1111", headers=AUTH) as socket:
         command = '{"id": 7, "method": "Target.getTargets",   "params": {}}'
         await socket.send_str(command)
         assert json.loads((await socket.receive()).data) == {"id": 7, "result": {}}
@@ -143,7 +164,7 @@ async def test_a_command_that_uses_the_browser_wakes_it_first(box, monkeypatch):
         woken.append(browser.key)
 
     monkeypatch.setattr(resting, "wake", wake)
-    async with box.client.ws_connect("/devtools/page/AAAA1111") as socket:
+    async with box.client.ws_connect("/devtools/page/AAAA1111", headers=AUTH) as socket:
         await socket.send_str(json.dumps({"id": 1, "method": "DOM.getDocument"}))
         await socket.receive()
         assert woken == []
@@ -153,7 +174,7 @@ async def test_a_command_that_uses_the_browser_wakes_it_first(box, monkeypatch):
 
 
 async def test_the_client_socket_ends_when_chromes_does(box):
-    async with box.client.ws_connect("/devtools/browser/browser-guid") as socket:
+    async with box.client.ws_connect("/devtools/browser/browser-guid", headers=AUTH) as socket:
         await socket.send_str(json.dumps({"id": 1, "method": "Browser.close"}))
         message = await socket.receive()
         assert message.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED)
@@ -168,7 +189,7 @@ async def test_a_socket_from_a_foreign_page_is_refused(box):
 
 async def test_devtools_and_the_same_loopback_origin_may_open_a_socket(box):
     for origin in ("devtools://devtools", f"http://127.0.0.1:{box.client.port}"):
-        async with box.client.ws_connect("/devtools/page/AAAA1111", headers={"Origin": origin}) as socket:
+        async with box.client.ws_connect("/devtools/page/AAAA1111", headers={"Origin": origin, **AUTH}) as socket:
             await socket.send_str(json.dumps({"id": 1, "method": "Page.enable"}))
             assert json.loads((await socket.receive()).data)["id"] == 1
 
@@ -181,26 +202,31 @@ async def test_a_cross_site_post_never_reaches_a_route(box):
     assert [launch["key"] for launch in box.launcher.launches] == [MAIN]
 
 
-async def test_a_task_browser_opens_on_its_own_display(box, fake_displays):
-    answer = await box.client.post("/sessions/s_task-one/open")
+BOTS = "b_" + "Ab3" * 7 + "x"
+
+
+async def test_a_session_browser_opens_on_its_own_display(box, fake_displays):
+    answer = await box.client.post(f"/sessions/{BOTS}/open")
     assert answer.status == 200
-    assert await answer.json() == {"session": "s_task-one", "display": ":100",
-                                   "rfb_socket": str(box.browsers.config.screens_dir / "100"), "egress": "direct",
-                                   "exit_ip": PROXY_IP, "timezone": "America/New_York"}
-    main, task = box.launcher.launches
-    assert task == {"key": "s_task-one", "seed": main["seed"], "profile": box.browsers.config.browsers_dir / "s_task-one",
-                    "display": 100, "egress": "direct"}
+    opened = await answer.json()
+    assert opened == {"session": BOTS, "display": ":100",
+                      "rfb_socket": str(box.browsers.config.screens_dir / "100"), "egress": "direct",
+                      "exit_ip": PROXY_IP, "timezone": "America/New_York",
+                      "opened": box.browsers.browsers[BOTS].opened}
+    main, session = box.launcher.launches
+    assert session == {"key": BOTS, "seed": main["seed"], "profile": box.browsers.config.browsers_dir / BOTS,
+                       "display": 100, "egress": "direct"}
     assert fake_displays.started == [100]
-    again = await box.client.post("/sessions/s_task-one/open", json={})
+    again = await box.client.post(f"/sessions/{BOTS}/open", json={})
     assert (await again.json())["display"] == ":100" and len(box.launcher.launches) == 2
 
 
-async def test_task_browsers_opening_together_take_different_displays(box, fake_displays):
+async def test_session_browsers_opening_together_take_different_displays(box, fake_displays):
     answers = await asyncio.gather(*(box.client.post(f"/sessions/s_{name}/open") for name in ("a", "b", "c")))
     assert sorted([(await answer.json())["display"] for answer in answers]) == [":100", ":101", ":102"]
 
 
-async def test_a_task_browsers_json_routes_its_sockets_through_its_route(box):
+async def test_a_session_browsers_json_routes_its_sockets_through_its_route(box):
     await box.client.post("/sessions/s_one/open")
     answer = await box.client.get("/sessions/s_one/json/version")
     assert (await answer.json())["webSocketDebuggerUrl"] == (
@@ -211,12 +237,12 @@ async def test_a_task_browsers_json_routes_its_sockets_through_its_route(box):
     assert box.launcher.chromes["s_one"].methods() == ["Page.enable"]
 
 
-async def test_a_task_browser_that_is_not_open_is_not_found(box):
+async def test_a_session_browser_that_is_not_open_is_not_found(box):
     answer = await box.client.get("/sessions/s_gone/json/list")
     assert answer.status == 404 and "POST /sessions/s_gone/open" in (await answer.json())["error"]
 
 
-async def test_closing_a_task_browser_gives_back_its_display_and_profile_copy(box, fake_displays):
+async def test_closing_a_session_browser_gives_back_its_display_and_profile_copy(box, fake_displays):
     await box.client.post("/sessions/s_one/open")
     copy = box.browsers.config.browsers_dir / "s_one"
     assert copy.exists()
@@ -230,13 +256,13 @@ async def test_closing_a_task_browser_gives_back_its_display_and_profile_copy(bo
     assert (await reopened.json())["display"] == ":100"
 
 
-@pytest.mark.parametrize("key", ["12345", "main", "s_../x", "s_", "__default__"])
-async def test_only_task_keys_open_and_close(box, key):
+@pytest.mark.parametrize("key", ["12345", "main", "s_../x", "s_", "__default__", "b_short", "b_" + "a" * 23])
+async def test_only_session_keys_open_and_close(box, key):
     assert (await box.client.post(f"/sessions/{key}/close")).status in (400, 404)
     assert (await box.client.post(f"/sessions/{key}/open")).status in (400, 404)
 
 
-async def test_the_task_browser_limit_is_kept(aiohttp_client, box_config, fake_displays):
+async def test_the_session_browser_limit_is_kept(aiohttp_client, box_config, fake_displays):
     config = BoxConfig(**{**box_config.__dict__, "task_browsers": 1})
     box = await make_box(aiohttp_client, config)
     assert (await box.client.post("/sessions/s_one/open")).status == 200
@@ -244,7 +270,7 @@ async def test_the_task_browser_limit_is_kept(aiohttp_client, box_config, fake_d
     assert full.status == 503 and "close one" in (await full.json())["error"]
 
 
-async def test_the_task_browser_limit_is_kept_when_two_open_at_once(aiohttp_client, box_config, fake_displays):
+async def test_the_session_browser_limit_is_kept_when_two_open_at_once(aiohttp_client, box_config, fake_displays):
     config = BoxConfig(**{**box_config.__dict__, "task_browsers": 1})
     box = await make_box(aiohttp_client, config)
     answers = await asyncio.gather(*(box.client.post(f"/sessions/s_{name}/open") for name in ("one", "two")))
@@ -252,7 +278,7 @@ async def test_the_task_browser_limit_is_kept_when_two_open_at_once(aiohttp_clie
     assert len([key for key in box.browsers.browsers if key != MAIN]) == 1
 
 
-async def test_a_task_browser_keeps_its_egress(aiohttp_client, box_config, fake_displays):
+async def test_a_session_browser_keeps_its_egress(aiohttp_client, box_config, fake_displays):
     box = await make_box(aiohttp_client, box_config, proxy="http://user:pass@proxy.example:8080")
     assert box.launcher.launches[0]["egress"] == "proxy"
     assert (await (await box.client.post("/sessions/s_one/open", json={"egress": "direct"})).json())["egress"] == "direct"
@@ -274,25 +300,36 @@ async def test_the_proxy_egress_needs_a_proxy(box):
     assert answer.status == 400 and "no proxy" in (await answer.json())["error"]
 
 
-async def test_a_task_browser_nobody_uses_closes(aiohttp_client, box_config, fake_displays):
-    config = BoxConfig(**{**box_config.__dict__, "unattended_seconds": 0.05})
-    box = await make_box(aiohttp_client, config)
+async def test_the_box_closes_no_session_browser_by_itself(box, fake_displays):
+    """A bot connects and leaves as it likes; the API decides when its browser closes."""
     await box.client.post("/sessions/s_one/open")
     async with box.client.ws_connect("/sessions/s_one/devtools/page/AAAA1111"):
-        await asyncio.sleep(0.1)
-        assert box.browsers.running("s_one") is not None
-    await asyncio.sleep(0.2)
-    assert box.browsers.running("s_one") is None and fake_displays.stopped == [100]
+        pass
+    await asyncio.sleep(0.1)
+    assert box.browsers.running("s_one") is not None and fake_displays.stopped == []
 
 
-async def test_awake_holds_a_browser_and_lets_it_go(box):
-    assert (await box.client.post("/awake", data="{}")).status == 415
-    assert (await box.client.post("/awake", json={"awake": "yes"})).status == 400
-    assert await (await box.client.post("/awake", json={"awake": True})).json() == {"awake": True}
-    assert box.browsers.browsers[MAIN].kept_awake is True
-    await box.client.post("/awake", json={"awake": False})
-    assert box.browsers.browsers[MAIN].kept_awake is False
+async def test_awake_holds_a_session_browser_and_lets_it_go(box):
+    await box.client.post("/sessions/s_one/open")
+    assert (await box.client.post("/sessions/s_one/awake", data="{}")).status == 415
+    assert (await box.client.post("/sessions/s_one/awake", json={"awake": "yes"})).status == 400
+    assert await (await box.client.post("/sessions/s_one/awake", json={"awake": True})).json() == {"awake": True}
+    assert box.browsers.browsers["s_one"].kept_awake is True
+    await box.client.post("/sessions/s_one/awake", json={"awake": False})
+    assert box.browsers.browsers["s_one"].kept_awake is False
     assert (await box.client.post("/sessions/s_none/awake", json={"awake": True})).status == 404
+    # Nothing holds the main browser awake: nobody works in it.
+    assert (await box.client.post("/awake", json={"awake": True})).status in (404, 405)
+
+
+async def test_the_held_flag_takes_the_api_token(box):
+    await box.client.post("/sessions/s_one/open")
+    refused = await box.client.post("/sessions/s_one/held", json={"held": True})
+    assert refused.status == 403 and box.browsers.browsers["s_one"].held is False
+    answer = await box.client.post("/sessions/s_one/held", json={"held": True}, headers=AUTH)
+    assert await answer.json() == {"held": True} and box.browsers.browsers["s_one"].held is True
+    assert (await box.client.post("/sessions/s_one/held", json={"held": "yes"}, headers=AUTH)).status == 400
+    assert (await box.client.post("/sessions/s_none/held", json={"held": True}, headers=AUTH)).status == 404
 
 
 async def test_the_status_names_each_browser(box):
@@ -301,7 +338,7 @@ async def test_the_status_names_each_browser(box):
     main = status["processes"][MAIN]
     assert main["display"] == ":99" and main["egress"] == "direct"
     assert main["rfb_socket"] == str(box.browsers.config.screens_dir / "99")
-    assert set(main) == {"pid", "port", "seed", "connections", "idle_cleanup_pending", "timezone", "locale", "egress",
+    assert set(main) == {"pid", "port", "seed", "connections", "opened", "held", "timezone", "locale", "egress",
                          "exit_ip", "geoip", "display", "rfb_socket", "resting", "kept_awake", "idle_seconds"}
 
 
@@ -323,6 +360,13 @@ FLAT = {"visualViewport": {"clientWidth": 1920, "clientHeight": 907, "scale": 1,
 
 
 @pytest.fixture
+async def session(box):
+    """A session browser, s_one, open with one page, AAAA1111; and its fake Chrome."""
+    await box.client.post("/sessions/s_one/open")
+    return box, box.launcher.chromes["s_one"]
+
+
+@pytest.fixture
 def xdotool(monkeypatch):
     sent = SimpleNamespace(scripts=[], displays=[])
 
@@ -339,9 +383,10 @@ def xdotool(monkeypatch):
     return sent
 
 
-async def test_input_lands_on_the_tabs_display_and_answers_the_real_cursor(box, xdotool):
-    page_answers(box.main_chrome, MAXIMIZED, FLAT, 1920)
-    answer = await box.client.post("/input", json={"target": "AAAA1111", "actions": [
+async def test_input_lands_on_the_pages_display_and_answers_the_real_cursor(session, xdotool):
+    box, chrome = session
+    page_answers(chrome, MAXIMIZED, FLAT, 1920)
+    answer = await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111", "actions": [
         {"type": "click", "x": 505, "y": 306}, {"type": "path", "points": [[10, 20, 0], [15, 22, 16]]}]})
     assert await answer.json() == {"ok": True, "origin": [0, 173], "zoom": 1.0, "actions": 2, "cursor": [105.0, 10.0]}
     commands = [argv for _, argv in xdotool.scripts[0] if argv]
@@ -352,14 +397,15 @@ async def test_input_lands_on_the_tabs_display_and_answers_the_real_cursor(box, 
     assert abs(int(reach[0][1]) - 105) < 30 and abs(int(reach[0][2]) - 183) < 30
     assert reach[-1] == ["mousemove", "505", "479"]
     assert commands[-4:] == [["mousedown", "1"], ["mouseup", "1"], ["mousemove", "10", "193"], ["mousemove", "15", "195"]]
-    assert xdotool.displays == [":99"]
-    # The tab is brought to the front before anything is measured.
-    assert box.main_chrome.methods()[0] == "Page.bringToFront"
+    assert xdotool.displays == [":100"]
+    # The page is brought to the front before anything is measured.
+    assert chrome.methods()[0] == "Page.bringToFront"
 
 
-async def test_a_reach_moves_at_the_personas_mouse_rate(box, xdotool):
-    page_answers(box.main_chrome, MAXIMIZED, FLAT, 1920, platform="MacIntel")
-    await box.client.post("/input", json={"target": "AAAA1111", "actions": [{"type": "move", "x": 700, "y": 500}]})
+async def test_a_reach_moves_at_the_personas_mouse_rate(session, xdotool):
+    box, chrome = session
+    page_answers(chrome, MAXIMIZED, FLAT, 1920, platform="MacIntel")
+    await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111", "actions": [{"type": "move", "x": 700, "y": 500}]})
     gaps = [delay for delay, argv in xdotool.scripts[0] if argv[0] == "mousemove"]
     assert statistics.median(gaps) == pytest.approx(0.0167, abs=0.0003)
 
@@ -371,34 +417,68 @@ async def test_a_reach_moves_at_the_personas_mouse_rate(box, xdotool):
     ({"type": "wheel", "clicks": 10 ** 9}, "notches"),
     ({"type": "wheel", "clicks": "3"}, "clicks"),
 ])
-async def test_input_beyond_the_limits_is_refused_before_anything_is_sent(box, xdotool, monkeypatch, action, reason):
-    page_answers(box.main_chrome, MAXIMIZED, FLAT, 1920)
+async def test_input_beyond_the_limits_is_refused_before_anything_is_sent(session, xdotool, monkeypatch, action,
+                                                                         reason):
+    box, chrome = session
+    page_answers(chrome, MAXIMIZED, FLAT, 1920)
     monkeypatch.setattr(native_input, "wheel_notches", lambda *_: pytest.fail("steps were built"))
-    answer = await box.client.post("/input", json={"target": "AAAA1111", "actions": [action]})
+    answer = await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111", "actions": [action]})
     assert answer.status == 400 and reason in (await answer.json())["error"]
     assert xdotool.scripts == []
 
 
-async def test_no_actions_just_reads_the_cursor(box, xdotool):
-    page_answers(box.main_chrome, MAXIMIZED, FLAT, 1920)
-    answer = await (await box.client.post("/input", json={"target": "AAAA1111", "actions": []})).json()
+async def test_no_actions_just_reads_the_cursor(session, xdotool):
+    box, chrome = session
+    page_answers(chrome, MAXIMIZED, FLAT, 1920)
+    answer = await (await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111",
+                                                           "actions": []})).json()
     assert answer["cursor"] == [105.0, 10.0] and xdotool.scripts == [[]]
 
 
-async def test_input_to_a_task_browser_goes_to_its_display(box, xdotool):
-    await box.client.post("/sessions/s_one/open")
-    box.launcher.chromes["s_one"].pages = ["BBBB2222"]
-    page_answers(box.launcher.chromes["s_one"], MAXIMIZED, FLAT, 1920)
-    answer = await box.client.post("/input", json={"target": "BBBB2222", "actions": [{"type": "move", "x": 1, "y": 1}]})
-    assert answer.status == 200 and xdotool.displays == [":100"]
+async def test_input_goes_only_to_a_page_of_the_browser_it_names(session, xdotool):
+    """Two bots on one box never type into each other's pages: the input names the browser,
+    and a page of another browser (or of the main one) is not its."""
+    box, chrome = session
+    await box.client.post("/sessions/s_two/open")
+    box.launcher.chromes["s_two"].pages = ["BBBB2222"]
+    page_answers(box.launcher.chromes["s_two"], MAXIMIZED, FLAT, 1920)
+    move = [{"type": "move", "x": 1, "y": 1}]
+    answer = await box.client.post("/input", json={"browser": "s_two", "target": "BBBB2222", "actions": move})
+    assert answer.status == 200 and xdotool.displays == [":101"]
+    for browser, target in (("s_one", "BBBB2222"), ("s_two", "AAAA1111")):
+        refused = await box.client.post("/input", json={"browser": browser, "target": target, "actions": move})
+        assert refused.status == 404 and f"has no page {target}" in (await refused.json())["error"]
+    assert xdotool.displays == [":101"]
 
 
-async def test_input_refuses_a_pinch_zoomed_page_and_a_pane_beside_it(box, xdotool):
-    page_answers(box.main_chrome, MAXIMIZED, {**FLAT, "visualViewport": {**FLAT["visualViewport"], "scale": 1.5}}, 1920)
-    pinched = await box.client.post("/input", json={"target": "AAAA1111", "actions": []})
+async def test_input_needs_a_browser_and_none_is_the_main_one(session, xdotool):
+    box, chrome = session
+    missing = await box.client.post("/input", json={"target": "AAAA1111", "actions": []})
+    assert missing.status == 400 and "browser is required" in (await missing.json())["error"]
+    main = await box.client.post("/input", json={"browser": "main", "target": "AAAA1111", "actions": []})
+    assert main.status == 404 and xdotool.scripts == []
+
+
+async def test_input_to_a_browser_the_owner_holds_is_refused(session, xdotool):
+    box, chrome = session
+    page_answers(chrome, MAXIMIZED, FLAT, 1920)
+    await box.client.post("/sessions/s_one/held", json={"held": True}, headers=AUTH)
+    refused = await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111", "actions": []})
+    assert refused.status == 409 and (await refused.json()) == {
+        "error": "the owner has this browser in the console; wait until GET /v1/browsers/s_one says held false"}
+    assert xdotool.scripts == []
+    await box.client.post("/sessions/s_one/held", json={"held": False}, headers=AUTH)
+    assert (await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111",
+                                                  "actions": []})).status == 200
+
+
+async def test_input_refuses_a_pinch_zoomed_page_and_a_pane_beside_it(session, xdotool):
+    box, chrome = session
+    page_answers(chrome, MAXIMIZED, {**FLAT, "visualViewport": {**FLAT["visualViewport"], "scale": 1.5}}, 1920)
+    pinched = await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111", "actions": []})
     assert pinched.status == 409 and "pinch" in (await pinched.json())["error"]
-    page_answers(box.main_chrome, MAXIMIZED, FLAT, 1520)
-    docked = await box.client.post("/input", json={"target": "AAAA1111", "actions": []})
+    page_answers(chrome, MAXIMIZED, FLAT, 1520)
+    docked = await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111", "actions": []})
     assert docked.status == 409 and "wider than the page" in (await docked.json())["error"]
     assert xdotool.scripts == []
 
@@ -410,8 +490,9 @@ async def test_input_refuses_a_pinch_zoomed_page_and_a_pane_beside_it(box, xdoto
     ({"target": "AAAA1111", "actions": [{"type": "move", "x": 1}]}, 400),
     ({"target": "CCCC3333", "actions": []}, 404),
 ])
-async def test_input_refuses_what_it_cannot_send(box, xdotool, body, status):
-    answer = await box.client.post("/input", json=body)
+async def test_input_refuses_what_it_cannot_send(session, xdotool, body, status):
+    box, chrome = session
+    answer = await box.client.post("/input", json={"browser": "s_one", **body})
     assert answer.status == status and "error" in await answer.json()
 
 
@@ -476,6 +557,6 @@ async def test_a_main_browser_that_fails_to_start_answers_why(aiohttp_client, bo
     egress = Egress(box_config.egress_table_path, None, lambda through: DIRECT_IP)
     client = await aiohttp_client(make_app(Browsers(box_config, launcher, egress), egress,
                                            box_config.data_dir / "api-token"))
-    answer = await client.get("/json/version")
+    answer = await client.get("/json/version", headers=AUTH)
     assert answer.status == 502 and "GeoIP" in (await answer.json())["error"]
     assert (await client.get("/ready")).status == 503
