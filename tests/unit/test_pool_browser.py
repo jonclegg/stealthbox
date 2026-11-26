@@ -240,7 +240,7 @@ def test_stop_mid_run_ends_it_cancelled(browser, store, monkeypatch):
     assert store.state("task-one").result.outcome == CANCELLED and browser.controls is None
 
 
-def test_a_run_started_while_its_browser_is_handed_over_starts_held_and_goes_on_when_taken_back(browser, store, monkeypatch):
+def test_a_run_started_in_a_handed_over_browser_starts_held_until_it_is_taken_back(browser, store, monkeypatch):
     seen = []
 
     def held(job):

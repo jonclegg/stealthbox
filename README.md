@@ -55,13 +55,13 @@ And the rest of your list: *"Tell me if Denver to Lisbon in May drops under $700
 
 ## Watch it, or step in
 
-When a site needs you, like a sign-in, Stealthbox stops and your agent sends you a link to the console. You take its browser over from your phone or any computer, sign in, hand it back, and tell your agent it is done.
+When a site needs you, like a sign-in, your agent hands its browser over to you and sends you a link to the console. You open it from your phone or any computer, sign in there with your own mouse and keyboard, and tell your agent it is done; it takes the browser back and carries on.
 
-The console is a private link behind a password you choose. It shows every open browser: a preview of each, the one you pick live and large, **Take over** and **Hand back**.
+The console is a private link behind a password you choose. It shows every open browser: a preview of each, and the one you pick live and large. You watch until your agent hands a browser over; then that browser takes your mouse and keyboard and says **You have control**. There is no button to take one: asking you in is your agent's job.
 
 ## Signing in
 
-Stealthbox never types a password. When a site wants one, your agent hands the page to you: take its browser over in the console, sign in and hand it back. Every browser opened after that is signed in too.
+Stealthbox never types a password. When a site wants one, your agent hands its browser over to you: sign in in the console and tell your agent you are done. Every browser opened after that is signed in too.
 
 ## Reaching it from other devices
 

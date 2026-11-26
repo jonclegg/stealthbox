@@ -304,7 +304,7 @@ class TaskStore:
 
     def note_change(self) -> None:
         """Something the console lists changed outside the tasks (a browser opened, closed,
-        was taken over or handed back, or its front page moved): the change counter moves."""
+        was handed over or taken back, or its front page moved): the change counter moves."""
         with self.changed:
             self.changes += 1
             self.changed.notify_all()

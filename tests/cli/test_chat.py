@@ -227,7 +227,8 @@ def test_wait_on_a_working_task_says_to_wait_again(run, api):
 
 
 def test_a_task_held_by_a_hand_over_says_to_take_the_browser_back(run, api):
-    api.seed("heldtask", ("message", "caller", {"id": "m1", "text": "work"}), ("started", "stealthbox", {"message": 2}))
+    api.seed("heldtask", ("message", "caller", {"id": "m1", "text": "work"}),
+             ("started", "stealthbox", {"message": 2}))
     browser = api.store.state("heldtask").browser
     assert run("hand-over", browser, "--json").code == 0
     result = run("task", "heldtask", "--json")

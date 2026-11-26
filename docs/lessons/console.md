@@ -4,7 +4,9 @@ Each rule says why it exists and which test guards it. Tests are in `tests/conso
 in Chromium against the real API (`pytest -m browser tests/console`).
 
 Since 2026-11-26 the console shows the bots' open browsers and nothing else: the picked one
-live and large, a strip of previews, Take over and Hand back, and Settings. The rules that
+live and large, a strip of previews, and Settings. It has no control that changes who has a
+browser: its bot hands it over and takes it back (`docs/lessons/pool.md`), and the console
+takes the owner's mouse and keyboard only while the browser is held. The rules that
 were only about tasks (the task list, the conversation, banners, Done, carry on, answering
 first from two devices, one table of task states) went with them.
 
@@ -28,7 +30,7 @@ first from two devices, one table of task states) went with them.
 | noVNC asks for the `binary` subprotocol | The API answers only that one, and a browser drops a socket whose server picked none it offered | every live test |
 | A socket that never opened is followed by one plain `GET /viewer/{id}`, which opens nothing | A WebSocket cannot read the HTTP status that refused it | `test_no_screen_says_so_and_shows_the_last_screenshot`, `tests/api/test_viewer.py` |
 | The browser's preview sits under the view | noVNC is blank until it connects, longer through the share | `test_no_screen_says_so_and_shows_the_last_screenshot` |
-| View only unless the owner holds the browser | Input while its bot drives fights the bot; the box also refuses the bot's input while the owner holds it | `test_take_over_type_and_paste_then_hand_back` |
+| View only unless the browser is handed over to the owner (`held`) | Input while its bot drives fights the bot; the box also refuses the bot's input while the owner has it | `test_take_over_type_and_paste_then_hand_back` |
 | `scaleViewport`, and nothing that reflows the page on a tap | noVNC maps a pointer through the canvas's rectangle at event time; a tap that moves the canvas lands elsewhere | `test_pinch_zoom_and_scaling_keep_pointer_positions` |
 | A touch screen types through an invisible 16px field that always holds two characters, out of the Tab order | iOS shows a keyboard only for a field it can see, zooms for under 16px, and Android keyboards report most keys only as input events; reached by Tab, it hid the strip and Tab fell to the page | `test_take_over_type_and_paste_then_hand_back`, `test_the_view_stays_in_sight_with_the_phone_keyboard_up`, `test_the_main_flow_works_with_the_keyboard_alone` |
 | Keyboard and Paste keep the typing field focused on press | Taking focus first brought the hidden bars back and the tap landed on the page, not the button | `test_take_over_type_and_paste_then_hand_back` |

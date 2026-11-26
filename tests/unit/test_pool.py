@@ -252,7 +252,8 @@ def test_a_browser_the_box_is_still_starting_keeps_its_place_until_it_is_closed_
 
 
 def test_a_browser_that_is_not_open_is_no_such_browser(world):
-    for call in (world.pool.view, world.pool.hand_over, world.pool.take_back, world.pool.close_browser, world.pool.shot):
+    pool = world.pool
+    for call in (pool.view, pool.hand_over, pool.take_back, pool.close_browser, pool.shot):
         with pytest.raises(NoSuchBrowser):
             call("b_" + "0" * 22)
 

@@ -4,7 +4,7 @@ The worker is the only thread that touches the browser's Patchright objects (syn
 Patchright belongs to the thread that started it). It takes work from its queue in order:
 opening the box's browser, a help run, a chore (the smoke test), keeping the box's browser
 awake, letting go of a help run's connection, and closing. Other threads only put work in
-the queue and set a run's controls (stop, take over).
+the queue and set a run's controls (stop, hold while the owner has the browser).
 
 A bot's browser (its key is its id, `b_...`) is opened in the box on a display of its own
 from a copy of the saved profile, gets the main browser's live cookies when it opens, and

@@ -4,10 +4,12 @@ Stealthbox gives each bot (a coding agent, a script) a real browser of its own, 
 Docker container) on the owner's computer, that websites treat like a person's, signed in
 where the owner is; the bot drives it over CDP. When the bot is stuck (a captcha, a
 press-and-hold, a control that will not work) it asks Stealthbox's agent, which works in the
-bot's own page. When a page needs the owner (a sign-in, a payment) the owner takes that
-browser over in the console, from any device, and hands it back.
+bot's own page. When a page needs the owner (a sign-in, a payment) the bot hands that
+browser over to them: the owner works in it in the console, from any device, and the bot
+takes it back.
 
-`docs/design/browsers.md` is the decision record of "a browser per bot" (2026-11-26).
+`docs/design/browsers.md` is the decision record of "a browser per bot" and of "the bot
+hands its browser over" (both 2026-11-26).
 
 This document is the contract between the parts. Each part is built and tested against
 what is written here.
@@ -31,7 +33,7 @@ what is written here.
 
 ## What is in and what is out
 
-In: the box, a browser per bot, the agent, tasks, the CLI, the console (watch, take over, hand back),
+In: the box, a browser per bot, the agent, tasks, the CLI, the console (watch; work in a browser its bot handed over),
 `stealthbox share` (a Cloudflare quick tunnel), the installers, the smoke test, one
 document for bots.
 
@@ -68,7 +70,7 @@ src/stealthbox/
   pool/surface.py              the product's Surface: the X display's screenshot, input through the box;
                                a browser's preview from its display
   pool/browser.py              one browser: its worker thread, help runs, cookies
-  pool/pool.py                 a browser per bot, limits, idle close, memory guard, taking over
+  pool/pool.py                 a browser per bot, limits, idle close, memory guard, handing over and taking back
   api/__main__.py              `python -m stealthbox.api`: every part put together, then served
   api/app.py                   the HTTP application and its route table
   api/auth.py                  API token, console password, devices
@@ -137,7 +139,8 @@ each is on disk, and a long wait on the task can end at the next step.
 ```
 working   a message has no question or result yet (queued, running, or paused by the user)
 waiting   the last run ended in a question nobody has answered: the caller's (waiting.for); with
-          waiting.url set, only the owner can do the step, in the console at the task's browser
+          waiting.url set, only the owner can do the step, in the console at the task's browser,
+          which is handed over to them
 stopped   the last run ended in a result, or there was never a message
 ```
 
@@ -183,8 +186,8 @@ while shared), whatever it was when asked; the log keeps the one it had then. `e
   message's. The same request again does nothing the second time and answers as the first
   did, so a caller retries freely.
 - **A message to a waiting task answers its question. The first answer wins**; the second
-  gets `409` naming who answered. The bot's "done, carry on" after the owner handed the
-  browser back is such an answer.
+  gets `409` naming who answered. The bot's "done, carry on" once the owner has done their
+  step is such an answer, and takes the browser back before the run goes on.
 - A message to a working task queues behind the run in progress. A message to a stopped
   task starts a new run in the same browser, which must still be open (`404` otherwise).
 - **A task names its browser**: a new task without one is `400` (next `stealthbox open`), one
@@ -221,14 +224,15 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 | `GET /v1/tasks` | device | every task not closed, newest first, without entries |
 | `GET /v1/tasks/{id}/steps?after=0` | device | the steps after a step number |
 | `GET /v1/tasks/{id}/shots/{name}`, `/files/{path}` | device | a screenshot, a saved file |
-| `POST /v1/tasks/{id}/stop` | device | stop the run in progress; `result` `cancelled` |
-| `POST /v1/tasks/{id}/pause`, `/resume` | device | the user takes over; the agent holds after its current step, and looks again when handed back |
-| `POST /v1/tasks/{id}/close` | device | |
-| `GET /v1/changes?after=<n>&wait=25` | device | a counter that moves whenever any task changes, and when a browser opens, closes, is taken over or handed back, or its front page's address changes (read at each pool check) |
+| `POST /v1/tasks/{id}/stop` | device | stop the run in progress; `result` `cancelled`. A task that waited on the owner gives its browser back to the bot (`502` when the box did not, next `stealthbox take-back <browser>`) |
+| `POST /v1/tasks/{id}/pause`, `/resume` | device | the agent holds after its current step, and looks again when resumed |
+| `POST /v1/tasks/{id}/close` | device | a task that waited on the owner gives its browser back to the bot, as a stop does |
+| `GET /v1/changes?after=<n>&wait=25` | device | a counter that moves whenever any task changes, and when a browser opens, closes, is handed over or taken back, or its front page's address changes (read at each pool check) |
 | `POST /v1/browsers` | token | `{"site": "example.com"}` (optional; it picks the way out): open a browser for a bot. `201` the browser with `cdp` and `input`, its addresses on the caller's computer; `503` when `task_browsers` are open or memory is short (the bot closes a browser it opened itself or waits; next `stealthbox close <your browser's id>`); `502` when the box could not open it |
 | `GET /v1/browsers`, `GET /v1/browsers/{id}` | device | the open bots' browsers, newest first; one |
 | `POST /v1/browsers/{id}/close` | token | close it, its cookies copied back first, and runs queued in it end failed: `{"closed": true}` once it has closed; `504` while it is still closing |
-| `POST /v1/browsers/{id}/take`, `/give` | device | the owner takes it over in the console (the box refuses outside input, a help run in it holds) or hands it back; the browser |
+| `POST /v1/browsers/{id}/hand-over` | token | the bot hands it to the owner: `held` is true, the box refuses `/input` for it (`409`) and a help run working in it holds. The browser, with `console_url`, the console at it from the address that works now. Already handed over: the same answer. `502` when the box did not take the hold |
+| `POST /v1/browsers/{id}/take-back` | token | it is the bot's again: `held` is false and a held help run goes on. The browser. Not handed over: the same answer |
 | `GET /v1/browsers/{id}/shot` | device | `image/jpeg`: its screen now, from its X display (a resting browser is not woken), at most 640 px wide |
 | `GET /viewer/{id}` (WebSocket) | device | a browser's live screen (RFB over WebSocket) |
 | `GET /viewer/{id}` (no upgrade) | device | whether a view would work, keeping no connection: 200 `{"browser_open": true}`, 404 not open, 502 its screen does not answer |
@@ -279,8 +283,10 @@ POST /v1/browsers    201 {"id": "b_...", "opened": 1700000000.0, "url": "", "tit
                      (`cdp` and `input` on the port compose publishes, STEALTHBOX_HOST_CDP_PORT)
 GET /v1/browsers     {"browsers": [{"id": "b_...", "opened": 1700000000.0, "url": "https://...", "title": "...",
                                     "held": false, "helping": null | "<task id>", "egress": "direct"}]}
-                     (`url` and `title`: its front page at the last pool check; `held`: the owner has it in the
-                      console; `helping`: the task working or waiting in it)
+                     (`url` and `title`: its front page at the last pool check; `held`: handed over to the owner,
+                      who works in it in the console; `helping`: the task working or waiting in it)
+POST /v1/browsers/{id}/hand-over   the browser as above, "held": true, and "console_url": "http://127.0.0.1:8423/console#b_..."
+POST /v1/browsers/{id}/take-back   the browser as above, "held": false
 POST /v1/browsers/{id}/close   {"closed": true}
 GET /v1/devices      {"devices": [{"id": "...", "label": "iPhone · Safari", "host": "...", "signed_in": 1700000000.0,
                                    "expires": 1702592000.0, "current": false}]}
@@ -310,9 +316,9 @@ kind: done | ask_user | ask_caller | failed | cancelled
 ```
 
 Every ask is a `question` for the caller: `ask_caller` with no `url`, `ask_user` (a step
-only the owner can do) with `url`, the console at the task's browser, where the owner takes
-it over; the bot tells its person, and answers once they hand it back. The rest is a
-`result`.
+only the owner can do) with `url`, the console at the task's browser, which the run hands
+over to the owner as it asks; the bot tells its person, and its answer once they are done
+takes the browser back. The rest is a `result`.
 
 A run works in the bot's page (`Job.callers_page`, its target id); the smoke test's in a
 browser of its own. Each step: repair the tab, wait out a check page that clears by itself, take a
@@ -360,22 +366,22 @@ browser and never fetches them itself.
 
 A JavaScript dialog that opens while the agent acts is answered at once (OK, a prompt's
 suggested text) and the model is told. One that opens while it does not (the task waits on
-someone, the user has taken over) is left on screen for the person; if it is still open when
-the agent takes the browser back it is dismissed, never accepted, and the model is told.
+someone, the browser is handed over) is left on screen for the person; if it is still open when
+the agent goes on it is dismissed, never accepted, and the model is told.
 
 ### Limits
 
 All in `config.py`: 12 steps in a row with no change on the page ends the run `stuck`;
 400 steps a message; a stronger model for one step when stuck, never two in a row, at most
 8 a message; a cost cap a message; 3 model failures in a row; a 120-second watchdog on
-every browser call of the agent's (never while the user has taken over). The no-progress check runs before the model call, not after.
+every browser call of the agent's (never while the owner has the browser). The no-progress check runs before the model call, not after.
 
 ### Sign-ins and payments
 
 The agent never types a password and Stealthbox keeps none. A `type` headed for a
-password field (masked, or one the page labels a password) becomes a hand-off: the owner
-takes the browser over in the console, signs in (or makes the account) and hands it back,
-and the bot tells the run to carry on. The browser's cookies go to the saved profile, so
+password field (masked, or one the page labels a password) becomes a hand-off: the run
+hands the browser over, the owner signs in (or makes the account) in the console and tells
+the bot, and the bot's answer takes the browser back and the run carries on. The browser's cookies go to the saved profile, so
 every browser opened after is signed in. Payments are the owner's too.
 
 ## The pool
@@ -390,8 +396,8 @@ closes, so a sign-in made in one browser is in every browser opened after it. At
 `task_browsers` (3) are open, none above 70% of the memory limit; there is no queue: a bot
 told no (503) closes one of its own or waits. A browser closes when its bot closes it,
 when Stealthbox stops, or when nothing has used it (no CDP command that wakes it, no input,
-as the box counts it) for `browser_idle_seconds` (1800); one being watched, held by the
-owner or with a help run working in it does not. Above 85% of the memory limit the one
+as the box counts it) for `browser_idle_seconds` (1800); one being watched, handed over to
+the owner or with a help run working in it does not. Above 85% of the memory limit the one
 unused longest of those closes, one each check; with no limit the guard is off. At each
 check (`pool_check_seconds`) the pool reads every browser's front page (the first page of
 its `/json/list`) for the console's list. At the API's start the bots' browsers the box still
@@ -426,8 +432,20 @@ socket the run holds on the page from its start), and a call still stuck
 `hung_call_grace_seconds` later has the run's Patchright driver killed; the run ends
 `failed` / `browser` saying the page stopped answering. A result ends with where the page was
 left. One help run works or waits in a browser at a time (`409`): two agents driving one
-page undo each other. Taking the browser over in the console pauses a help run working in
-it; handing it back resumes it.
+page undo each other.
+
+**Who has a browser** is its bot's to change, never the console's. `hand_over` (`stealthbox
+hand-over <browser>`) makes it the owner's: `held` is true, the box refuses `/input` for it
+(the agent's as the bot's), the console's view takes the owner's mouse and keyboard, and a
+help run working in it is paused. `take_back` (`stealthbox take-back <browser>`) makes it the
+bot's again and the run goes on. Both are safe to repeat. A help run that ends in a question
+only the owner can act on (`waiting.url`) hands the browser over itself, before the question
+is in the log; the bot's answer to that question takes it back before its run is queued
+(found from the task's log, so after a restart of the API too); a second question hands it
+over again. A box that refuses either ends the run `failed` / `browser`, saying so. Stopping
+or closing a task that waits on the owner takes the browser back too (the API does it, after
+the store and the pool); closing the browser or stopping Stealthbox ends any hold; a restart
+of the API alone keeps it (read back from the box). A held browser does not idle-close.
 
 ```python
 class Pool(Protocol):
@@ -435,8 +453,8 @@ class Pool(Protocol):
     def view(self, key: str) -> dict: ...                          # NoSuchBrowser unless open
     def views(self) -> list[dict]: ...
     def close_browser(self, key: str) -> None: ...                 # cookies copied back first
-    def take(self, key: str) -> None: ...                          # the owner holds it; its help run pauses
-    def give(self, key: str) -> None: ...
+    def hand_over(self, key: str) -> None: ...                     # the owner's: input refused, its help run pauses
+    def take_back(self, key: str) -> None: ...                     # the bot's again; both are safe to repeat
     def shot(self, key: str) -> bytes: ...                         # JPEG of its X display, waking nothing
     def viewer(self, key: str) -> str | None: ...                  # its RFB socket; a watcher until
     def viewer_closed(self, key: str) -> None: ...                 # that view has gone
@@ -465,7 +483,7 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
   request that names this computer (a loopback `Host`), as Chrome's own CDP server does, and
   a POST or socket only from no page or the same loopback origin.
 - `POST /input`: `{"browser": "<its key>", "target": "<page id>", "actions": [...]}`, to a page
-  of that browser only (404 otherwise; refused with 409 while the owner holds it), in the
+  of that browser only (404 otherwise; refused with 409 while it is handed over to the owner), in the
   page's CSS pixels, delivered as X11 events on its own display; answers with the real cursor position and takes as long as the
   hand does. `click` (at `x`, `y`, or where the pointer is), `move`, `hold` (`ms`) and
   `drag` (to `x2`, `y2`) move as a hand does, from where the pointer really is, with the
@@ -509,11 +527,12 @@ device's bus address, which Windows cannot check out) for the mount on `/sys/bus
 One page application with no build step, plus the sign-in page and the one-time pages,
 all on one stylesheet. It shows the open browsers and nothing else: a strip of previews
 along the bottom (`GET /v1/browsers/{id}/shot`), the picked one live and large (the
-WebSocket `/viewer/{id}`), **Take over** and **Hand back** (`POST /v1/browsers/{id}/take`,
-`/give`), and Settings, a dialog over the console (the password behind a Change button, devices,
+WebSocket `/viewer/{id}`: view only and marked **Live**, or taking the owner's mouse and
+keyboard and marked **You have control** while the browser is `held`), and Settings, a dialog over the console (the password behind a Change button, devices,
 the address for other devices, the version, and the model key only when it is missing).
-The console never asks anyone anything: a step only the owner can do reaches them through
-their bot, with a link to the console at that browser (`/console#<browser id>`).
+The console never asks anyone anything and has no control that changes who has a browser: a
+step only the owner can do reaches them through their bot, which hands the browser over and
+sends a link to the console at it (`/console#<browser id>`).
 
 It reads `GET /v1/changes` with waits, and `GET /v1/browsers` when the counter moves;
 Settings reads `GET /v1/status` and `GET /v1/devices` when it opens. The previews are
@@ -532,6 +551,8 @@ object: `{"ok": true, ...}` or `{"ok": false, "error": "...", "next": "..."}`.
 | `status` | is it ready, what is set up, where the console is |
 | `open [--site <site>]` | a browser for the bot: prints its id, its CDP address and the input route |
 | `browsers` | the open browsers |
+| `hand-over <browser>` | hand the bot's browser to the owner: prints `console_url`, the console at it (through the share while shared), and `next` says to send the owner the link, keep off the browser until they are done, then run `take-back` |
+| `take-back <browser>` | the browser is the bot's again; a help run the hand-over held goes on |
 | `close <browser>` | close the bot's browser when it is done |
 | `chat "<message>" [--browser <id>] [--task <id>] [--message-id <id>] [--wait <seconds>]` | start a task in `--browser`'s front page (a new task needs it; under `--task`'s id when it does not exist yet, its first message under `--message-id`), or send a message to one; waits (75 seconds unless told) and prints the task. To make it safe to run twice, give it `--task` and `--message-id`: the same ids and text again send nothing. Without `--message-id`, the task's first message again is the create repeated while that message is at work or waits on its question, and a new message once it has a result or an answer |
 | `wait <task> [--seconds <n>]` | wait (75 seconds unless told) for the task to stop or ask |

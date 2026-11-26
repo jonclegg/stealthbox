@@ -155,3 +155,28 @@ for the bot to ask for and get. This replaces `POST /v1/browsers/{id}/take` and 
   over.
 - A held browser still does not idle-close. Closing it (`stealthbox close`) or stopping
   Stealthbox ends the hold.
+
+### Notes from building it (2026-11-26)
+
+- **`hand-over` answers the browser view and `console_url`.** The client prints the console
+  link, and only the API knows the address that works now (the share's while shared), so the
+  route's answer is the view plus that one field. `take-back` answers the view alone.
+- **The run hands over before it asks.** The browser is held before the question is in the
+  task's log, and without pausing anything (the run has ended). Asked first, a bot quick to
+  answer had its answer's take-back undone by the hand-over.
+- **Which answer takes the browser back is read from the log**: a message whose `answers`
+  names a question with a `url`. Nothing is remembered, so it holds after a restart of the
+  API, and an answer to a question of the bot's own leaves a browser the bot handed over
+  itself alone.
+- **A box that will not change the hold fails the run, saying so.** Not handed over: the run
+  ends `failed` / `browser` with the question in its text, rather than a question whose link
+  opens a browser the owner cannot work in. Not taken back: the answer's run ends `failed` /
+  `browser` telling the bot to run `stealthbox take-back`, rather than start held.
+- **Stopping or closing a task that waits on the owner ends the hold too**, since the answer
+  that would have taken the browser back never comes. The API does it (it reads the question
+  before the store withdraws it); a hand-over the bot made itself is left alone.
+- **The box's 409 on `/input`** now reads: the owner has this browser, you handed it over
+  (take it back) or a question is waiting on the owner (answer it once they are done).
+- **`POST /v1/tasks/{id}/pause` and `/resume` (device) stay.** They hold the agent, not the
+  browser: the box still takes the bot's input, and they do not change `held`. The console
+  does not call them; whether they go is a separate decision.
