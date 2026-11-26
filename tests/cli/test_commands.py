@@ -147,6 +147,62 @@ def test_close_closes_a_browser(run, api):
     assert again.code == 1 and again.json["error"] == f"no browser {browser} is open"
 
 
+# hand-over, take-back ----------------------------------------------------------------------------------
+
+HAND_OVER_NEXT = (
+    "Send the owner {url} in your message now and say what to do there: the link opens the console at your browser, "
+    "where they have its mouse and keyboard. Do not drive your browser {browser} and send it no input (it is "
+    "refused) until they tell you they are done, then run `stealthbox take-back {browser}`. The console cannot be "
+    "opened without the console password, even on this computer: if `stealthbox status` shows "
+    "`console_password_set` false, run `stealthbox password` and have the owner choose one first.")
+HAND_OVER_LOCAL = (
+    " The link opens only on the computer running Stealthbox; if the owner is elsewhere run `stealthbox share` first "
+    "and do what its `next` says, then `stealthbox hand-over {browser}` again for a link that works anywhere.")
+
+
+def test_hand_over_gives_the_owner_the_browser_and_the_bot_the_console_link(run, api):
+    browser = api.browser()
+    result = run("hand-over", browser, "--json")
+    url = f"http://127.0.0.1:{api.port}/console#{browser}"
+    assert result.code == 0 and api.pool.browsers[browser].held is True
+    assert (api.requests[-1]["method"], api.requests[-1]["path"]) == ("POST", f"/v1/browsers/{browser}/hand-over")
+    assert result.json == {"ok": True, "browser": api.pool.view(browser), "console_url": url,
+                           "next": (HAND_OVER_NEXT + HAND_OVER_LOCAL).format(url=url, browser=browser)}
+    assert result.json["browser"]["held"] is True
+    again = run("hand-over", browser)
+    assert again.code == 0 and again.out.startswith(
+        f"Browser {browser} is handed over to the owner.\nConsole: {url}\n\nNext: Send the owner {url} ")
+
+
+def test_hand_over_while_shared_gives_a_link_that_works_anywhere(run, api):
+    browser = api.browser()
+    run("share")
+    body = run("hand-over", browser, "--json").json
+    url = f"https://example.trycloudflare.com/console#{browser}"
+    assert body["console_url"] == url and body["next"] == HAND_OVER_NEXT.format(url=url, browser=browser)
+
+
+def test_take_back_makes_the_browser_the_bots_again(run, api):
+    browser = api.browser()
+    run("hand-over", browser)
+    result = run("take-back", browser, "--json")
+    assert result.code == 0 and api.pool.browsers[browser].held is False
+    assert (api.requests[-1]["method"], api.requests[-1]["path"]) == ("POST", f"/v1/browsers/{browser}/take-back")
+    assert result.json == {"ok": True, "browser": api.pool.view(browser),
+                           "next": f"Your browser {browser} is yours again: carry on in it; the box takes your input "
+                                   f"again."}
+    again = run("take-back", browser)
+    assert again.code == 0 and again.out.startswith(f"Browser {browser} is taken back from the owner.\n\nNext: ")
+
+
+@pytest.mark.parametrize("command", ["hand-over", "take-back"])
+def test_handing_over_or_taking_back_a_browser_that_is_not_open_fails_and_says_to_list_them(run, api, command):
+    result = run(command, "b_" + "0" * 22, "--json")
+    assert result.code == 1 and result.json == {"ok": False, "error": f"no browser b_{'0' * 22} is open",
+                                               "next": "stealthbox browsers"}
+    assert run(command, "--json").code == 2
+
+
 # share -------------------------------------------------------------------------------------------------
 
 def test_share_prints_the_console_link_and_carries_both_addresses(run, api):
@@ -254,8 +310,8 @@ def test_smoke_still_running_when_time_is_up(run, api):
 def test_help_json_lists_every_command(run):
     body = run("help", "--json").json
     names = [command["name"] for command in body["commands"]]
-    assert names == ["status", "open", "browsers", "close", "chat", "wait", "task", "tasks", "stop-task", "close-task",
-                     "share", "unshare", "key", "password", "smoke", "help"]
+    assert names == ["status", "open", "browsers", "hand-over", "take-back", "close", "chat", "wait", "task", "tasks",
+                     "stop-task", "close-task", "share", "unshare", "key", "password", "smoke", "help"]
     assert all(command["description"] and "arguments" in command for command in body["commands"])
     assert body["launcher_commands"] == ["start", "stop", "update"]
 

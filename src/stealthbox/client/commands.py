@@ -159,6 +159,22 @@ def close(context: Context, arguments: argparse.Namespace) -> Result:
     return Result(EXIT_OK, {"browser_id": arguments.browser, "closed": True}, f"Closed browser {arguments.browser}.")
 
 
+def hand_over(context: Context, arguments: argparse.Namespace) -> Result:
+    """Safe to run again: a browser handed over already answers the same."""
+    answer = context.api.post(f"/v1/browsers/{quoted(arguments.browser)}/hand-over")
+    console_url = answer.pop("console_url")
+    next_step = guidance.handed_over_next(answer, console_url)
+    return Result(EXIT_OK, {"browser": answer, "console_url": console_url, "next": next_step},
+                  render.render_handed_over(answer, console_url, next_step))
+
+
+def take_back(context: Context, arguments: argparse.Namespace) -> Result:
+    """Safe to run again: a browser not handed over answers the same."""
+    browser = context.api.post(f"/v1/browsers/{quoted(arguments.browser)}/take-back")
+    next_step = guidance.taken_back_next(browser)
+    return Result(EXIT_OK, {"browser": browser, "next": next_step}, render.render_taken_back(browser, next_step))
+
+
 def status(context: Context, arguments: argparse.Namespace) -> Result:
     current = context.api.get("/v1/status")
     if not current["ready"]:
@@ -315,8 +331,13 @@ COMMANDS = {command.name: command for command in [
     Command("open", "[--site <site>]",
             "Open a browser of your own (on the way out --site needs) and print its id and CDP address.",
             open_arguments, open_browser),
-    Command("browsers", "", "List the open browsers: id, address, whether the owner holds it, the task helping in it.",
+    Command("browsers", "", "List the open browsers: id, address, whether the owner has it, the task helping in it.",
             no_arguments, browsers),
+    Command("hand-over", "<browser>",
+            "Hand your browser to the owner and print the console link to send them; your input is refused until "
+            "you take it back.", browser_argument, hand_over),
+    Command("take-back", "<browser>", "Take your browser back once the owner is done: it takes your input again.",
+            browser_argument, take_back),
     Command("close", "<browser>", "Close your browser when you are done; its sign-ins are kept.", browser_argument,
             close),
     Command("chat", "\"<message>\" [--browser <id>] [--task <id>] [--message-id <id>] [--wait <seconds>]",

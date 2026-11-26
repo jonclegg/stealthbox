@@ -49,7 +49,7 @@ GOLDEN = {
         '  Sign in to the shop.',
         'Link: http://127.0.0.1:8423/console#b_3310469cdfeaf7b3d828ed',
         '',
-        'Next: Do not drive your browser b_3310469cdfeaf7b3d828ed until the task stops, and send it no input: Stealthbox\'s agent is working in its front page. The owner must do this in your browser: send them task.waiting.text and task.waiting.url in the same message, now; there they take the browser over in the console, do it, and hand it back. When they tell you it is done, answer with `stealthbox chat --task golden-wait --message-id <new-message-id> "<done, carry on>"`. The console cannot be opened without the console password, even on this computer: if `stealthbox status` shows `console_password_set` false, run `stealthbox password` and have the owner choose one first. The link opens only on the computer running Stealthbox; if the owner is elsewhere run `stealthbox share` first and do what its `next` says, then `stealthbox task golden-wait` for a link that works anywhere.',
+        'Next: Do not drive your browser b_3310469cdfeaf7b3d828ed until the task stops, and send it no input: Stealthbox\'s agent is working in its front page. The owner must do this in your browser, which is handed over to them already: send them task.waiting.text and task.waiting.url in the same message, now; the link opens the console at your browser, where they have its mouse and keyboard. When they tell you it is done, answer with `stealthbox chat --task golden-wait --message-id <new-message-id> "<done, carry on>"`, which takes the browser back. The console cannot be opened without the console password, even on this computer: if `stealthbox status` shows `console_password_set` false, run `stealthbox password` and have the owner choose one first. The link opens only on the computer running Stealthbox; if the owner is elsewhere run `stealthbox share` first and do what its `next` says, then `stealthbox task golden-wait` for a link that works anywhere.',
     ),
     ('task', 'golden-ask'): (
         'Task golden-ask',
@@ -124,6 +124,17 @@ GOLDEN = {
         'b_3310469cdfeaf7b3d828ed  2023-11-14 22:13 UTC  no    golden-wait           about:blank',
         'b_5e26d7146bd0f49c8b40a1  2023-11-14 22:13 UTC  no    -                     about:blank',
     ),
+    ('hand-over', 'b_5e26d7146bd0f49c8b40a1'): (
+        'Browser b_5e26d7146bd0f49c8b40a1 is handed over to the owner.',
+        'Console: http://127.0.0.1:8423/console#b_5e26d7146bd0f49c8b40a1',
+        '',
+        'Next: Send the owner http://127.0.0.1:8423/console#b_5e26d7146bd0f49c8b40a1 in your message now and say what to do there: the link opens the console at your browser, where they have its mouse and keyboard. Do not drive your browser b_5e26d7146bd0f49c8b40a1 and send it no input (it is refused) until they tell you they are done, then run `stealthbox take-back b_5e26d7146bd0f49c8b40a1`. The console cannot be opened without the console password, even on this computer: if `stealthbox status` shows `console_password_set` false, run `stealthbox password` and have the owner choose one first. The link opens only on the computer running Stealthbox; if the owner is elsewhere run `stealthbox share` first and do what its `next` says, then `stealthbox hand-over b_5e26d7146bd0f49c8b40a1` again for a link that works anywhere.',
+    ),
+    ('take-back', 'b_5e26d7146bd0f49c8b40a1'): (
+        'Browser b_5e26d7146bd0f49c8b40a1 is taken back from the owner.',
+        '',
+        'Next: Your browser b_5e26d7146bd0f49c8b40a1 is yours again: carry on in it; the box takes your input again.',
+    ),
     ('share',): (
         'The console is shared at https://example.trycloudflare.com/console',
         'It asks for the console password, which only the owner knows. Stop sharing with: stealthbox unshare',
@@ -153,7 +164,9 @@ GOLDEN = {
         'Commands:',
         '  status      Is Stealthbox ready, what is set up, where the console is.',
         '  open        Open a browser of your own (on the way out --site needs) and print its id and CDP address.',
-        '  browsers    List the open browsers: id, address, whether the owner holds it, the task helping in it.',
+        '  browsers    List the open browsers: id, address, whether the owner has it, the task helping in it.',
+        '  hand-over   Hand your browser to the owner and print the console link to send them; your input is refused until you take it back.',
+        '  take-back   Take your browser back once the owner is done: it takes your input again.',
         '  close       Close your browser when you are done; its sign-ins are kept.',
         "  chat        Get unstuck: start a task that works in the front page of your --browser (under --task's id when it is new; a new task needs --browser), or send a message to one, wait up to --wait seconds (default 75) and print the task.",
         '  wait        Keep waiting (default 75 seconds) for a task to stop or ask, and print it.',

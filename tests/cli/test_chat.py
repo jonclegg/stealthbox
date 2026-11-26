@@ -67,9 +67,11 @@ PASSWORD_NOTE = (" The console cannot be opened without the console password, ev
 
 
 OWNER_IN_THE_CONSOLE = (
-    "The owner must do this in your browser: send them task.waiting.text and task.waiting.url in the same message, "
-    "now; there they take the browser over in the console, do it, and hand it back. When they tell you it is done, "
-    f"answer with `stealthbox chat --task {TASK_ID} --message-id <new-message-id> \"<done, carry on>\"`.")
+    "The owner must do this in your browser, which is handed over to them already: send them task.waiting.text and "
+    "task.waiting.url in the same message, now; the link opens the console at your browser, where they have its "
+    "mouse and keyboard. When they tell you it is done, answer with "
+    f"`stealthbox chat --task {TASK_ID} --message-id <new-message-id> \"<done, carry on>\"`, which takes the "
+    "browser back.")
 
 
 def test_waiting_for_the_owner_with_a_local_link(chat, run, api, fixed_ids):
@@ -88,6 +90,17 @@ def test_waiting_for_the_owner_with_a_link_that_works_anywhere(chat, run, api, f
     body = run("task", TASK_ID, "--json").json
     assert body["task"]["waiting"]["url"] == f"https://example.trycloudflare.com/console#{BROWSER}"
     assert body["next"] == LEAVE_IT + OWNER_IN_THE_CONSOLE + PASSWORD_NOTE
+
+
+def test_a_question_for_the_owner_hands_the_browser_over_and_done_carry_on_takes_it_back(chat, run, api, fixed_ids):
+    """The bot runs no hand-over or take-back on this path."""
+    chat("ask user", "--json")
+    [listed] = run("browsers", "--json").json["browsers"]
+    assert (listed["id"], listed["held"], listed["helping"]) == (BROWSER, True, TASK_ID)
+    answered = chat("--task", TASK_ID, "--message-id", "owner-is-done", "finish: done, carry on", "--json").json
+    assert answered["task"]["state"] == "stopped" and answered["task"]["result"]["outcome"] == "done"
+    assert run("browsers", "--json").json["browsers"][0]["held"] is False
+    assert not any(request["path"].endswith(("/hand-over", "/take-back")) for request in api.requests)
 
 
 def test_waiting_for_the_caller_then_the_answer(chat, run, api, fixed_ids):
@@ -213,11 +226,23 @@ def test_wait_on_a_working_task_says_to_wait_again(run, api):
     assert result.json["next"] == LEAVE_IT + "The task is still working: run `stealthbox wait workingtask` to keep waiting."
 
 
-def test_a_paused_task_says_the_owner_has_the_browser(run, api):
-    api.seed("pausedtask", ("message", "caller", {"id": "m1", "text": "work"}), ("paused", "user", {}))
-    body = run("task", "pausedtask", "--json").json
-    assert body["task"]["paused"] is True
-    assert body["next"].startswith(LEAVE_IT + "The owner has taken over the browser in the console")
+def test_a_task_held_by_a_hand_over_says_to_take_the_browser_back(run, api):
+    api.seed("heldtask", ("message", "caller", {"id": "m1", "text": "work"}), ("started", "stealthbox", {"message": 2}))
+    browser = api.store.state("heldtask").browser
+    assert run("hand-over", browser, "--json").code == 0
+    result = run("task", "heldtask", "--json")
+    assert result.json["task"]["paused"] is True
+    assert result.json["next"] == LEAVE_IT.replace(BROWSER, browser) + (
+        f"The browser is handed over to the owner, so the task is held: once the owner is done run `stealthbox "
+        f"take-back {browser}`, and the task carries on; then run `stealthbox wait heldtask`.")
+    text = run("task", "heldtask").out
+    assert "State: working (the owner has the browser)" in text
+    assert "  the browser was handed over to the owner\n" in text
+    taken_back = run("take-back", browser, "--json").json
+    assert taken_back["next"] == (f"Your browser {browser} is no longer the owner's, and task heldtask is in it: run "
+                                  f"`stealthbox task heldtask` and do what its `next` says.")
+    assert run("task", "heldtask", "--json").json["task"]["paused"] is False
+    assert "  the browser was taken back from the owner\n" in run("task", "heldtask").out
 
 
 def test_task_shows_a_task(run, api):

@@ -13,7 +13,7 @@ REMOTE_LINK_NOTE = (
     "anywhere.")
 
 # Nobody can sign in to the console without a password, on this computer as anywhere, and the owner
-# takes a browser over in the console.
+# works in a browser handed over to them in the console.
 PASSWORD_FIRST = (
     " The console cannot be opened without the console password, even on this computer: if `stealthbox status` "
     "shows `console_password_set` false, run `stealthbox password` and have the owner choose one first.")
@@ -98,8 +98,9 @@ def in_browser(task: dict, sentence: str) -> str:
 def working(task: dict) -> str:
     identifier = task["id"]
     if task["paused"]:
-        return (f"The owner has taken over the browser in the console and the task carries on when they hand it "
-                f"back: run `stealthbox wait {identifier}` to keep waiting.")
+        return (f"The browser is handed over to the owner, so the task is held: once the owner is done run "
+                f"`stealthbox take-back {task['browser']}`, and the task carries on; then run `stealthbox wait "
+                f"{identifier}`.")
     return f"The task is still working: run `stealthbox wait {identifier}` to keep waiting."
 
 
@@ -112,9 +113,10 @@ def waiting(task: dict) -> str:
     if question["url"] is None:
         return (f"Ask the owner the question in task.waiting.text and send their answer with "
                 f"{send(identifier, 'answer')}.")
-    sentence = (f"The owner must do this in your browser: send them task.waiting.text and task.waiting.url in the "
-                f"same message, now; there they take the browser over in the console, do it, and hand it back. When "
-                f"they tell you it is done, answer with {send(identifier, 'done, carry on')}.{PASSWORD_FIRST}")
+    sentence = (f"The owner must do this in your browser, which is handed over to them already: send them "
+                f"task.waiting.text and task.waiting.url in the same message, now; the link opens the console at your "
+                f"browser, where they have its mouse and keyboard. When they tell you it is done, answer with "
+                f"{send(identifier, 'done, carry on')}, which takes the browser back.{PASSWORD_FIRST}")
     if question["url"].startswith(LOCAL_LINK_PREFIX):
         sentence += REMOTE_LINK_NOTE.format(id=identifier)
     return sentence
@@ -157,6 +159,30 @@ def share_without_password_next(password_url: str, minutes: float) -> str:
     return (f"Send the owner {password_url} in your message now and tell them to choose the console password there "
             f"(it works once and lasts {minutes:g} minutes; never ask for the password in chat). When they say it is "
             f"chosen, run `stealthbox share` again for the console's address and send them that.")
+
+
+def handed_over_next(browser: dict, console_url: str) -> str:
+    """What to do with a browser just handed over: the owner gets the link, the bot keeps off
+    until they are done, then takes it back."""
+    identifier = browser["id"]
+    sentence = (f"Send the owner {console_url} in your message now and say what to do there: the link opens the "
+                f"console at your browser, where they have its mouse and keyboard. Do not drive your browser "
+                f"{identifier} and send it no input (it is refused) until they tell you they are done, then run "
+                f"`stealthbox take-back {identifier}`.{PASSWORD_FIRST}")
+    if console_url.startswith(LOCAL_LINK_PREFIX):
+        sentence += (f" The link opens only on the computer running Stealthbox; if the owner is elsewhere run "
+                     f"`stealthbox share` first and do what its `next` says, then `stealthbox hand-over {identifier}` "
+                     f"again for a link that works anywhere.")
+    return sentence
+
+
+def taken_back_next(browser: dict) -> str:
+    """What to do with a browser just taken back: it is the bot's, and a help run it held goes on."""
+    identifier = browser["id"]
+    if browser["helping"] is not None:
+        return (f"Your browser {identifier} is no longer the owner's, and task {browser['helping']} is in it: run "
+                f"`stealthbox task {browser['helping']}` and do what its `next` says.")
+    return f"Your browser {identifier} is yours again: carry on in it; the box takes your input again."
 
 
 def opened_next(browser: dict) -> str:

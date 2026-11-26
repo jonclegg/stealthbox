@@ -57,9 +57,9 @@ def conversation_line(entry: dict) -> str | None:
     if kind == "stop":
         return f"  {sender} stopped the run"
     if kind == "paused":
-        return "  the owner took over the browser"
+        return "  the browser was handed over to the owner"
     if kind == "resumed":
-        return "  the owner handed the browser back"
+        return "  the browser was taken back from the owner"
     if kind == "closed":
         return f"  {sender} closed the task"
     return None
@@ -151,6 +151,15 @@ def render_status(status: dict, next_step: str | None) -> str:
 def render_opened(browser: dict, next_step: str) -> str:
     return "\n".join([f"Browser {browser['id']}", f"CDP: {browser['cdp']}", f"Input: {browser['input']}",
                       f"Egress: {browser['egress']}", "", f"Next: {next_step}"])
+
+
+def render_handed_over(browser: dict, console_url: str, next_step: str) -> str:
+    return "\n".join([f"Browser {browser['id']} is handed over to the owner.", f"Console: {console_url}", "",
+                      f"Next: {next_step}"])
+
+
+def render_taken_back(browser: dict, next_step: str) -> str:
+    return "\n".join([f"Browser {browser['id']} is taken back from the owner.", "", f"Next: {next_step}"])
 
 
 def render_browser_list(browsers: list[dict]) -> str:
