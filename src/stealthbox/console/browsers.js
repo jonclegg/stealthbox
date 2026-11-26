@@ -1,5 +1,6 @@
 // The open browsers: the one picked shown live and large, every one as a preview in the
-// strip along the bottom. The owner takes one over to sign in, and hands it back. The list
+// strip along the bottom. The console only shows: a browser is the owner's to use once its
+// bot has handed it over (`held`), and the bot takes it back; nothing here changes that. The list
 // is GET /v1/browsers, read again whenever GET /v1/changes moves; the previews are
 // GET /v1/browsers/{id}/shot, fetched again every PREVIEW_SECONDS while they are seen.
 //
@@ -7,7 +8,6 @@
 // its place would have the owner sign in, or pay, in the wrong page. A console tab out of
 // sight lets go of its live view, so it holds no browser open or awake.
 
-import { act } from './action.js';
 import { request } from './api.js';
 import { announce, byId, element } from './dom.js';
 import { leaveFullScreen, wireFullScreen } from './fullscreen.js';
@@ -38,8 +38,7 @@ export class Browsers {
     this.counter = 0;
     this.previews = new Map();      // id -> its button in the strip
     this.poll = new LongPoll('browsers', (signal, fresh) => this.turn(signal, fresh));
-    byId('take-over').addEventListener('click', () => this.hold('take', byId('take-over'), 'Taking over…'));
-    byId('hand-back').addEventListener('click', () => this.hold('give', byId('hand-back'), 'Handing back…'));
+    this.held = false;              // whether the shown browser was the owner's when last drawn
     setInterval(() => this.refreshPreviews(), PREVIEW_SECONDS * 1000);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') this.render();
@@ -153,33 +152,22 @@ export class Browsers {
       // screen the strip that would show the change is covered.
       if (this.shown !== null) leaveFullScreen();
       this.shown = browser.id;
-      byId('actions-error').replaceChildren();
+      this.held = browser.held;
       this.live.open(browser.id);
     }
     byId('browser-title').textContent = siteOf(browser);
     byId('browser-address').textContent = browser.url || '';
     document.title = `${siteOf(browser)} · Stealthbox console`;
-    byId('take-over').hidden = browser.held;
-    byId('hand-back').hidden = !browser.held;
+    // Said once as it changes, for someone who cannot see the frame turn blue.
+    if (browser.held !== this.held) announce(browser.held ? 'You have the browser.' : 'Its agent has the browser again.');
+    this.held = browser.held;
     const helping = byId('browser-helping');
     helping.hidden = !browser.helping;
     helping.textContent = browser.helping ? 'Stealthbox’s agent is working in this browser for the agent that asked.' : '';
     byId('frame').dataset.mine = browser.held ? 'true' : 'false';
     if (this.live.posterAddress === null) this.live.setPoster(shotAddress(browser.id, Date.now()));
-    // The owner's hands only while the owner holds it: otherwise its agent drives.
+    // The owner's hands only once its agent has handed it over: otherwise the agent drives.
     this.live.setInteractive(browser.held);
-  }
-
-  async hold(action, button, working) {
-    const id = this.shown;
-    const answer = await act(button, byId('actions-error'), working,
-                             () => request('POST', `/v1/browsers/${encodeURIComponent(id)}/${action}`));
-    if (answer === undefined || this.list === null) return;
-    // Shown at once; the next turn of the poll brings the same.
-    this.list = this.list.map((browser) => (browser.id === answer.id ? answer : browser));
-    this.render();
-    announce(answer.held ? 'You have the browser.' : 'Handed back.');
-    if (id === this.shown) (answer.held ? byId('hand-back') : byId('take-over')).focus();
   }
 }
 

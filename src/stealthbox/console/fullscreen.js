@@ -1,4 +1,4 @@
-// Full screen for the browser view: its header (Take over, Hand back) and its screen.
+// Full screen for the browser view: its header and its screen.
 // The browser's own full screen where it has one for an element; iPhone Safari has none,
 // so there the view covers the window instead, and Escape or the button brings it back.
 // In full screen the header goes under the screen: on a Mac the menu bar drops over the

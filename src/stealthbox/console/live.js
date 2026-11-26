@@ -140,7 +140,7 @@ export class LiveView {
     this.tag.classList.toggle('control', this.interactive && live);
     this.tag.classList.toggle('live', live && !this.interactive);
     this.tag.textContent = !live ? this.modeTag() : this.interactive ? 'You have control' : 'Live';
-    this.tag.title = live && !this.interactive ? 'View only. Take over to use it.' : '';
+    this.tag.title = live && !this.interactive ? 'View only: its agent has not handed it over.' : '';
     this.keyboard.allow(this.interactive && live);
   }
 

@@ -21,7 +21,7 @@ def a_browser(server, held: bool = False) -> str:
     browser = server.open_browser("https://shop.example/coffee", "Coffee makers")
     server.shot(browser, jpeg((200, 60, 60), (640, 400)))
     if held:
-        server.pool.take(browser)
+        server.hand_over(browser)
     return browser
 
 
@@ -185,8 +185,8 @@ def header_under_screen(page) -> bool:
 
 @pytest.mark.parametrize("size", ["desktop"])
 def test_full_screen_fills_the_screen_with_the_header_under_it(console, server, screen):
-    """As Stealthbox 1 had it: the browser's own full screen, Take over still to hand, and
-    the header under the screen, where the Mac's menu bar cannot take its clicks."""
+    """As Stealthbox 1 had it: the browser's own full screen, the browser still usable once
+    handed over, and the header under the screen, where the Mac's menu bar cannot take its clicks."""
     browser = a_browser(server)
     page = console.sign_in(browser)
     expect(page.locator("#view")).to_have_attribute("data-mode", "live")
@@ -197,9 +197,9 @@ def test_full_screen_fills_the_screen_with_the_header_under_it(console, server, 
     expect(button).to_have_text("Exit full screen")
     assert header_under_screen(page)
     # Taking over works from full screen.
-    console.tap(page.get_by_role("button", name="Take over"))
+    server.hand_over(browser)
     expect(page.locator("#view-tag")).to_have_text("You have control")
-    console.tap(page.get_by_role("button", name="Hand back"))
+    server.take_back(browser)
     expect(page.locator("#view-tag")).to_have_text("Live")
     console.tap(button)
     page.wait_for_function("document.fullscreenElement === null")

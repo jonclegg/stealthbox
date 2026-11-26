@@ -44,10 +44,8 @@ def test_the_main_flow_works_with_the_keyboard_alone(console, server, screen):
     assert page.locator("#view canvas").get_attribute("tabindex") == "-1"
     assert page.locator("#view-keys").get_attribute("tabindex") == "-1"
 
-    tab_to(page, page.get_by_role("button", name="Take over"))
-    page.keyboard.press("Enter")
+    server.hand_over(shop)
     expect(page.locator("#view-tag")).to_have_text("You have control")
-    expect(page.get_by_role("button", name="Hand back")).to_be_focused()
     tab_to(page, page.locator("#view canvas"))
     page.keyboard.type("abc")
     expect(page.locator(".view-hint")).to_be_visible()
@@ -55,8 +53,7 @@ def test_the_main_flow_works_with_the_keyboard_alone(console, server, screen):
     screen.wait_for(lambda: "abc" in screen.typed() and (True, 0xff09) in screen.keys())
     # Tab went to the remote page; F6 leaves the view.
     page.keyboard.press("F6")
-    expect(page.get_by_role("button", name="Hand back")).to_be_focused()
-    page.keyboard.press("Enter")
+    expect(page.get_by_role("button", name="Full screen")).to_be_focused()
+    server.take_back(shop)
     expect(page.locator("#view-tag")).to_have_text("Live")
-    expect(page.get_by_role("button", name="Take over")).to_be_focused()
     assert server.browser(shop)["held"] is False

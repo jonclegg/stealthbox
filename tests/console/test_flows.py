@@ -62,7 +62,9 @@ def test_signed_out_told_why_and_back_where_you_were(console, server):
     expect(page.locator("#browser-title")).to_have_text("shop.example")
 
 
-def test_take_over_type_and_paste_then_hand_back(console, server, screen):
+def test_handed_over_type_and_paste_then_taken_back(console, server, screen):
+    """The console only shows who has the browser: the bot hands it over and takes it back.
+    It has no button that changes that (Jon, 2026-11-26)."""
     browser = server.open_browser("https://shop.example/", "Shop")
     server.create("task-drive", "Find a coffee maker under $50", browser=browser)
     server.started("task-drive")
@@ -71,7 +73,9 @@ def test_take_over_type_and_paste_then_hand_back(console, server, screen):
     expect(view).to_have_attribute("data-mode", "live")
     tag = page.locator("#view-tag")
     expect(tag).to_have_text("Live")
-    expect(tag).to_have_attribute("title", "View only. Take over to use it.")
+    expect(tag).to_have_attribute("title", "View only: its agent has not handed it over.")
+    for name in ("Take over", "Hand back"):
+        expect(page.get_by_role("button", name=name)).to_have_count(0)
     canvas = view.locator("canvas")
     # View only: a tap and keys reach nothing.
     console.tap(canvas)
@@ -81,14 +85,12 @@ def test_take_over_type_and_paste_then_hand_back(console, server, screen):
     expect(page.get_by_role("button", name="Paste")).to_be_hidden()
     expect(page.get_by_role("button", name="Keyboard")).to_be_hidden()
 
-    console.tap(page.get_by_role("button", name="Take over"))
+    server.hand_over(browser)
     expect(tag).to_have_text("You have control")
-    expect(page.get_by_role("button", name="Hand back")).to_be_focused()
-    expect(page.get_by_role("button", name="Take over")).to_be_hidden()
+    expect(page.locator("#announce")).to_have_text("You have the browser.")
     expect(page.locator("#frame")).to_have_attribute("data-mine", "true")
     expect(console.preview(browser)).to_contain_text("You have it")
     assert server.browser(browser)["held"] is True
-    assert ("take", browser) in server.pool.calls
     assert server.store.state("task-drive").paused
     # noVNC takes a second tap within a second of the first as a double tap and moves it onto
     # the first; the view-only tap above was elsewhere (the bar under the view was not there yet).
@@ -122,9 +124,9 @@ def test_take_over_type_and_paste_then_hand_back(console, server, screen):
         expect(page.locator("#view-keys")).to_be_focused()
         page.get_by_role("button", name="Keyboard").tap()
         expect(page.get_by_role("button", name="Keyboard")).to_have_attribute("aria-pressed", "false")
-    console.tap(page.get_by_role("button", name="Hand back"))
+    server.take_back(browser)
     expect(tag).to_have_text("Live")
-    expect(page.get_by_role("button", name="Take over")).to_be_focused()
+    expect(page.locator("#announce")).to_have_text("Its agent has the browser again.")
     expect(page.get_by_role("button", name="Paste")).to_be_hidden()
     expect(console.preview(browser)).not_to_contain_text("You have it")
     assert server.browser(browser)["held"] is False
@@ -132,7 +134,7 @@ def test_take_over_type_and_paste_then_hand_back(console, server, screen):
     screen.forget()
     console.tap(canvas)
     page.wait_for_timeout(400)
-    assert screen.clicks() == [], "view only sent input after handing back"
+    assert screen.clicks() == [], "view only sent input after it was taken back"
 
 
 def test_the_newest_shows_first_and_a_new_one_joins_the_strip(console, server):

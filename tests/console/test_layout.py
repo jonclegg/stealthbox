@@ -29,7 +29,7 @@ def test_a_hundred_browsers_and_long_addresses_fit(console, server):
     newest_first = crowd(server)
     server.create("task-help", "Get past the check", browser=newest_first[2])
     server.started("task-help")
-    server.pool.take(newest_first[1])
+    server.hand_over(newest_first[1])
     page = console.sign_in()
     previews = page.locator("#strip .preview")
     expect(previews).to_have_count(100)
@@ -57,7 +57,7 @@ def test_a_hundred_browsers_and_long_addresses_fit(console, server):
 def test_every_tap_target_is_at_least_44px_on_a_phone(console, server):
     shop = server.open_browser("https://shop.example/", "Shop")
     server.open_browser("https://bank.example/", "Bank")
-    server.pool.take(shop)
+    server.hand_over(shop)
     page = console.sign_in(shop)
     expect(page.locator("#view")).to_have_attribute("data-mode", "live")
     small = []
@@ -72,8 +72,8 @@ def test_every_tap_target_is_at_least_44px_on_a_phone(console, server):
             .filter(([, , height, width]) => height < 44 || width < 44)""", where, isolated_context=False))
 
     measure("taken over")
-    console.tap(page.get_by_role("button", name="Hand back"))
-    expect(page.get_by_role("button", name="Take over")).to_be_visible()
+    server.take_back(shop)
+    expect(page.locator("#view-tag")).to_have_text("Live")
     measure("watching")
     server.close_browser(shop)
     server.pool.close_browser(server.pool.views()[0]["id"])
@@ -96,7 +96,7 @@ def test_dark_mode_has_its_own_colours(devices, server):
     for scheme in ("light", "dark"):
         console = devices(scheme)
         page = console.sign_in(browser)
-        colours[scheme] = page.evaluate("""() => ['body', '.topbar', '#browser-title', '#browser-address', '#take-over',
+        colours[scheme] = page.evaluate("""() => ['body', '.topbar', '#browser-title', '#browser-address', '#full-screen',
                                                   '#strip', '#strip .preview .site']
             .map((selector) => {
               const style = getComputedStyle(document.querySelector(selector));
