@@ -134,7 +134,7 @@ class ScreenSurface:
         """A grab of one flat colour where Chrome's own render of the page is not flat is not
         the page: the window is not drawing on the display (SwiftShader's Vulkan swapchain
         left it a light grey, and the model was handed six of those as the page, 22.11.2026),
-        or has not drawn yet (a task browser's first new tab). A page that is one colour, such
+        or has not drawn yet (a new browser's first tab). A page that is one colour, such
         as a white page of invisible controls, renders flat too and is let through: asking
         whether the page laid out elements refused those (22.11.2026). Chrome renders the
         page itself for this, not through the window, so it shows what the window should."""

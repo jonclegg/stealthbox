@@ -38,7 +38,7 @@ def hand_over(config: dict) -> None:
 
 def give_profile(profile: str, uid: int, gid: int) -> None:
     """The profile belongs to the browser user: the control server writes the seed and
-    preferences there and copies it for task browsers, as root."""
+    preferences there and copies it for session browsers, as root."""
     os.chown(profile, uid, gid)
     for folder, folders, files in os.walk(profile):
         for name in folders + files:

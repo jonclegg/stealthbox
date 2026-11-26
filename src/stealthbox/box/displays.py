@@ -1,6 +1,6 @@
 """A browser's display: its X server, its window manager and its RFB server.
 
-The main browser draws on :99; each task browser on a display of its own (:100, :101,
+The main browser draws on :99; each session browser on a display of its own (:100, :101,
 ...), with its own pointer, keyboard and live view. Display :N's RFB server listens on a
 unix socket, <run>/screens/N, and on no TCP port: it has no password, and a page in any
 browser in the box could reach a port on 127.0.0.1 (the RFB library answers WebSocket

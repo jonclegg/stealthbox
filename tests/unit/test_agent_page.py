@@ -63,7 +63,7 @@ class Context:
 
     def new_page(self):
         self.made += 1
-        raise AssertionError("a run in the caller's tab opened a tab")
+        raise AssertionError("a run in the caller's page opened a tab")
 
 
 class TabPage:

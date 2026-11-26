@@ -1,4 +1,4 @@
-"""The product's Surface in the image: the screenshot is the task browser's own display cropped
+"""The product's Surface in the image: the screenshot is the session browser's own display cropped
 to the page and scaled to CSS pixels, input lands where it is aimed, and a window that was
 minimized or shrunk is brought back before either."""
 

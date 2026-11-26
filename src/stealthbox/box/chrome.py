@@ -239,7 +239,7 @@ def _replace_once(pattern: str, replacement: str, text: str, what: str) -> str:
 
 
 def write_atomically(path: Path, content: str) -> None:
-    """Every display's openbox reads the one rc.xml, and task browsers start at the same
+    """Every display's openbox reads the one rc.xml, and session browsers start at the same
     time: written whole, so none reads it half-written."""
     path.parent.mkdir(parents=True, exist_ok=True)
     # A name of its own for each write: the launches are threads of one process, so a name
