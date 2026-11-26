@@ -73,12 +73,12 @@ def conversation_text(entries: list[dict]) -> str:
     return "\n".join(lines) or "(this is the first message)"
 
 
-DIALOG_QUESTION = "A dialog is open on the page in the caller's tab"
+DIALOG_QUESTION = "A dialog is open on the caller's page"
 
 
 def dialog_question(message: str, sender: str, conversation: list[dict], kind: str, text: str,
                     suggested: str | None) -> str:
-    """The question about a dialog that was open in the caller's tab when the agent took it:
+    """The question about a dialog that was open in the caller's page when the agent took it:
     no screenshot (an open dialog blocks the page), just what it asks and what was asked of
     the agent, answered OK or Cancel."""
     who = "Caller" if sender == CALLER else "User"

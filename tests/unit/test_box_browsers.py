@@ -12,7 +12,7 @@ import pytest
 
 from stealthbox.box import browsers as browsers_module, cdp, displays, processes, resting
 from stealthbox.box.browsers import (
-    MAIN, PROFILE_COPY_SKIPS, SEED, TASK_KEY, Browser, Browsers, connected_unix_sockets, copy_profile, persistent_seed,
+    MAIN, PROFILE_COPY_SKIPS, SEED, SESSION_KEY, Browser, Browsers, connected_unix_sockets, copy_profile, persistent_seed,
 )
 from stealthbox.box.displays import Display
 from stealthbox.box.egress import Egress
@@ -55,11 +55,11 @@ class TestSeeds:
         with pytest.raises(RuntimeError):
             persistent_seed(tmp_path)
 
-    async def test_the_configured_seed_wins_and_task_browsers_take_the_main_one(self, config, monkeypatch):
+    async def test_the_configured_seed_wins_and_session_browsers_take_the_main_one(self, config, monkeypatch):
         monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
         found = pool(BoxConfig(**{**config.__dict__, "fingerprint_seed": "my-seed_01"}))
         await found.main()
-        await found.open_task("s_one", "direct")
+        await found.open_session("s_one", "direct")
         assert [launch["seed"] for launch in found.launcher.launches] == ["my-seed_01", "my-seed_01"]
         assert not (config.profile_dir / ".stealthbox-seed").exists()
         await found.shutdown()
@@ -148,12 +148,12 @@ class TestKeepUp:
         keeper.cancel()
         await found.shutdown()
 
-    async def test_a_dead_task_browser_gives_back_its_display(self, config, monkeypatch):
+    async def test_a_dead_session_browser_gives_back_its_display(self, config, monkeypatch):
         stopped = []
         monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
         monkeypatch.setattr(displays, "stop", lambda display: stopped.append(display.number))
         found = pool(BoxConfig(**{**config.__dict__, "rest_check_seconds": 0.01}))
-        task = await found.open_task("s_one", "direct")
+        task = await found.open_session("s_one", "direct")
         task.process.kill()
         keeper = asyncio.create_task(found.keep_up())
         await asyncio.sleep(0.1)
@@ -322,8 +322,8 @@ class TestTakingBrowsersUp:
                                     [FakeProcess(["Xvfb", f":{number}"]), FakeProcess(["openbox"])]))
         before = pool(config)
         main = await before.main()
-        task = await before.open_task("s_one", "direct")
-        gone = await before.open_task("s_two", "direct")
+        task = await before.open_session("s_one", "direct")
+        gone = await before.open_session("s_two", "direct")
         record = json.loads(before.record_path.read_text())
         assert [entry["key"] for entry in record] == [MAIN, "s_one", "s_two"]
         assert record[1]["display_processes"] == [{"pid": process.pid, "args": process.args}
@@ -346,9 +346,8 @@ class TestTakingBrowsersUp:
         assert set(stopped) == {process.pid for process in gone.display.processes} | {":101"}
         assert not (config.browsers_dir / "s_two").exists()
         assert displays.lowest_free(after._displays) == 101
-        # A task browser taken up closes unless a client comes back to it.
-        assert after.browsers["s_one"].unattended is not None
-        after.browsers["s_one"].unattended.cancel()
+        # Taken up with when it opened: the API's list keeps a browser's age across a restart.
+        assert after.browsers["s_one"].opened == task.opened
 
     async def test_a_pid_now_held_by_another_process_is_not_taken_up(self, config, monkeypatch):
         before = pool(config)
@@ -371,7 +370,7 @@ class TestTakingBrowsersUp:
         assert process.poll() == -1
 
 
-async def test_shutdown_closes_task_browsers_then_the_main_one(config, monkeypatch):
+async def test_shutdown_closes_session_browsers_then_the_main_one(config, monkeypatch):
     monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
     monkeypatch.setattr(displays, "stop", lambda display: None)
     found = pool(config)
@@ -384,8 +383,8 @@ async def test_shutdown_closes_task_browsers_then_the_main_one(config, monkeypat
 
     found._close_browser = close
     await found.main()
-    await found.open_task("s_one", "direct")
-    await found.open_task("s_two", "direct")
+    await found.open_session("s_one", "direct")
+    await found.open_session("s_two", "direct")
     await found.shutdown()
     assert order[-1] == MAIN and set(order[:2]) == {"s_one", "s_two"}
     assert found.launcher.closed and json.loads(found.record_path.read_text()) == []
@@ -402,17 +401,23 @@ async def test_a_browser_that_will_not_close_is_terminated(config):
 
 
 def test_the_connection_count_never_goes_below_zero(config):
-    found = pool(BoxConfig(**{**config.__dict__, "unattended_seconds": 0}))
+    found = pool(config)
     item = browser("s_one", display=100)
     found.disconnect(item)
-    assert item.connections == 0 and item.unattended is None
+    assert item.connections == 0
     found.connect(item)
     found.connect(item)
     found.disconnect(item)
     assert item.connections == 1
 
 
-@pytest.mark.parametrize("pattern, value", [(TASK_KEY, "s_task-one\n"), (SEED, "my-seed\n")])
+@pytest.mark.parametrize("pattern, value", [(SESSION_KEY, "s_smoke.one\n"), (SESSION_KEY, "b_" + "a" * 22 + "\n"),
+                                            (SEED, "my-seed\n")])
 def test_a_trailing_newline_is_no_key_or_seed(pattern, value):
     """`$` matches before a final newline, which then goes into a folder's name."""
     assert not pattern.match(value) and pattern.match(value.rstrip("\n"))
+
+
+def test_a_session_key_is_a_bots_browser_id_or_a_smoke_tests_key():
+    assert SESSION_KEY.match("b_" + "A1" * 11) and SESSION_KEY.match("s_smoke.0123abcd")
+    assert not SESSION_KEY.match("b_short") and not SESSION_KEY.match("main") and not SESSION_KEY.match("b_" + "a" * 23)

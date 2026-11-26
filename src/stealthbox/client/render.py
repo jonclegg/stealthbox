@@ -102,6 +102,8 @@ def current_block(task: dict) -> list[str]:
 
 def render_task(task: dict, next_step: str) -> str:
     lines = [f"Task {task['id']}", f"State: {describe_state(task)}"]
+    if task["browser"]:
+        lines.append(f"Browser: {task['browser']}")
     if task["site"]:
         lines.append(f"Site: {task['site']}")
     cost = total_cost(task)
@@ -143,4 +145,20 @@ def render_status(status: dict, next_step: str | None) -> str:
     ]
     if next_step:
         lines.append(f"Next: {next_step}")
+    return "\n".join(lines)
+
+
+def render_opened(browser: dict, next_step: str) -> str:
+    return "\n".join([f"Browser {browser['id']}", f"CDP: {browser['cdp']}", f"Input: {browser['input']}",
+                      f"Egress: {browser['egress']}", "", f"Next: {next_step}"])
+
+
+def render_browser_list(browsers: list[dict]) -> str:
+    if not browsers:
+        return "No browsers are open.\nNext: open one with `stealthbox open`."
+    lines = [f"{'ID':<24}  {'OPENED':<20}  {'HELD':<4}  {'HELPING':<20}  PAGE"]
+    for browser in browsers:
+        page = shortened(browser["url"] or "-", LIST_MESSAGE_WIDTH)
+        lines.append(f"{browser['id']:<24}  {clock(browser['opened']):<20}  {yes_no(browser['held']):<4}  "
+                     f"{browser['helping'] or '-':<20}  {page}")
     return "\n".join(lines)

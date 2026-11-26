@@ -1,7 +1,8 @@
-"""A client for the box's control server (stealthbox.box.server): a task's browser opened,
-closed and held awake, its egress, input, readiness, the main browser and its tabs, and the
-few browser commands the pool sends beside Patchright (cookies, closing a tab, idle service
-workers). A key names a task's browser; None names the main browser.
+"""A client for the box's control server (stealthbox.box.server): a session browser opened,
+closed, held awake and held for the owner, its pages, input, readiness, and
+the few browser commands the pool sends beside Patchright (cookies, closing a tab, idle
+service workers). A key names a session browser (a bot's browser id, or the smoke test's
+key); None names the main browser, which answers only with the API token.
 
 Every call has a timeout and fails as BoxError, saying what failed; nothing secret is in it.
 Calls block: the pool makes them from its worker and housekeeping threads, never on the
@@ -43,11 +44,7 @@ class Opened:
     display: str                 # the X display the browser draws on
     rfb_socket: str              # the unix socket its screen is served on (RFB), in the box
     egress: str                  # which way its traffic leaves, for its whole life
-
-
-def session_key(task_id: str) -> str:
-    """A task's browser, as the box names it."""
-    return f"s_{task_id}"
+    opened: float                # when the box started it, wall clock
 
 
 class Box:
@@ -63,9 +60,9 @@ class Box:
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, name="box-commands", daemon=True).start()
 
-    def cdp_url(self, key: str | None) -> str:
-        """The address Patchright connects to a browser at: a task's, or the main one (None)."""
-        return f"{self.url}/sessions/{key}" if key else self.url
+    def cdp_url(self, key: str) -> str:
+        """The address Patchright connects to a session browser at."""
+        return f"{self.url}/sessions/{key}"
 
     # The control server's routes
 
@@ -78,46 +75,44 @@ class Box:
         return True
 
     def open(self, key: str, site: str | None, egress: str | None = None) -> Opened:
-        """Open a task's browser, or find it running: a new one on `egress`, else on the egress
+        """Open a session browser, or find it running: a new one on `egress`, else on the egress
         `site` needs, else on the box's default. A running one on another egress is refused (409)."""
         body = {"egress": egress} if egress else {"site": site} if site else {}
-        answer = self._request("POST", f"/sessions/{key}/open", body, self.open_seconds)
-        return Opened(display=answer["display"], rfb_socket=answer["rfb_socket"], egress=answer["egress"])
+        answer = self._request("POST", f"/sessions/{key}/open", body, self.open_seconds, authorised=True)
+        return Opened(display=answer["display"], rfb_socket=answer["rfb_socket"], egress=answer["egress"],
+                      opened=answer["opened"])
 
     def close(self, key: str) -> bool:
-        return self._request("POST", f"/sessions/{key}/close", {}, self.open_seconds)["terminated"]
+        return self._request("POST", f"/sessions/{key}/close", {}, self.open_seconds, authorised=True)["terminated"]
 
-    def awake(self, key: str | None, awake: bool) -> None:
-        self._request("POST", f"/sessions/{key}/awake" if key else "/awake", {"awake": awake}, self.call_seconds)
+    def awake(self, key: str, awake: bool) -> None:
+        self._request("POST", f"/sessions/{key}/awake", {"awake": awake}, self.call_seconds, authorised=True)
 
-    def main_browser(self) -> Opened:
-        """The main browser, which the box keeps running: its display, its screen and its egress."""
-        main = self._request("GET", "/", None, self.call_seconds)["processes"].get("main")
-        if main is None:
-            raise BoxError("the main browser is not running")
-        return Opened(display=main["display"], rfb_socket=main["rfb_socket"], egress=main["egress"])
+    def held(self, key: str, held: bool) -> None:
+        """The owner has the browser in the console (or has handed it back): the box refuses
+        input from outside while it is held."""
+        self._request("POST", f"/sessions/{key}/held", {"held": held}, self.call_seconds, authorised=True)
 
-    def tabs(self) -> dict[str, str]:
-        """The main browser's open tabs: each one's target id and address, from one listing."""
-        targets = self._request("GET", "/json/list", None, self.call_seconds)
-        return {target["id"]: target["url"] for target in targets if target["type"] == "page"}
+    def sessions(self) -> dict[str, dict]:
+        """The session browsers the box has running: each key's `egress`, `opened` (wall clock),
+        `idle_seconds` (since a command that wakes it or input last used it) and `held` (the
+        owner has it in the console)."""
+        processes = self._request("GET", "/", None, self.call_seconds, authorised=True)["processes"]
+        return {key: {"egress": browser["egress"], "opened": browser["opened"], "idle_seconds": browser["idle_seconds"],
+                      "held": browser["held"]}
+                for key, browser in processes.items() if key != "main"}
 
-    def sessions(self) -> dict[str, str]:
-        """The task browsers the box has running: each key's egress."""
-        processes = self._request("GET", "/", None, self.call_seconds)["processes"]
-        return {key: browser["egress"] for key, browser in processes.items() if key != "main"}
+    def pages(self, key: str) -> list[dict]:
+        """A session browser's pages, front first, as its /json/list gives them (`id`, `url`,
+        `title`). Read from Chrome's own listing, which wakes nothing."""
+        targets = self._request("GET", f"/sessions/{key}/json/list", None, self.call_seconds)
+        return [target for target in targets if target["type"] == "page"]
 
-    def egress(self, site: str) -> dict:
-        """{"site", "egress", "reason", ...}: the way out the site's table entry names."""
-        return self._request("GET", f"/egress?site={urllib.parse.quote(site)}", None, self.call_seconds)
-
-    def report_egress(self, site: str, egress: str, observation: dict) -> dict:
-        body = {"site": site, "egress": egress, "observation": observation}
-        return self._request("POST", "/egress/report", body, self.call_seconds, authorised=True)
-
-    def input(self, target: str, actions: list[dict]) -> list[float]:
-        """Deliver native input to a tab; the real pointer afterwards, in viewport CSS pixels."""
-        return self._request("POST", "/input", {"target": target, "actions": actions}, self.open_seconds)["cursor"]
+    def input(self, key: str, target: str, actions: list[dict]) -> list[float]:
+        """Deliver native input to a page of a session browser; the real pointer afterwards, in
+        viewport CSS pixels."""
+        body = {"browser": key, "target": target, "actions": actions}
+        return self._request("POST", "/input", body, self.open_seconds)["cursor"]
 
     # Browser commands beside Patchright, on a socket of their own
 
@@ -135,18 +130,22 @@ class Box:
             params.append(param)
         self._run(self._commands(key, [("Storage.setCookies", {"cookies": params})]))
 
+    def default_downloads(self, key: str) -> None:
+        """Downloads back to Chrome's own behaviour, after a Patchright connection set its own."""
+        self._run(self._commands(key, [("Browser.setDownloadBehavior", {"behavior": "default"})]))
+
     def close_tab(self, key: str, target: str) -> None:
         """Close a tab from the browser's side, which works when its renderer is hung and
         Patchright's own call on it is stuck."""
         self._run(self._commands(key, [("Target.closeTarget", {"targetId": target})]))
 
-    def hold_tab(self, key: str | None, target: str) -> TabHold:
-        """A CDP socket of its own on a tab, opened before the tab can hang, to stop the script
-        it runs later (`TabHold.stop_scripts`): for the caller's own tab, which is never
-        closed. Chrome answers Runtime.terminateExecution on a session attached before the
-        renderer hung, but attaching a new one to a hung renderer never completes (22.11.2026)."""
-        prefix = f"/sessions/{key}" if key else ""
-        address = f"{self.url.replace('http', 'ws', 1)}{prefix}/devtools/page/{target}"
+    def hold_tab(self, key: str, target: str) -> TabHold:
+        """A CDP socket of its own on a page, opened before the page can hang, to stop the
+        script it runs later (`TabHold.stop_scripts`): for the bot's own page a help run works
+        in, which is never closed. Chrome answers Runtime.terminateExecution on a session
+        attached before the renderer hung, but attaching a new one to a hung renderer never
+        completes (22.11.2026)."""
+        address = f"{self.url.replace('http', 'ws', 1)}/sessions/{key}/devtools/page/{target}"
         return TabHold(self, self._run(TabHold.open(address)))
 
     def close_idle_service_workers(self, key: str) -> list[str]:
@@ -169,10 +168,13 @@ class Box:
 
     # Underneath
 
+    def _authorisation(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token_path.read_text().strip()}"}
+
     def _request(self, method: str, path: str, body: dict | None, seconds: float, authorised: bool = False) -> dict:
         headers = {"Content-Type": "application/json"} if body is not None else {}
         if authorised:
-            headers["Authorization"] = f"Bearer {self.token_path.read_text().strip()}"
+            headers.update(self._authorisation())
         request = urllib.request.Request(f"{self.url}{path}", method=method, headers=headers,
                                          data=json.dumps(body).encode() if body is not None else None)
         route = path.split("?")[0]
@@ -200,8 +202,12 @@ class Box:
                 raise CommandFailed(f"{prefix or 'the main browser'}/json/version answered {answer.status}")
             return (await answer.json(content_type=None))["webSocketDebuggerUrl"]
 
+    def _session(self, key: str | None) -> aiohttp.ClientSession:
+        """HTTP for a browser's commands: the main browser (None) answers only with the API token."""
+        return aiohttp.ClientSession(headers=self._authorisation() if key is None else None)
+
     async def _commands(self, key: str | None, commands: list[tuple[str, dict]]) -> list[dict]:
-        async with aiohttp.ClientSession() as http:
+        async with self._session(key) as http:
             async with http.ws_connect(await self._socket_url(http, key), max_msg_size=0) as socket:
                 browser = BrowserSocket(socket)
                 return [await browser.send(method, params) for method, params in commands]

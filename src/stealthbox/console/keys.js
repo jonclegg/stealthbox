@@ -53,6 +53,9 @@ export function wireKeyboard(live) {
     error.replaceChildren();
   };
 
+  // A press on either button leaves the focus in the typing field: its blur would bring back
+  // the bars hidden while typing and move the button out from under the finger.
+  for (const button of [keyboardButton, pasteButton]) button.addEventListener('mousedown', (event) => event.preventDefault());
   keyboardButton.addEventListener('click', () => {
     if (document.activeElement === field) {
       field.blur();
@@ -138,7 +141,7 @@ export function wireKeyboard(live) {
     if (event.key !== 'F6' || event.target.tagName !== 'CANVAS') return;
     event.preventDefault();
     event.stopPropagation();
-    [...byId('task-actions').querySelectorAll('button')].find((button) => !button.hidden)?.focus();
+    [...byId('browser-actions').querySelectorAll('button')].find((button) => !button.hidden)?.focus();
   }, true);
 
   return {

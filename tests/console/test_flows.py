@@ -1,113 +1,98 @@
-"""The flows that must be flawless, (a) to (k), each on a phone and on a desktop."""
+"""The flows that must be flawless, each on a phone and on a desktop: a link to a browser
+signs in and lands on it; signed out, told why and back where you were; take over, type and
+paste, hand back; browsers opening and closing under the console; a restart."""
 
 from __future__ import annotations
 
-import json
 import re
 
 import pytest
 from patchright.sync_api import expect
 
-from stealthbox.api.links import KEY
-from stealthbox.tasks.log import CALLER, USER
 from tests.support.console_server import PASSWORD
 
 pytestmark = pytest.mark.browser
 
-NEW_PASSWORD = "Blue-Kettle-Morning-42"
+
+def two_browsers(server) -> tuple[str, str]:
+    """An older browser on a shop and a newer one on a bank; their ids, older first."""
+    shop = server.open_browser("https://www.shop.example/cart", "Your cart", opened=1_700_000_000)
+    bank = server.open_browser("https://bank.example/sign-in", "Sign in", opened=1_700_000_100)
+    return shop, bank
 
 
-def waiting_for_user(server, task_id="task-sign-in", text=None):
-    server.create(task_id, "Download my last 12 power bills as PDFs.")
-    server.started(task_id)
-    server.step(task_id, 'click (120,80) "Sign in"', "The utility's front page", "Bills are behind the sign-in.")
-    link = server.context.links.issue(KEY)
-    address = f"{server.url}/link/{link.code}"
-    server.ask(task_id, USER, text or f"The model key is not set. Set it at {address}, then press "
-                                      "Done, carry on.")
-    return address
-
-
-def question_seq(server, task_id):
-    return server.store.state(task_id).waiting.seq
-
-
-# (a) Open a link to a task, sign in, land on that exact task.
-
-def test_a_a_link_to_a_task_signs_in_and_lands_on_that_task(console, server):
-    server.create("task-other", "Check my order status")
-    waiting_for_user(server)
+def test_a_link_to_a_browser_signs_in_and_lands_on_it(console, server):
+    shop, _ = two_browsers(server)
+    # The link a help run's question carries names the API's own port; here the API is on another.
+    link = server.console_link(shop)
+    assert link.endswith(f"/console#{shop}"), link
     page = console.page
-    page.goto("/console#task-sign-in")
+    page.goto(f"/console#{shop}")
     expect(page.get_by_role("heading", name="Sign in to the console")).to_be_visible()
-    expect(page.locator("#task")).to_have_value("task-sign-in")
+    expect(page.locator("#task")).to_have_value(shop)
     page.get_by_label("Console password").fill(PASSWORD)
     page.get_by_role("button", name="Sign in").click()
-    expect(page).to_have_url(re.compile(r"/console#task-sign-in$"))
-    expect(page.locator("#task-title")).to_have_text("example.com")
-    expect(page.locator("#task-state")).to_have_text("Needs you")
-    expect(page.locator("#task-message")).to_have_text("Download my last 12 power bills as PDFs.")
+    expect(page).to_have_url(re.compile(f"/console#{shop}$"))
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
+    address = page.locator("#browser-address")
+    expect(address).to_have_text("https://www.shop.example/cart")
+    # A phone has no room for it.
+    if console.phone:
+        expect(address).to_be_hidden()
+    else:
+        expect(address).to_be_visible()
+    expect(console.preview(shop)).to_have_attribute("aria-current", "page")
+    expect(page).to_have_title("shop.example · Stealthbox console")
     console.assert_fits()
 
 
-# (b) See why it needs you, tap the link in the banner, come back, press Done, carry on,
-# and watch it go back to work.
-
-def test_b_needs_you_the_banner_link_then_done_carry_on(console, server):
-    address = waiting_for_user(server)
-    page = console.sign_in("task-sign-in")
-    banner = page.locator("#banner")
-    expect(banner).to_contain_text("Stealthbox needs you")
-    link = banner.get_by_role("link", name=address)
-    expect(link).to_have_attribute("href", address)
-    expect(link).to_have_attribute("target", "_blank")
-    console.assert_fits()
-
-    with console.context.expect_page() as opened:
-        console.tap(link)
-    key_page = opened.value
-    console.watch(key_page)
-    expect(key_page.get_by_role("heading", name="Set up Stealthbox")).to_be_visible()
-    key_page.get_by_label("OpenRouter key").fill("sk-or-v1-not-real")
-    key_page.get_by_role("button", name="Check and save").click()
-    expect(key_page.locator("body")).to_contain_text("OpenRouter accepted the key.")
-    expect(key_page.locator("body")).to_contain_text("Done, carry on")
-    assert server.data.model_key.read_text().strip() == "sk-or-v1-not-real"
-    key_page.close()
-
-    page.bring_to_front()
-    seq = question_seq(server, "task-sign-in")
-    console.tap(page.get_by_role("button", name="Done, carry on"))
-    expect(page.locator("#task-state")).to_have_text("Working")
-    expect(banner).to_be_hidden()
-    answers = [entry for entry in server.entries("task-sign-in") if entry["kind"] == "message" and entry.get("answers")]
-    assert [(entry["from"], entry["text"], entry["answers"]) for entry in answers] == [(USER, "I’m done, carry on", seq)]
-    assert server.pool.runs("task-sign-in")[-1] == answers[0]["seq"]
-
-    server.started("task-sign-in")
-    server.step("task-sign-in", 'click (300,400) "Bills"', "Signed in: the account page", "The bills are listed here.")
-    expect(page.locator("#task-now")).to_have_text(re.compile(r'^Step 2: click \(300,400\) "Bills"$'), timeout=8000)
+def test_signed_out_told_why_and_back_where_you_were(console, server):
+    console.allow(401)
+    shop, _ = two_browsers(server)
+    page = console.sign_in(shop)
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
+    server.context.devices.sign_out_everyone()
+    expect(page.get_by_role("heading", name="Sign in to the console")).to_be_visible(timeout=8000)
+    expect(page.locator("#signed-out")).to_have_text(
+        "You were signed out of the console. Sign in again to go back to where you were.")
+    expect(page.locator("#task")).to_have_value(shop)
+    page.get_by_label("Console password").fill(PASSWORD)
+    page.get_by_role("button", name="Sign in").click()
+    expect(page).to_have_url(re.compile(f"/console#{shop}$"))
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
 
 
-# (c) Take over, type and paste into the remote browser, hand back.
-
-def test_c_take_over_type_and_paste_then_hand_back(console, server, screen):
-    server.create("task-drive", "Find a coffee maker under $50")
+def test_take_over_type_and_paste_then_hand_back(console, server, screen):
+    browser = server.open_browser("https://shop.example/", "Shop")
+    server.create("task-drive", "Find a coffee maker under $50", browser=browser)
     server.started("task-drive")
-    page = console.sign_in("task-drive")
+    page = console.sign_in(browser)
     view = page.locator("#view")
     expect(view).to_have_attribute("data-mode", "live")
-    expect(page.locator("#view-tag")).to_have_text("View only. Take over to use it.")
+    tag = page.locator("#view-tag")
+    expect(tag).to_have_text("Live")
+    expect(tag).to_have_attribute("title", "View only. Take over to use it.")
     canvas = view.locator("canvas")
+    # View only: a tap and keys reach nothing.
     console.tap(canvas)
+    page.keyboard.type("no")
     page.wait_for_timeout(400)
     assert screen.clicks() == [] and screen.keys() == [], "view only sent input"
     expect(page.get_by_role("button", name="Paste")).to_be_hidden()
+    expect(page.get_by_role("button", name="Keyboard")).to_be_hidden()
 
     console.tap(page.get_by_role("button", name="Take over"))
-    expect(page.locator("#task-state")).to_have_text("Paused")
-    expect(page.locator("#view-tag")).to_have_text("You have control")
-    assert ("pause", "task-drive") in server.pool.calls
+    expect(tag).to_have_text("You have control")
+    expect(page.get_by_role("button", name="Hand back")).to_be_focused()
+    expect(page.get_by_role("button", name="Take over")).to_be_hidden()
+    expect(page.locator("#frame")).to_have_attribute("data-mine", "true")
+    expect(console.preview(browser)).to_contain_text("You have it")
+    assert server.browser(browser)["held"] is True
+    assert ("take", browser) in server.pool.calls
+    assert server.store.state("task-drive").paused
+    # noVNC takes a second tap within a second of the first as a double tap and moves it onto
+    # the first; the view-only tap above was elsewhere (the bar under the view was not there yet).
+    page.wait_for_timeout(1000)
     box = canvas.bounding_box()
     console.tap(canvas)
     x, y = screen.wait_for(screen.clicks)[-1]
@@ -132,242 +117,140 @@ def test_c_take_over_type_and_paste_then_hand_back(console, server, screen):
     keys = screen.keys()
     assert keys.index((True, 0xffe3)) < keys.index((True, 0x76)) < keys.index((False, 0xffe3))
 
+    if console.phone:
+        # Paste kept the phone's keyboard up; Keyboard puts it away, and the bars come back.
+        expect(page.locator("#view-keys")).to_be_focused()
+        page.get_by_role("button", name="Keyboard").tap()
+        expect(page.get_by_role("button", name="Keyboard")).to_have_attribute("aria-pressed", "false")
     console.tap(page.get_by_role("button", name="Hand back"))
-    expect(page.locator("#task-state")).to_have_text("Working")
-    expect(page.locator("#view-tag")).to_have_text("View only. Take over to use it.")
-    assert ("resume", "task-drive") in server.pool.calls
+    expect(tag).to_have_text("Live")
+    expect(page.get_by_role("button", name="Take over")).to_be_focused()
+    expect(page.get_by_role("button", name="Paste")).to_be_hidden()
+    expect(console.preview(browser)).not_to_contain_text("You have it")
+    assert server.browser(browser)["held"] is False
+    assert not server.store.state("task-drive").paused
     screen.forget()
     console.tap(canvas)
     page.wait_for_timeout(400)
     assert screen.clicks() == [], "view only sent input after handing back"
 
 
-# (d) Stop a task.
-
-def test_d_stop_a_task(console, server):
-    server.create("task-stop", "Book a table for two on Friday")
-    server.started("task-stop")
-    page = console.sign_in("task-stop")
-    expect(page.locator("#task-state")).to_have_text("Working")
-    console.tap(page.get_by_role("button", name="Stop"))
-    expect(page.locator("#task-state")).to_have_text("Stopped")
-    expect(page.locator("#task-now")).to_have_text("Stopped.")
-    expect(page.get_by_role("button", name="Stop")).to_be_hidden()
-    expect(page.get_by_role("button", name="Close")).to_be_visible()
-    assert ("stop", "task-stop") in server.pool.calls
-    console.show_conversation()
-    expect(page.locator("#thread")).to_contain_text("You stopped it.")
-    expect(page.locator("#thread .meta").last).to_contain_text("Stopped")
-
-
-# (e) Get signed out, be told why, sign in again and land where you were.
-
-def test_e_signed_out_told_why_and_back_where_you_were(console, server):
-    console.allow(401)
-    server.create("task-here", "Renew my library books")
-    page = console.sign_in("task-here")
-    expect(page.locator("#task-message")).to_have_text("Renew my library books")
-    server.context.devices.sign_out_everyone()
-    expect(page.get_by_role("heading", name="Sign in to the console")).to_be_visible(timeout=8000)
-    expect(page.locator("#signed-out")).to_have_text(
-        "You were signed out of the console. Sign in again to go back to where you were.")
-    expect(page.locator("#task")).to_have_value("task-here")
-    page.get_by_label("Console password").fill(PASSWORD)
-    page.get_by_role("button", name="Sign in").click()
-    expect(page).to_have_url(re.compile(r"/console#task-here$"))
-    expect(page.locator("#task-message")).to_have_text("Renew my library books")
+def test_the_newest_shows_first_and_a_new_one_joins_the_strip(console, server):
+    shop, bank = two_browsers(server)
+    page = console.sign_in()
+    expect(page).to_have_url(re.compile(r"/console$"))
+    expect(page.locator("#browser-title")).to_have_text("bank.example")
+    previews = page.locator("#strip .preview")
+    expect(previews).to_have_count(2)
+    expect(previews.locator(".site")).to_have_text(["bank.example", "shop.example"])
+    expect(console.preview(bank)).to_have_attribute("aria-current", "page")
+    # A bot opens another: it joins the strip at the front, and the console shows it as the newest.
+    mail = server.open_browser("https://mail.example/", "Inbox")
+    expect(previews.locator(".site")).to_have_text(["mail.example", "bank.example", "shop.example"])
+    expect(page.locator("#browser-title")).to_have_text("mail.example")
+    # Its front page moves: the title and address follow.
+    server.navigate(mail, "https://login.mail.example/verify", "Verify it's you")
+    expect(page.locator("#browser-title")).to_have_text("login.mail.example")
+    expect(console.preview(mail).locator(".site")).to_have_text("login.mail.example")
+    expect(page.locator("#browser-address")).to_have_text("https://login.mail.example/verify")
+    # A browser with no page yet goes by its title, or as new.
+    server.navigate(shop, "about:blank", "")
+    expect(console.preview(shop).locator(".site")).to_have_text("New browser")
 
 
-# (f) Lose the connection or have the server restart mid-task, and recover without a blank
-# screen or a duplicate action.
+def test_a_browser_that_closes_says_so_and_never_shows_another_in_its_place(console, server, screen):
+    """The owner may be about to sign in, or pay: another bot's browser must not take its place."""
+    shop, bank = two_browsers(server)
+    page = console.sign_in(bank)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    server.close_browser(bank)
+    expect(console.preview(bank)).to_have_count(0)
+    expect(page.get_by_role("heading", name="This browser has closed")).to_be_visible()
+    expect(page.locator("#browser-screen")).to_be_hidden()
+    expect(console.preview(shop)).to_be_visible()
+    expect(console.preview(shop)).not_to_have_attribute("aria-current", "page")
+    console.assert_fits()
+    # Picking one from the strip shows it.
+    console.tap(console.preview(shop))
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    server.close_browser(shop)
+    expect(page.get_by_role("heading", name="This browser has closed")).to_be_visible()
+    expect(page.locator("#strip")).to_be_hidden()
+    expect(page).to_have_title("Stealthbox console")
+    # With no browser asked for, the newest shows, and none at all says so.
+    page.goto("/console")
+    expect(page.get_by_role("heading", name="No browsers open")).to_be_visible()
+    again = server.open_browser("https://shop.example/", "Shop")
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
+    expect(console.preview(again)).to_be_visible()
 
-def test_f_a_restart_mid_task_recovers_without_a_blank_screen(console, server):
-    server.create("task-restart", "Compare three coffee makers")
-    server.started("task-restart")
-    server.step("task-restart", 'type "coffee maker"', "The shop's search box", "Search for it.")
+
+def test_an_unknown_browser_in_the_address_says_it_has_closed(console, server):
+    page = console.sign_in("b_" + "0" * 22)
+    expect(page.get_by_role("heading", name="This browser has closed")).to_be_visible()
+    console.assert_fits()
+    shop, bank = two_browsers(server)
+    expect(page.get_by_role("heading", name="This browser has closed")).to_be_visible()
+    expect(page.locator("#browser-screen")).to_be_hidden()
+    # The address asks for a browser it has: that one shows.
+    console.pick(shop)
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
+    page.goto("/console")
+    expect(page.locator("#browser-title")).to_have_text("bank.example")
+
+
+def test_a_console_out_of_sight_lets_go_of_the_live_view(console, server, screen):
+    shop, _bank = two_browsers(server)
+    page = console.sign_in(shop)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'hidden'});
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""", isolated_context=False)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "none")
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'visible'});
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""", isolated_context=False)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+
+
+def test_stealthbox_helping_shows_on_the_preview_and_the_browser(console, server):
+    shop, bank = two_browsers(server)
+    page = console.sign_in(bank)
+    helping = page.locator("#browser-helping")
+    expect(helping).to_be_hidden()
+    server.create("task-help", "Get past the check", browser=shop)
+    server.started("task-help")
+    expect(console.preview(shop).locator(".state")).to_have_text("Stealthbox helping")
+    expect(console.preview(bank).locator(".state")).to_have_count(0)
+    # The helping line belongs to the browser it works in.
+    expect(helping).to_be_hidden()
+    console.tap(console.preview(shop))
+    expect(page).to_have_url(re.compile(f"#{shop}$"))
+    expect(helping).to_have_text("Stealthbox’s agent is working in this browser for the agent that asked.")
+    console.assert_fits()
+    server.finish("task-help", "Got past it.")
+    expect(helping).to_be_hidden()
+    expect(console.preview(shop).locator(".state")).to_have_count(0)
+
+
+def test_a_restart_keeps_the_screen_and_shows_what_is_open_after_it(console, server):
+    shop, bank = two_browsers(server)
     console.lose_network()
-    page = console.sign_in("task-restart")
-    console.show_conversation()
-    expect(page.locator("#thread")).to_contain_text('type "coffee maker"')
+    page = console.sign_in(shop)
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
     server.stop()
     expect(page.locator("#connection")).to_have_text("Reconnecting…", timeout=8000)
-    expect(page.locator("#thread")).to_contain_text('type "coffee maker"')
-    expect(page.locator("#task-title")).to_have_text("No site yet")
+    # The page keeps what it showed while Stealthbox is away.
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
+    expect(page.locator("#strip .preview")).to_have_count(2)
     server.start()
+    # The restarted Stealthbox has the shop's browser back (the box keeps bots' browsers), not the bank's.
+    server.pool.add_browser("https://www.shop.example/cart", "Your cart", opened=1_700_000_000, key=shop)
     expect(page.locator("#connection")).to_be_hidden(timeout=20000)
-    expect(page.locator("#task-state")).to_have_text("Failed")
-    expect(page.locator("#task-now")).to_have_text("Failed: Stealthbox restarted while it was working.")
-    expect(page.locator("#thread")).to_contain_text("Stealthbox restarted while this was in progress")
-    assert page.locator("#thread .said").count() >= 2
-
-
-def test_f_done_pressed_while_offline_is_sent_once_when_back(console, server):
-    console.lose_network()
-    waiting_for_user(server, text="Sign in to example.com in the browser, then press Done, carry on.")
-    page = console.sign_in("task-sign-in")
-    sent = []
-    page.on("request", lambda request: sent.append(json.loads(request.post_data)) if request.method == "POST"
-            and request.url.endswith("/messages") else None)
-    console.context.set_offline(True)
-    console.tap(page.get_by_role("button", name="Done, carry on"))
-    expect(page.locator("#banner-error")).to_contain_text("Could not reach Stealthbox.")
-    expect(page.locator("#connection")).to_be_visible(timeout=8000)
-    expect(page.locator("#banner")).to_be_visible()
-    console.context.set_offline(False)
-    expect(page.locator("#connection")).to_be_hidden(timeout=20000)
-    console.tap(page.get_by_role("button", name="Done, carry on"))
-    expect(page.locator("#task-state")).to_have_text("Working")
-    messages = [entry for entry in server.entries("task-sign-in") if entry["kind"] == "message"]
-    assert len(messages) == 2, "the Done was logged more than once"
-    # Both presses sent the same message, so had the first arrived, the second would have been a repeat.
-    ids = {body["id"] for body in sent}
-    assert len(ids) == 1 and messages[1]["id"] in ids
-
-
-# (g) Start a task from the console.
-
-def test_g_start_a_task_from_the_console(console, server):
-    page = console.sign_in()
-    expect(page.locator("#list-empty")).to_have_text("No tasks yet.")
-    box = page.get_by_label("Ask Stealthbox to do something")
-    box.fill("Check my order status on example.com")
-    console.tap(page.get_by_role("button", name="Start"))
-    expect(page).to_have_url(re.compile(r"/console#task-[a-z0-9]+$"))
-    task_id = page.url.split("#")[1]
-    expect(page.locator("#task-message")).to_have_text("Check my order status on example.com")
-    expect(page.locator("#task-state")).to_have_text("Working")
-    entries = server.entries(task_id)
-    assert [(entry["kind"], entry["from"]) for entry in entries] == [("created", USER), ("message", USER)]
-    assert server.pool.runs(task_id) == [2]
-    console.show_conversation()
-    expect(page.locator("#thread .said.from-user")).to_have_text(re.compile("You.*Check my order status"))
-    if console.phone:
-        page.locator("#task-screen .back").tap()
-    expect(page.locator(f'.row[href="#{task_id}"]')).to_contain_text("Check my order status on example.com")
-
-
-# (h) Answer a question meant for the caller.
-
-def test_h_answer_a_question_meant_for_the_caller(console, server):
-    server.create("task-caller", "Find flights to Lisbon in May")
-    server.started("task-caller")
-    server.ask("task-caller", CALLER, "Which dates in May? The cheapest are the 6th to the 13th.", site="flights.example")
-    seq = question_seq(server, "task-caller")
-    page = console.sign_in("task-caller")
-    expect(page.locator("#task-state")).to_have_text("Waiting for the agent that asked")
-    expect(page.locator("#banner")).to_contain_text("The agent that asked is being asked. You can answer here instead.")
-    expect(page.get_by_role("button", name="Done, carry on")).to_be_hidden()
-    console.tap(page.get_by_role("button", name="Answer here"))
-    composer = page.get_by_label("Message to Stealthbox")
-    expect(composer).to_be_focused()
-    composer.fill("The 6th to the 13th is fine.")
-    console.tap(page.get_by_role("button", name="Send"))
-    expect(page.locator("#task-state")).to_have_text("Working")
-    answer = [entry for entry in server.entries("task-caller") if entry["kind"] == "message"][-1]
-    assert (answer["from"], answer["text"], answer["answers"]) == (USER, "The 6th to the 13th is fine.", seq)
-    expect(page.locator("#thread .said.from-user").last).to_contain_text("The 6th to the 13th is fine.")
-    expect(composer).to_have_value("")
-
-
-# (i) Two devices press Done at once: one wins, the other is told who answered.
-
-def test_i_two_devices_press_done_at_once(devices, server):
-    waiting_for_user(server, text="Approve the payment in the browser, then press Done, carry on.")
-    first, second = devices(), devices()
-    for device in (first, second):
-        device.allow(409)
-        device.sign_in("task-sign-in")
-        expect(device.page.get_by_role("button", name="Done, carry on")).to_be_visible()
-    first.page.get_by_role("button", name="Done, carry on").dispatch_event("click")
-    second.page.get_by_role("button", name="Done, carry on").dispatch_event("click")
-    for device in (first, second):
-        expect(device.page.locator("#task-state")).to_have_text("Working")
-    told = "This was already answered from the console on another device: “I’m done, carry on”."
-    # The losing device's page shows Working as soon as its poll sees the winner's answer, which can
-    # be before its own refused press comes back with the note, so the notes get a moment to settle.
-    for _ in range(100):
-        notes = [device.page.locator("#task-note").text_content() for device in (first, second)]
-        if sorted(notes) == ["", told]:
-            break
-        first.page.wait_for_timeout(50)
-    assert sorted(notes) == ["", told], notes
-    answers = [entry for entry in server.entries("task-sign-in") if entry["kind"] == "message" and entry.get("answers")]
-    assert len(answers) == 1
-
-
-def test_i_the_caller_answered_first(console, server):
-    console.allow(409)
-    waiting_for_user(server, text="Approve the payment in the browser, then press Done, carry on.")
-    page = console.sign_in("task-sign-in")
-    expect(page.get_by_role("button", name="Done, carry on")).to_be_visible()
-    # The caller's answer lands between the console's last look and its press: the task's
-    # long poll is held (the one under way returns first), so the console cannot see it.
-    held = []
-    polls = re.compile(r"/v1/tasks/task-sign-in\?.*&wait=")
-    page.route(polls, hold := lambda route: held.append(route))
-    for _ in range(100):
-        if held:
-            break
-        page.wait_for_timeout(50)
-    assert held, "the console's poll came back"
-    server.message("task-sign-in", "caller-answer", "I approved it myself.", CALLER, question_seq(server, "task-sign-in"))
-    page.get_by_role("button", name="Done, carry on").dispatch_event("click")
-    expect(page.locator("#task-note")).to_have_text(
-        "This was already answered by the agent that asked: “I approved it myself.”.")
-    # Taking the route away lets the held polls go on.
-    page.unroute(polls, hold)
-    expect(page.locator("#task-state")).to_have_text("Working")
-
-
-# (j) Change the password and see other devices signed out.
-
-def test_j_change_the_password_and_other_devices_are_signed_out(devices, server):
-    mine, other = devices(), devices()
-    other.allow(401)
-    page = mine.sign_in()
-    other.sign_in()
-    page.goto("/console#/settings")
-    expect(page.get_by_role("heading", name="Settings")).to_be_visible()
-    button = page.get_by_role("button", name="Change password")
-    expect(button).to_be_disabled()
-    page.get_by_label("Current password").fill(PASSWORD)
-    page.get_by_label("New password").fill("short")
-    expect(page.locator("#new-password-verdict")).to_have_text("Too short")
-    expect(button).to_be_disabled()
-    page.get_by_label("New password").fill(NEW_PASSWORD)
-    expect(page.locator("#new-password-verdict")).to_have_text(re.compile("Strong|Very strong"))
-    page.get_by_label("Confirm password").fill(NEW_PASSWORD + "x")
-    page.get_by_label("Confirm password").blur()
-    expect(page.locator("#again-password-error")).to_have_text("Doesn’t match the password above")
-    expect(button).to_be_disabled()
-    page.get_by_label("Confirm password").fill(NEW_PASSWORD)
-    expect(button).to_be_enabled()
-    mine.tap(button)
-    expect(page.locator("#password-note")).to_have_text("Password changed. Every other device is signed out.")
-    expect(page.locator("#devices .item")).to_have_count(1)
-    expect(page.locator("#devices .item")).to_contain_text("This device")
-
-    expect(other.page.locator("#signed-out")).to_be_visible(timeout=8000)
-    other.page.get_by_label("Console password").fill(NEW_PASSWORD)
-    other.page.get_by_role("button", name="Sign in").click()
-    expect(other.page.locator("#app")).to_be_visible()
-
-    # This device is still signed in: the list still follows the tasks.
-    server.create("task-after", "Still here?")
-    expect(page.locator('.row[href="#task-after"]')).to_have_count(1, timeout=8000)
-
-
-# (k) Set the model key from a one-time link.
-
-def test_k_set_the_key_from_a_link(console, server):
-    link = server.context.links.issue(KEY)
-    page = console.page
-    page.goto(f"/link/{link.code}")
-    expect(page.get_by_role("heading", name="Set up Stealthbox")).to_be_visible()
-    console.assert_fits()
-    page.get_by_label("OpenRouter key").fill("sk-or-v1-not-real-9")
-    page.get_by_role("button", name="Check and save").click()
-    expect(page.locator("body")).to_contain_text("OpenRouter accepted the key.")
-    assert server.data.model_key.read_text().strip() == "sk-or-v1-not-real-9"
-    assert "sk-or-v1-not-real-9" not in page.content()
-    console.assert_fits()
+    expect(page.locator("#strip .preview")).to_have_count(1)
+    expect(console.preview(bank)).to_have_count(0)
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live", timeout=15000)

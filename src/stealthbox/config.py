@@ -34,6 +34,9 @@ class Config:
     # nothing, or another Stealthbox. None: the same port.
     host_api_port: int | None = None
     box_url: str = "http://127.0.0.1:9222"
+    # The port compose publishes the box's CDP port on, on the computer running the box: the
+    # CDP address a bot is given for its browser opens there (STEALTHBOX_CDP_PORT moves it).
+    host_cdp_port: int = 9222
     public_url: str | None = None            # STEALTHBOX_URL: the address the owner opens the console at
     # The document for bots, served at /agents.md: where the image puts it (box/Dockerfile).
     agents_document: Path = Path("/opt/stealthbox/AGENTS.md")
@@ -54,12 +57,12 @@ class Config:
     escalation_steps: int = 8                # steps a message may give to the stronger model
     message_cost_limit_usd: float = 0.50
     watchdog_seconds: float = 120.0          # the longest one browser call may take
-    # In the caller's tab, how long a call may stay stuck after the watchdog stopped the page's
-    # script before the run's connection is cut (the tab is never closed).
+    # In the caller's page, how long a call may stay stuck after the watchdog stopped the page's
+    # script before the run's connection is cut (the page is never closed).
     hung_call_grace_seconds: float = 20.0
-    # How long connecting to the main browser may take: Patchright's connect waits for ever
-    # while any of its tabs has a JavaScript dialog open (22.11.2026).
-    main_connect_seconds: float = 20.0
+    # How long a help run's connect to a bot's browser may take: Patchright's connect waits
+    # for ever while any of its pages has a JavaScript dialog open (22.11.2026).
+    connect_seconds: float = 20.0
     dead_tabs_in_a_row: int = 5
     screenshot_tries: int = 5
     still_waits: int = 3                     # waits on an unchanged screen before the model is told; twice that escalates
@@ -93,8 +96,9 @@ class Config:
     pause_scale: float = 1.0                 # the pauses between actions (agent/input.py); tests set 0
 
     # Browsers
-    task_browsers: int = 3
-    idle_seconds: float = 1800.0
+    task_browsers: int = 3                   # bot browsers open at once
+    browser_idle_seconds: float = 1800.0     # a bot's browser nothing has used closes
+    cookie_save_seconds: float = 60.0        # a bot's browser's cookies go to the main browser this often
     memory_no_new_browser: float = 0.70
     memory_close_one: float = 0.85
     # Copying the profile and starting Chrome on a new display: seconds on a fast machine,
@@ -109,11 +113,12 @@ class Config:
     unborn_tab_seconds: float = 2.0
     closing_tabs_seconds: float = 10.0
     tabs_check_seconds: float = 60.0
-    screen_answer_seconds: float = 5.0       # a task's RFB server sending its greeting, when the console asks
+    screen_answer_seconds: float = 5.0       # a browser's RFB server sending its greeting, when the console asks
     # How often an idle worker reads what its browser sent: sync Patchright reads the driver
     # only during a call, and an idle browser's events piled up to 2.6 GB over a night.
     browser_check_seconds: float = 3.0
-    pool_check_seconds: float = 10.0         # idle close, the memory guard, idle service workers
+    # Idle close, the memory guard, idle service workers, each browser's front page.
+    pool_check_seconds: float = 10.0
     window_min_width: int = 800              # a window shrunk below this is maximized again
     window_min_height: int = 500
     window_restore_seconds: tuple[float, float] = (0.4, 0.8)   # a window coming back on screen once restored
@@ -127,7 +132,7 @@ class Config:
     longest_wait_seconds: float = 25.0       # under a Cloudflare tunnel's 100-second limit
     link_seconds: float = 900.0              # a one-time link
     waiting_threads: int = 256               # one thread per request waiting on a task or the change counter
-    viewer_threads: int = 64                 # one per live view waiting for its browser to open
+    opening_threads: int = 16                # one per bot's browser opening, which can take minutes
 
     # Console sign-in
     sign_in_tries: int = 5
@@ -145,6 +150,9 @@ class Config:
     # so a client never gives up and retries while the first start still runs.
     share_request_seconds: float = 45.0
     client_request_seconds: float = 30.0     # the client's wait for any other request
+    # The client's wait for a browser to open or to close (its cookies copied back): inside a
+    # bot's shell limit. A browser that opens later is in `stealthbox browsers`.
+    client_open_seconds: float = 80.0
     # How long `chat`, `wait` and `smoke` wait unless told: inside a bot's shell limit of
     # 90 to 120 seconds, with room to spare.
     client_wait_seconds: float = 75.0
@@ -213,6 +221,7 @@ _VARIABLES = {
     "api_host": ("STEALTHBOX_API_HOST", str),
     "api_port": ("STEALTHBOX_API_PORT", int),
     "host_api_port": ("STEALTHBOX_HOST_API_PORT", int),
+    "host_cdp_port": ("STEALTHBOX_HOST_CDP_PORT", int),
     "box_url": ("STEALTHBOX_BOX_URL", _url),
     "public_url": ("STEALTHBOX_URL", _url),
     "agents_document": ("STEALTHBOX_AGENTS_DOCUMENT", Path),
@@ -221,7 +230,8 @@ _VARIABLES = {
     "stuck_steps": ("STEALTHBOX_STUCK_STEPS", int),
     "message_cost_limit_usd": ("STEALTHBOX_MESSAGE_COST_LIMIT", _positive_float),
     "task_browsers": ("STEALTHBOX_TASK_BROWSERS", int),
-    "idle_seconds": ("STEALTHBOX_IDLE_SECONDS", _positive_float),
+    "browser_idle_seconds": ("STEALTHBOX_BROWSER_IDLE_SECONDS", _positive_float),
+    "cookie_save_seconds": ("STEALTHBOX_COOKIE_SAVE_SECONDS", _positive_float),
     "allow_local_sites": ("STEALTHBOX_ALLOW_LOCAL_SITES", _switch),
 }
 
@@ -239,7 +249,6 @@ class BoxConfig:
     proxy: str | None = None                 # the residential egress; None: direct only
     task_browsers: int = 3
     rest_seconds: float = 300.0              # an unused browser's front tabs freeze; 0: never
-    unattended_seconds: float = 300.0        # a task browser with no client closes; 0: never
     geoip_timeout_seconds: float = 20.0
     geoip_request_seconds: float = 10.0      # one request to a GeoIP or IP-echo service
     geoip_download_seconds: float = 300.0    # the GeoIP database (~70 MB)
@@ -255,7 +264,7 @@ class BoxConfig:
     port: int = 9222
     proxy_relay_port: int = 9230             # the local relay that adds the proxy's login
     profile_dir: Path = Path("/profile/default")
-    browsers_dir: Path = Path("/tmp/stealthbox/browsers")   # task browsers' profile copies
+    browsers_dir: Path = Path("/tmp/stealthbox/browsers")   # session browsers' profile copies
     run_dir: Path = Path("/run/stealthbox")                 # the browsers' record, readiness
 
     # Limits
@@ -301,9 +310,8 @@ class BoxConfig:
             raise ConfigError(f"STEALTHBOX_TCP_FINGERPRINT can only be windows, not {self.tcp_fingerprint!r}")
         if self.task_browsers < 1:
             raise ConfigError("task_browsers must be at least 1")
-        for name in ("rest_seconds", "unattended_seconds"):
-            if getattr(self, name) < 0:
-                raise ConfigError(f"{name} cannot be below 0")
+        if self.rest_seconds < 0:
+            raise ConfigError("rest_seconds cannot be below 0")
 
     @property
     def display(self) -> tuple[int, int]:
@@ -371,7 +379,6 @@ _BOX_VARIABLES = {
     "proxy": ("STEALTHBOX_PROXY", _proxy),
     "task_browsers": ("STEALTHBOX_TASK_BROWSERS", int),
     "rest_seconds": ("STEALTHBOX_REST_SECONDS", _not_negative_float),
-    "unattended_seconds": ("STEALTHBOX_UNATTENDED_SECONDS", _not_negative_float),
     "geoip_timeout_seconds": ("STEALTHBOX_GEOIP_TIMEOUT_SECONDS", _positive_float),
     "udp_answer": ("STEALTHBOX_UDP_ANSWER", _switch),
     "tcp_fingerprint": ("STEALTHBOX_TCP_FINGERPRINT", str),

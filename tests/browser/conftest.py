@@ -24,7 +24,7 @@ from stealthbox.agent.page import Watcher
 from stealthbox.agent.types import Controls, Outcome, Step
 from stealthbox.config import Config
 from stealthbox.data import Data
-from stealthbox.pool.box import Box
+from stealthbox.pool.box import Box, TabHold
 from stealthbox.tasks.log import CALLER
 from tests.support.page_surface import PageSurface
 from tests.support.scripted_model import ScriptedModel, play
@@ -113,13 +113,13 @@ class Harness:
         self.steps: list[Step] = []
         self.surface = PageSurface(page)
         self.model: ScriptedModel | None = None
-        # The box's browser commands, sent straight to this Chromium as to the main browser.
+        # The box's browser commands, sent straight to this Chromium.
         self.box = Box(browser.cdp_url, self.data.root / "api-token", Config(data_dir=self.data.root))
         self.config = Config(data_dir=self.data.root, pause_scale=0, download_start_seconds=0.3, load_seconds=10,
                              search_url=f"{sites.base}/bing/", message_cost_limit_usd=1.0, allow_local_sites=True)
 
     def job(self, *answers, message="Find a kettle", sender=CALLER, conversation=(), remembered=(),
-            cost_usd=0.001, script=None, on_step=None, tab=None, **config) -> Job:
+            cost_usd=0.001, script=None, on_step=None, callers_page=None, **config) -> Job:
         if config:
             self.config = Config(**{**self.config.__dict__, **config})
         self.model = ScriptedModel(script or play(*answers), cost_usd=cost_usd)
@@ -132,8 +132,15 @@ class Harness:
                    conversation=list(conversation), remembered=list(remembered), page=self.page, watcher=self.watcher,
                    surface=self.surface, model=self.model, config=self.config, controls=self.controls,
                    folder=self.folder,
-                   notebook=self.notebook, close_tab=close_tab(self.browser.cdp_url), on_step=step, tab=tab,
-                   stop_scripts=self.box.hold_tab(None, tab).stop_scripts if tab is not None else None)
+                   notebook=self.notebook, close_tab=close_tab(self.browser.cdp_url), on_step=step,
+                   callers_page=callers_page,
+                   stop_scripts=self.hold(callers_page).stop_scripts if callers_page is not None else None)
+
+    def hold(self, target: str) -> TabHold:
+        """A socket held on the page from the run's start, as the pool's box client holds one
+        (Box.hold_tab), straight to this Chromium, which has no /sessions route."""
+        address = f"{self.browser.cdp_url.replace('http', 'ws', 1)}/devtools/page/{target}"
+        return TabHold(self.box, self.box._run(TabHold.open(address)))
 
     def run(self, *answers, **options) -> Outcome:
         return work(self.job(*answers, **options))

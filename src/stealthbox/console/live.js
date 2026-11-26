@@ -1,6 +1,6 @@
-// The task's live browser: noVNC on the WebSocket /viewer/{id}. View only while the agent
-// works, interactive once the owner has it. When there is no live picture it says why
-// and shows the latest step's screenshot instead of a blank box.
+// A browser's live screen: noVNC on the WebSocket /viewer/{id}. View only while its agent
+// drives, interactive once the owner takes it over. When there is no live picture it says
+// why and shows the browser's last screenshot instead of a blank box.
 
 import RFB from './novnc/core/rfb.js';
 import { initLogging } from './novnc/core/util/logging.js';
@@ -29,7 +29,7 @@ export class LiveView {
     this.messageText = byId('view-message-text');
     this.tag = byId('view-tag');
     this.rfb = null;
-    this.taskId = null;
+    this.browserId = null;
     this.interactive = false;
     this.posterAddress = null;
     this.retryTimer = null;
@@ -37,10 +37,10 @@ export class LiveView {
     this.keyboard = wireKeyboard(this);
   }
 
-  open(taskId) {
-    if (taskId === this.taskId) return;
+  open(browserId) {
+    if (browserId === this.browserId) return;
     this.close();
-    this.taskId = taskId;
+    this.browserId = browserId;
     this.connect();
   }
 
@@ -49,7 +49,7 @@ export class LiveView {
     const rfb = this.rfb;
     this.rfb = null;
     rfb?.disconnect();
-    this.taskId = null;
+    this.browserId = null;
     this.setPoster(null);
     this.setMode('none');
   }
@@ -60,7 +60,7 @@ export class LiveView {
     this.setMode('connecting');
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
     // noVNC must ask for `binary`: the API answers only that subprotocol.
-    const rfb = new RFB(this.frame, `${scheme}://${location.host}/viewer/${encodeURIComponent(this.taskId)}`,
+    const rfb = new RFB(this.frame, `${scheme}://${location.host}/viewer/${encodeURIComponent(this.browserId)}`,
                         { wsProtocols: ['binary'] });
     // Fit the whole remote screen in the box. noVNC maps every pointer position through the
     // canvas's on-screen rectangle, so this scale, a pinch-zoomed page and a phone's pixel
@@ -93,16 +93,16 @@ export class LiveView {
     // A WebSocket cannot read the answer that refused it, so the same address is asked once
     // more without the upgrade, which opens nothing: 503 is no browser, 502 is a screen that
     // did not answer, 200 is a view that would work, so the connection failed on the way.
-    const taskId = this.taskId;
+    const browserId = this.browserId;
     let text;
     try {
-      await request('GET', `/viewer/${encodeURIComponent(taskId)}`);
+      await request('GET', `/viewer/${encodeURIComponent(browserId)}`);
       text = 'The live view could not connect.';
     } catch (error) {
       if (error.name === 'AbortError') return;
       text = explanation(error).text;
     }
-    if (taskId === this.taskId && this.rfb === null) this.say(text);
+    if (browserId === this.browserId && this.rfb === null) this.say(text);
   }
 
   say(text) {
@@ -110,12 +110,7 @@ export class LiveView {
     this.message.hidden = false;
   }
 
-  // Something changed in the task: a view that failed may work now (a browser opened).
-  nudge() {
-    if (this.view.dataset.mode === 'failed' && this.taskId !== null) this.connect();
-  }
-
-  setPoster(address) {
+    setPoster(address) {
     this.posterAddress = address;
     if (address === null) {
       this.poster.hidden = true;
@@ -143,8 +138,9 @@ export class LiveView {
     if (this.interactive) this.view.dataset.interactive = '';
     else delete this.view.dataset.interactive;
     this.tag.classList.toggle('control', this.interactive && live);
-    this.tag.textContent = !live ? this.modeTag()
-      : this.interactive ? 'You have control' : 'View only. Take over to use it.';
+    this.tag.classList.toggle('live', live && !this.interactive);
+    this.tag.textContent = !live ? this.modeTag() : this.interactive ? 'You have control' : 'Live';
+    this.tag.title = live && !this.interactive ? 'View only. Take over to use it.' : '';
     this.keyboard.allow(this.interactive && live);
   }
 

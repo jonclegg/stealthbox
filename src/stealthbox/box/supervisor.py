@@ -151,7 +151,7 @@ def fetch_widevine(profile: Path, seconds: float, core: str = CORE) -> bool:
     into the profile, and Linux Chrome loads a CDM only when it starts. A new box's
     browser started before the download, so its pages saw no Widevine (the detector's
     "no Widevine") until a restart. Fetch it once, before the first launch, in a
-    throwaway profile, and move it into the profile; task browsers copy the profile and
+    throwaway profile, and move it into the profile; session browsers copy the profile and
     get it too. Whether the profile has it now; the box starts either way, and Chrome
     downloads it later for its next start."""
     hint = profile / "WidevineCdm" / WIDEVINE_HINT

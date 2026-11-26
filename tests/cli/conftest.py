@@ -22,7 +22,7 @@ from stealthbox.config import Config
 from stealthbox.data import Data, write_private
 from stealthbox.share import Share
 from stealthbox.tasks.store import TaskStore
-from tests.support.fake_pool import FakePool
+from tests.support.fake_pool import FakePool, browser_for
 from tests.support.fakes import FakeSmoke, fake_cloudflared
 from tests.support.scripted_runs import ScriptedRuns
 
@@ -62,6 +62,7 @@ class RealApi:
         self.pool.on_run = self.runs
         self.requests: list[dict] = []
         self.before_request = None          # called with each request before the API sees it
+        self.browsers_opened = 0
         self.set_model_key(True)
         self.set_console_password(True)
         app = create_app(self.config, self.data, self.store, self.pool, self.share, self.smoke,
@@ -111,14 +112,20 @@ class RealApi:
         else:
             self.data.console_password.unlink(missing_ok=True)
 
-    # Tasks as they were when the client arrived
+    # Browsers and tasks as they were when the client arrived
+
+    def browser(self) -> str:
+        """A bot's browser, open, as `stealthbox open` leaves it: browser-1, browser-2, ... in turn."""
+        self.browsers_opened += 1
+        return self.pool.add_browser(key=browser_for(f"browser-{self.browsers_opened}"),
+                                     opened=BASE_TIME + self.browsers_opened)
 
     def seed(self, task_id: str, *steps: tuple) -> None:
         """A task whose log already has these entries: (kind, sender, fields) for each, the first a message."""
         for index, (kind, sender, fields) in enumerate(steps):
             if kind == "message":
                 if index == 0:
-                    self.store.create(task_id, fields["text"], sender)
+                    self.store.create(task_id, fields["text"], sender, browser=self.browser())
                 else:
                     self.store.message(task_id, f"seeded-{index}", fields["text"], sender, fields.get("answers"))
             elif kind == "started":
@@ -190,6 +197,20 @@ def run(environment, capsys):
         code = client.main(list(arguments), environ if environ is not None else environment)
         captured = capsys.readouterr()
         return Run(code, captured.out, captured.err)
+    return invoke
+
+
+@pytest.fixture
+def chat(run, api):
+    """`stealthbox chat` as a bot runs it: a new task in a browser of its own, opened first (as
+    `stealthbox open` does), unless the arguments name one; a message to a task the API has
+    names none."""
+    def invoke(*arguments: str, environ: dict | None = None) -> Run:
+        arguments = list(arguments)
+        task = arguments[arguments.index("--task") + 1] if "--task" in arguments else None
+        if "--browser" not in arguments and task not in api.store.logs:
+            arguments[:0] = ["--browser", api.browser()]
+        return run("chat", *arguments, environ=environ)
     return invoke
 
 

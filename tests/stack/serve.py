@@ -6,7 +6,7 @@ test started. The environment is the product's (STEALTHBOX_*), plus:
     STACK_STEP_SECONDS   how long a script's waiting step takes
     STACK_CHECK_SECONDS  how often the pool checks idle browsers and memory
     STACK_WATCHDOG_SECONDS   how long a browser call may hang, and how long after the watchdog it may stay stuck
-    STACK_CONNECT_SECONDS    how long connecting to the main browser may take
+    STACK_CONNECT_SECONDS    how long a help run's connect to a bot's browser may take
 
     python -m tests.stack.serve
 """
@@ -31,7 +31,7 @@ from tests.support.page_surface import PageSurface  # noqa: E402
 
 
 def page_surfaces(box, config):
-    return lambda display, page: PageSurface(page, time_scale=0.1, jump=True)
+    return lambda key, display, page: PageSurface(page, time_scale=0.1, jump=True)
 
 
 def main() -> None:
@@ -43,7 +43,7 @@ def main() -> None:
         browser_open_seconds=30, password_scrypt_n=2 ** 10,
         watchdog_seconds=float(os.environ["STACK_WATCHDOG_SECONDS"]),
         hung_call_grace_seconds=float(os.environ["STACK_WATCHDOG_SECONDS"]),
-        main_connect_seconds=float(os.environ["STACK_CONNECT_SECONDS"]))
+        connect_seconds=float(os.environ["STACK_CONNECT_SECONDS"]))
     model = StackModel(os.environ["STACK_SITES"], float(os.environ["STACK_STEP_SECONDS"]))
     serve(assemble(config, Data(config.data_dir), model=model, surfaces=page_surfaces, box_url=config.box_url), config)
 

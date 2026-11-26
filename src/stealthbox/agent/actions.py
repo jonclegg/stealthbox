@@ -22,7 +22,7 @@ from patchright.sync_api import TimeoutError as PlaywrightTimeout
 from stealthbox.agent import images, input, search, selects
 from stealthbox.agent.page import (
     URL_SHOWN, AddressRefused, Scan, Tabs, Watchdog, Watcher, cdp, facts, focused_field, page_url, read_page, script,
-    site_of, target_id, web_address,
+    site_of, web_address,
 )
 from stealthbox.agent.progress import Taken
 from stealthbox.agent.types import Cursor
@@ -73,7 +73,6 @@ class Run:
     memory: list[str] = field(default_factory=list)       # what the model kept this message
     scan: Scan = field(default_factory=lambda: Scan(blocks=[], hints=[]))
     last_read: str = ""
-    entered: str | None = None                            # the site the last `open` entered
     files: list[str] = field(default_factory=list)        # saved, under the task's files folder
     cost_usd: float = 0.0
     escalations: int = 0
@@ -318,18 +317,9 @@ def open_target(text: str, allow_local_sites: bool) -> tuple[str, str, str | Non
 
 def open_site(run: Run, decision: Decision) -> str:
     try:
-        site, front_page, deep = open_target(decision.text, run.job.config.allow_local_sites)
+        _site, front_page, deep = open_target(decision.text, run.job.config.allow_local_sites)
     except ValueError as error:
         return f"open refused: {error}"
-    note = ""
-    if run.job.enter_site is not None:
-        # The hook may move the task to a browser on the site's way out (its egress).
-        run.watchdog.disarm()
-        run.page, note = run.job.enter_site(site, run.page)
-        run.watchdog.arm(target_id(run.page))
-        run.watcher.watch(run.page.context)
-        run.job.surface.use(run.page)
-    run.entered = site
     seconds = run.job.config.load_seconds
     # The front page, as a person typing its address: on 2026-11-15, 370 visits to 25
     # bot-protected sites were challenged as often entering from Bing (27%) as from the
@@ -342,7 +332,7 @@ def open_site(run: Run, decision: Decision) -> str:
         # (33% of 120 visits against 26% for the front page, 2026-11-15).
         failed = _loaded(run, lambda: run.page.goto(deep, wait_until="domcontentloaded", timeout=seconds * 1000),
                          seconds)
-    return f"{note}open {decision.text} -> {page_url(run.page)[:URL_SHOWN]}{failed}"
+    return f"open {decision.text} -> {page_url(run.page)[:URL_SHOWN]}{failed}"
 
 
 def goto(run: Run, decision: Decision) -> str:

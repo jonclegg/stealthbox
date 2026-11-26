@@ -8,12 +8,25 @@ import os
 import pytest
 from yarl import URL
 
+from stealthbox.api.context import CONTEXT
 from stealthbox.tasks.log import CALLER, USER, StepsFile
 from stealthbox.tasks.store import TaskStore
+from tests.support.fake_pool import browser_for
+
+CONSOLE = "http://127.0.0.1:8423/console#"
+
+
+def opened(api, name: str) -> str:
+    """The bot's browser for `name`, open in the fake pool."""
+    pool, key = api.app[CONTEXT].pool, browser_for(name)
+    if key not in pool.browsers:
+        pool.add_browser(key=key)
+    return key
 
 
 async def put(api, bearer, task_id="task-one", message="Find the price", status=None):
-    response = await api.put(f"/v1/tasks/{task_id}", json={"message": message}, headers=bearer)
+    response = await api.put(f"/v1/tasks/{task_id}", json={"message": message, "browser": opened(api, task_id)},
+                             headers=bearer)
     if status is not None:
         assert response.status == status, await response.text()
     return response
@@ -52,16 +65,16 @@ async def test_the_same_id_with_another_message_is_409(api, bearer, pool):
 
 
 async def test_a_create_may_name_its_first_messages_id_and_that_message_again_is_a_repeat(api, bearer, pool, store):
-    response = await api.put("/v1/tasks/task-one", json={"message": "Find the price", "message_id": "first-1"},
+    response = await api.put("/v1/tasks/task-one", json={"browser": opened(api, "task-one"), "message": "Find the price", "message_id": "first-1"},
                              headers=bearer)
     assert response.status == 201, await response.text()
     [first] = [entry for entry in store.entries("task-one") if entry["kind"] == "message"]
     assert first["id"] == "first-1"
-    again = await api.put("/v1/tasks/task-one", json={"message": "Find the price", "message_id": "first-1"},
+    again = await api.put("/v1/tasks/task-one", json={"browser": opened(api, "task-one"), "message": "Find the price", "message_id": "first-1"},
                           headers=bearer)
     assert again.status == 200
     assert (await post_message(api, bearer, message_id="first-1", text="Find the price")).status == 200
-    other = await api.put("/v1/tasks/task-one", json={"message": "Find the price", "message_id": "first-2"},
+    other = await api.put("/v1/tasks/task-one", json={"browser": opened(api, "task-one"), "message": "Find the price", "message_id": "first-2"},
                           headers=bearer)
     assert other.status == 409 and "first-1" in (await other.json())["error"]
     assert pool.runs("task-one") == [2]
@@ -69,7 +82,7 @@ async def test_a_create_may_name_its_first_messages_id_and_that_message_again_is
 
 @pytest.mark.parametrize("message_id", ["short", 7, "has space"])
 async def test_a_bad_first_message_id_is_400(api, bearer, message_id, store):
-    response = await api.put("/v1/tasks/task-one", json={"message": "Find the price", "message_id": message_id},
+    response = await api.put("/v1/tasks/task-one", json={"browser": opened(api, "task-one"), "message": "Find the price", "message_id": message_id},
                              headers=bearer)
     assert response.status == 400 and "message id" in (await response.json())["error"]
     assert store.tasks() == []
@@ -174,9 +187,9 @@ async def test_the_same_message_id_with_other_text_is_409(api, bearer, device):
 async def test_the_first_answer_wins_and_the_second_is_told_who_answered(api, bearer, device, pool):
     await put(api, bearer)
     pool.started("task-one")
-    pool.ask("task-one", USER, "Sign in, please.")
+    pool.ask("task-one", "Sign in, please.", url=CONSOLE + browser_for("task-one"))
     waiting = await (await api.get("/v1/tasks/task-one", headers=device)).json()
-    assert waiting["state"] == "waiting" and waiting["waiting"]["for"] == "user"
+    assert waiting["state"] == "waiting" and waiting["waiting"]["for"] == "caller"
     question = waiting["waiting"]["seq"]
 
     first = await post_message(api, device, message_id="answer-one", text="Done, carry on", answers=question)
@@ -191,7 +204,7 @@ async def test_the_first_answer_wins_and_the_second_is_told_who_answered(api, be
 async def test_a_message_to_a_waiting_task_answers_it_without_naming_the_question(api, bearer, device, pool):
     await put(api, bearer)
     pool.started("task-one")
-    pool.ask("task-one", CALLER, "Which size?")
+    pool.ask("task-one", "Which size?")
     await post_message(api, bearer, text="Large")
     entry = [entry for entry in (await (await api.get("/v1/tasks/task-one", headers=device)).json())["entries"]
              if entry["kind"] == "message"][-1]
@@ -201,7 +214,7 @@ async def test_a_message_to_a_waiting_task_answers_it_without_naming_the_questio
 async def test_answering_the_wrong_question_is_409(api, bearer, device, pool):
     await put(api, bearer)
     pool.started("task-one")
-    pool.ask("task-one", USER, "Sign in.")
+    pool.ask("task-one", "Sign in.", url=CONSOLE + browser_for("task-one"))
     response = await post_message(api, device, answers=2)
     assert response.status == 409
 
@@ -306,7 +319,7 @@ async def test_stop_on_a_stopped_task_does_nothing(api, bearer, device, pool, st
 async def test_stop_withdraws_an_open_question(api, bearer, device, pool):
     await put(api, bearer)
     pool.started("task-one")
-    pool.ask("task-one", USER, "Sign in.")
+    pool.ask("task-one", "Sign in.", url=CONSOLE + browser_for("task-one"))
     task = await (await api.post("/v1/tasks/task-one/stop", headers=device)).json()
     assert task["state"] == "stopped" and task["result"]["outcome"] == "cancelled"
 
@@ -504,7 +517,7 @@ async def test_a_message_without_a_model_key_is_412_and_adds_no_entry(api, beare
 # A console device may start a task
 
 async def test_a_device_may_create_a_task_and_is_the_user(api, device, bearer, pool):
-    response = await api.put("/v1/tasks/task-one", json={"message": "Find the price"}, headers=device)
+    response = await api.put("/v1/tasks/task-one", json={"browser": opened(api, "task-one"), "message": "Find the price"}, headers=device)
     assert response.status == 201
     entries = (await (await api.get("/v1/tasks/task-one", headers=bearer)).json())["entries"]
     assert [(entry["kind"], entry["from"]) for entry in entries] == [("created", USER), ("message", USER)]
@@ -516,61 +529,92 @@ async def test_the_token_creates_tasks_as_the_caller(api, bearer):
     assert [entry["from"] for entry in entries] == [CALLER, CALLER]
 
 
-# A task in the caller's own tab of the main browser
+# A task in a bot's browser
 
-TAB = "4F1C0A2B9D8E7F6A5B4C3D2E1F0A9B8C"
-
-
-async def test_a_task_may_be_started_on_a_tab_of_the_main_browser(api, bearer, pool):
-    pool.tabs.add(TAB)
-    response = await api.put("/v1/tasks/task-one", json={"message": "Press and hold the button", "tab": TAB},
+async def test_a_task_works_in_the_browser_it_names(api, bearer, pool):
+    browser = pool.add_browser()
+    response = await api.put("/v1/tasks/task-one", json={"message": "Press and hold the button", "browser": browser},
                              headers=bearer)
     assert response.status == 201, await response.text()
-    assert (await response.json())["tab"] == TAB and pool.runs("task-one") == [2]
-    again = await api.put("/v1/tasks/task-one", json={"message": "Press and hold the button", "tab": TAB},
+    assert (await response.json())["browser"] == browser and pool.runs("task-one") == [2]
+    assert pool.view(browser)["helping"] == "task-one"
+    again = await api.put("/v1/tasks/task-one", json={"message": "Press and hold the button", "browser": browser},
                           headers=bearer)
     assert again.status == 200 and pool.runs("task-one") == [2]
 
 
-@pytest.mark.parametrize("tab", ["tab-one", "12345", 42, "../json/close/ABCDEF12"])
-async def test_a_tab_that_is_not_a_target_id_is_400(api, bearer, pool, tab):
-    response = await api.put("/v1/tasks/task-one", json={"message": "Tick the box", "tab": tab}, headers=bearer)
+async def test_a_new_task_without_a_browser_is_400_and_says_to_open_one(api, bearer, pool, store):
+    response = await api.put("/v1/tasks/task-one", json={"message": "Find the price"}, headers=bearer)
     assert response.status == 400
-    assert "a tab is its CDP target id" in (await response.json())["error"] and pool.runs("task-one") == []
+    body = await response.json()
+    assert "a task works in a browser of yours" in body["error"] and body["next"] == "stealthbox open"
+    assert store.tasks() == [] and pool.runs("task-one") == []
 
 
-async def test_a_tab_the_main_browser_does_not_have_open_is_404(api, bearer, pool, store):
-    response = await api.put("/v1/tasks/task-one", json={"message": "Tick the box", "tab": TAB}, headers=bearer)
+@pytest.mark.parametrize("browser", ["b_short", "4F1C0A2B9D8E7F6A5B4C3D2E1F0A9B8C", 42, "../json/close/ABCDEF12"])
+async def test_a_browser_that_is_not_a_browser_id_is_400(api, bearer, pool, browser):
+    response = await api.put("/v1/tasks/task-one", json={"message": "Tick the box", "browser": browser},
+                             headers=bearer)
+    assert response.status == 400
+    assert "a browser is its id" in (await response.json())["error"] and pool.runs("task-one") == []
+
+
+async def test_a_browser_that_is_not_open_is_404(api, bearer, pool, store):
+    browser = browser_for("gone")
+    response = await api.put("/v1/tasks/task-one", json={"message": "Tick the box", "browser": browser},
+                             headers=bearer)
     assert response.status == 404
     body = await response.json()
-    assert body["error"] == (f"the main browser has no tab {TAB} open: give the target id of the tab you are "
-                             f"driving, its `id` in the main browser's /json/list")
-    assert body["next"] is None and pool.runs("task-one") == [] and store.tasks() == []
+    assert body["error"] == f"no browser {browser} is open; open one with stealthbox open"
+    assert body["next"] == "stealthbox open" and pool.runs("task-one") == [] and store.tasks() == []
 
 
-async def test_a_second_task_on_a_tab_another_works_in_is_409_and_says_which(api, bearer, pool):
-    pool.tabs.add(TAB)
-    await api.put("/v1/tasks/task-one", json={"message": "Press and hold the button", "tab": TAB}, headers=bearer)
-    response = await api.put("/v1/tasks/task-two", json={"message": "Tick the box", "tab": TAB}, headers=bearer)
+async def test_a_message_to_a_task_whose_browser_closed_is_404_and_adds_nothing(api, bearer, pool, store):
+    await put(api, bearer)
+    pool.started("task-one")
+    pool.finish("task-one", "Done.")
+    pool.close_browser(browser_for("task-one"))
+    before = store.state("task-one").seq
+    response = await post_message(api, bearer, message_id="message-2", text="Again")
+    assert response.status == 404 and (await response.json())["next"] == "stealthbox open"
+    assert store.state("task-one").seq == before
+
+
+async def test_a_second_task_in_a_browser_another_works_in_is_409_and_says_which(api, bearer, pool):
+    browser = pool.add_browser()
+    await api.put("/v1/tasks/task-one", json={"message": "Press and hold the button", "browser": browser},
+                  headers=bearer)
+    response = await api.put("/v1/tasks/task-two", json={"message": "Tick the box", "browser": browser},
+                             headers=bearer)
     assert response.status == 409
     assert (await response.json())["error"] == (
-        f"task task-one is already working in tab {TAB}; wait for it to stop (stealthbox wait task-one) or stop it "
-        f"(stealthbox stop-task task-one)")
+        f"task task-one is already working in browser {browser}; wait for it to stop (stealthbox wait task-one) or "
+        f"stop it (stealthbox stop-task task-one)")
     assert pool.runs("task-two") == []
     pool.started("task-one")
     pool.finish("task-one", "Held it.")
-    assert (await api.put("/v1/tasks/task-two", json={"message": "Tick the box", "tab": TAB},
+    assert (await api.put("/v1/tasks/task-two", json={"message": "Tick the box", "browser": browser},
                           headers=bearer)).status == 201
 
 
-async def test_a_message_naming_another_tab_than_its_tasks_is_409(api, bearer, pool):
-    pool.tabs.add(TAB)
-    await api.put("/v1/tasks/task-one", json={"message": "Press and hold the button", "tab": TAB}, headers=bearer)
+async def test_a_message_naming_another_browser_than_its_tasks_is_409(api, bearer, pool):
+    browser, other = pool.add_browser(), pool.add_browser()
+    await api.put("/v1/tasks/task-one", json={"message": "Press and hold the button", "browser": browser},
+                  headers=bearer)
     pool.started("task-one")
     pool.finish("task-one", "Held it.")
     response = await api.post("/v1/tasks/task-one/messages", json={"id": "message-2", "text": "Again",
-                                                                    "tab": "0123456789ABCDEF"}, headers=bearer)
-    assert response.status == 409 and "works in tab" in (await response.json())["error"]
-    response = await api.post("/v1/tasks/task-one/messages", json={"id": "message-2", "text": "Again", "tab": TAB},
-                              headers=bearer)
+                                                                    "browser": other}, headers=bearer)
+    assert response.status == 409 and "works in browser" in (await response.json())["error"]
+    response = await api.post("/v1/tasks/task-one/messages", json={"id": "message-2", "text": "Again",
+                                                                    "browser": browser}, headers=bearer)
     assert response.status == 201 and pool.runs("task-one") == [2, 5]
+
+
+async def test_a_question_for_the_owner_links_to_the_console_at_the_tasks_browser(api, bearer, pool):
+    await put(api, bearer)
+    pool.started("task-one")
+    pool.ask("task-one", "Sign in, please.", url="http://old.example/console#" + browser_for("task-one"))
+    waiting = (await (await api.get("/v1/tasks/task-one", headers=bearer)).json())["waiting"]
+    assert waiting == {"for": "caller", "text": "Sign in, please.", "seq": 4,
+                       "url": f"{api.app[CONTEXT].share.base_url()}/console#{browser_for('task-one')}"}

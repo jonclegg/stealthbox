@@ -56,7 +56,7 @@ def listening() -> dict[int, set[str]]:
     return found
 
 
-def test_a_task_browser_runs_on_its_own_display_with_its_own_rfb_server(playwright, site, box_config):
+def test_a_session_browser_runs_on_its_own_display_with_its_own_rfb_server(playwright, site, box_config):
     opened = box_post(f"/sessions/{TASK}/open")
     try:
         number = int(opened["display"].lstrip(":"))
@@ -70,7 +70,7 @@ def test_a_task_browser_runs_on_its_own_display_with_its_own_rfb_server(playwrig
         page.goto(site)
         page.bring_to_front()
         box = page.locator("#target").bounding_box()
-        send_input(page, [{"type": "click", "x": box["x"] + 20, "y": box["y"] + 20}])
+        send_input(page, [{"type": "click", "x": box["x"] + 20, "y": box["y"] + 20}], browser=TASK)
         page.wait_for_function("recorded.some((event) => event.type === 'click' && event.trusted)")
         # The same machine as the main browser: the copy of its profile, its seed.
         status = box_get("/")["processes"]

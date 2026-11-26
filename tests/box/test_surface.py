@@ -1,4 +1,4 @@
-"""The product's Surface in the image: the screenshot is the task browser's own display cropped
+"""The product's Surface in the image: the screenshot is the session browser's own display cropped
 to the page and scaled to CSS pixels, input lands where it is aimed, and a window that was
 minimized or shrunk is brought back before either."""
 
@@ -9,7 +9,7 @@ import time
 from collections.abc import Iterator
 
 import pytest
-from box_support import BOX, in_page
+from box_support import BOX, TOKEN_FILE, in_page
 from PIL import Image, ImageChops, ImageStat
 
 from stealthbox.agent.page import cdp
@@ -29,13 +29,13 @@ MOST_DIFFERENCE = 12
 @pytest.fixture
 def surface(playwright, site, tmp_path) -> Iterator[ScreenSurface]:
     config = Config(data_dir=tmp_path)
-    box = Box(BOX, tmp_path / "api-token", config)
+    box = Box(BOX, TOKEN_FILE, config)     # opening a browser is the API's: the box's token
     opened = box.open(KEY, None)
     browser = playwright.chromium.connect_over_cdp(box.cdp_url(KEY))
     page = browser.contexts[0].pages[0]
     page.goto(site)
     page.bring_to_front()
-    surface = ScreenSurface(box, lambda: opened.display, page, config)
+    surface = ScreenSurface(box, KEY, opened.display, page, config)
     # A loaded page reaches the display a moment later (Chrome paints, then X shows it): the
     # first run in the image grabbed the screen before it, 2 times in 16.
     # Until then the display is one flat colour where the page has content, which the surface

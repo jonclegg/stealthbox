@@ -8,25 +8,26 @@ from patchright.sync_api import Error as PlaywrightError
 
 from stealthbox import data as data_module
 from stealthbox.agent.types import SurfaceError
-from stealthbox.box.browsers import TASK_KEY
+from stealthbox.box.browsers import SESSION_KEY
 from stealthbox.config import Config
 from stealthbox.data import Data
 from stealthbox.pool.box import BoxError
 from stealthbox.pool.browser import Services
 from stealthbox.smoke import Smoke
-from stealthbox.tasks.log import TASK_ID
+from stealthbox.tasks.log import BROWSER_ID
 
 
 class Pool:
     def __init__(self):
         self.borrowed: list[tuple[str, object]] = []
 
-    def borrow(self, key, chore) -> None:
+    def borrow(self, key, chore, unopened) -> None:
         self.borrowed.append((key, chore))
+        self.unopened = unopened
 
 
 class UnopenableBrowser:
-    def connect(self, site):
+    def connect(self):
         raise BoxError("the box did not answer POST /sessions/s_smoke-1/open: connection refused")
 
 
@@ -66,11 +67,7 @@ class BrowserThatDiesOnANewTab:
         self.failure = failure
         self.surface = self
 
-    def connect(self, site):
-        return self
-
-    @property
-    def context(self):
+    def connect(self):
         return self
 
     pages: list = []
@@ -130,9 +127,19 @@ def test_an_unknown_smoke_test_is_none(tmp_path):
     assert smoke(tmp_path)[0].get("nothing") is None
 
 
-def test_a_smoke_tests_browser_key_is_one_no_task_can_have_and_the_box_takes(tmp_path):
+def test_a_smoke_tests_browser_key_is_one_no_bots_browser_can_have_and_the_box_takes(tmp_path):
     runner, pool = smoke(tmp_path)
     runner.start(["shop.example"])
     key = pool.borrowed[0][0]
-    assert TASK_KEY.match(key), "the box opens it"
-    assert not TASK_ID.match(key.removeprefix("s_")), "no task's browser has this key"
+    assert SESSION_KEY.match(key), "the box opens it"
+    assert not BROWSER_ID.match(key), "no bot's browser has this key"
+
+
+def test_a_browser_that_never_opened_ends_the_smoke_test_with_each_site_saying_so(tmp_path):
+    """It stayed "running" for ever: the chore never ran in a browser that did not open."""
+    runner, pool = smoke(tmp_path)
+    smoke_id = runner.start(["shop.example", "news.example"])
+    pool.unopened("GeoIP resolution failed")
+    assert runner.get(smoke_id) == {"state": "done", "results": [
+        {"site": site, "reached": False, "screenshot": None,
+         "error": "the browser could not be opened: GeoIP resolution failed"} for site in ("shop.example", "news.example")]}

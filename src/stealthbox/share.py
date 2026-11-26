@@ -49,8 +49,9 @@ class Share:
         port = self.config.api_port if self.config.host_api_port is None else self.config.host_api_port
         return self.config.public_url or self.url or f"http://127.0.0.1:{port}"
 
-    def console_link(self, task_id: str) -> str:
-        return f"{self.base_url()}/console#{task_id}"
+    def console_link(self, browser: str) -> str:
+        """The console, open at a bot's browser."""
+        return f"{self.base_url()}/console#{browser}"
 
     async def start(self) -> str:
         """Start the tunnel, or return the one already running (or starting)."""

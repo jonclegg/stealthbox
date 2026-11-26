@@ -1,16 +1,19 @@
 """The box's control server for tests: a real aiohttp server with the box's routes, whose
 browsers are local headless Chromium processes (Patchright's), each with its own
-remote-debugging port. The pool connects to it exactly as it connects in the box:
-`POST /sessions/<key>/open`, then CDP through `/sessions/<key>/devtools/...`.
+remote-debugging port. The pool and the bots connect to it exactly as in the box:
+`POST /sessions/<key>/open`, then CDP through `/sessions/<key>/devtools/...`; the main
+browser's own CDP answers only with the API token.
 
     box = FakeBox(tmp_path, token_file)       # starts the main browser; ready once it answers
     box.url                                   # http://127.0.0.1:<port>
     box.restart()                             # the control server restarts; the browsers stay
     box.stop()
 
-What it does not do: displays, real input (`/input` is recorded and answers the cursor at
-0, 0) and resting. The screen it serves for a live view, on a unix socket as the box's are,
-is a stand-in that greets with RFB's version line and echoes what it is sent.
+What it does not do: displays, real input (`/input` checks the page is the named browser's,
+refuses one the owner holds, is recorded and answers the cursor at 0, 0) and resting. A
+browser's `idle_seconds` counts from the last command that wakes it (the box's own list) or
+input. The screen it serves for a live view, on a unix socket as the box's are, is a
+stand-in that greets with RFB's version line and echoes what it is sent.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ import aiohttp
 from aiohttp import web
 
 from stealthbox.box import cdp
-from stealthbox.box.browsers import PROFILE_COPY_SKIPS, TASK_KEY
+from stealthbox.box.browsers import PROFILE_COPY_SKIPS, SESSION_KEY
 from tests.support.fake_rfb import socket_folder
 
 CHROMIUM_START_SECONDS = 20.0
@@ -70,7 +73,9 @@ class FakeBrowser:
     screen: asyncio.base_events.Server | None = None
     rfb_socket: str | None = None
     connections: int = 0
-    unattended: asyncio.Task | None = None
+    opened: float = field(default_factory=time.time)
+    last_active: float = field(default_factory=time.monotonic)
+    held: bool = False
     awake: list[bool] = field(default_factory=list)
     commands: list[dict] = field(default_factory=list)   # every CDP command a client sent it, in order
 
@@ -81,21 +86,19 @@ class FakeBrowser:
 
 class FakeBox:
     def __init__(self, folder: Path, token_file: Path, task_browsers: int = 3, ready: bool = True,
-                 chromium_arguments: tuple[str, ...] = (), unattended_seconds: float = 0.0):
+                 chromium_arguments: tuple[str, ...] = ()):
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.token_file = Path(token_file)
         self.task_browsers = task_browsers
         self.chromium_arguments = chromium_arguments
-        self.unattended_seconds = unattended_seconds
         self.ready = ready                       # a test makes a box that is still starting
         self.browsers: dict[str, FakeBrowser] = {}
         self.egress_table: dict[str, str] = {}   # site -> egress; others are "direct"
         self.opened: list[tuple[str, dict]] = []  # (key, body) of each open
         self.closed: list[str] = []
         self.inputs: list[dict] = []
-        self.reports: list[dict] = []
-        self.most_open = 0                       # the most task browsers open at once
+        self.most_open = 0                       # the most session browsers open at once
         self.json_reads: dict[str, int] = {}     # GET /sessions/<key>/json/...: each connect and pool check
         self.screens = socket_folder()           # the screens' unix sockets
         self.port = free_port()
@@ -155,13 +158,11 @@ class FakeBox:
             app.router.add_get("/sessions/{key}/json/{endpoint:version|list}" + slash, self.task_json)
         app.router.add_get("/devtools/{path:.+}", self.main_devtools)
         app.router.add_post("/input", self.handle_input)
-        app.router.add_post("/awake", self.handle_awake)
         app.router.add_post("/sessions/{key}/open", self.handle_open)
         app.router.add_post("/sessions/{key}/close", self.handle_close)
         app.router.add_post("/sessions/{key}/awake", self.handle_awake)
+        app.router.add_post("/sessions/{key}/held", self.handle_held)
         app.router.add_get("/sessions/{key}/devtools/{path:.+}", self.task_devtools)
-        app.router.add_get("/egress", self.handle_egress)
-        app.router.add_post("/egress/report", self.handle_report)
         self.runner = web.AppRunner(app, shutdown_timeout=1)
         await self.runner.setup()
         site = web.TCPSite(self.runner, "127.0.0.1", self.port, reuse_address=True)
@@ -207,8 +208,6 @@ class FakeBox:
 
     async def _discard(self, key: str) -> None:
         browser = self.browsers.pop(key)
-        if browser.unattended is not None:
-            browser.unattended.cancel()
         if browser.running:
             # As the box does: Browser.close, so Chrome writes its profile, then the process.
             with contextlib.suppress(Exception):
@@ -233,10 +232,32 @@ class FakeBox:
 
     # Routes
 
+    def _has_token(self, request: web.Request) -> bool:
+        """As the box's own check: no token file yet (the API has not started) lets nothing in."""
+        if not self.token_file.exists():
+            return False
+        token = self.token_file.read_text().strip()
+        return hmac.compare_digest(request.headers.get("Authorization", ""), f"Bearer {token}")
+
+    def _refuse_without_token(self, request: web.Request) -> None:
+        if not self._has_token(request):
+            raise web.HTTPForbidden(text=json.dumps({"error": "the main browser is Stealthbox's own; open a browser of "
+                                                              "your own with stealthbox open"}),
+                                    content_type="application/json")
+
+    def _api_only(self, request: web.Request) -> None:
+        """As the box: listing, opening, closing and holding awake are the API's (the token)."""
+        if not self._has_token(request):
+            raise web.HTTPForbidden(text=json.dumps({"error": "this route takes the box's API token as a bearer "
+                                                              "token"}), content_type="application/json")
+
     async def status(self, request: web.Request) -> web.Response:
+        self._api_only(request)
         return web.json_response({"status": "ok", "processes": {
             key: {"port": browser.port, "display": browser.display, "rfb_socket": browser.rfb_socket,
-                  "connections": browser.connections, "egress": browser.egress} for key, browser in self.browsers.items() if browser.running}})
+                  "connections": browser.connections, "egress": browser.egress, "opened": browser.opened,
+                  "held": browser.held, "idle_seconds": round(time.monotonic() - browser.last_active)}
+            for key, browser in self.browsers.items() if browser.running}})
 
     async def handle_ready(self, request: web.Request) -> web.Response:
         main = self.browsers.get("main")
@@ -248,6 +269,7 @@ class FakeBox:
         return web.json_response(cdp.rewrite_socket_urls(data, f"ws://{request.host}/{prefix}devtools/"))
 
     async def main_json(self, request: web.Request) -> web.Response:
+        self._refuse_without_token(request)
         return await self._json(request, self._running("main"), "")
 
     async def task_json(self, request: web.Request) -> web.Response:
@@ -258,21 +280,18 @@ class FakeBox:
     async def _devtools(self, request: web.Request, browser: FakeBrowser) -> web.WebSocketResponse:
         client = web.WebSocketResponse(max_msg_size=0)
         await client.prepare(request)
-        if browser.unattended is not None:
-            browser.unattended.cancel()
-            browser.unattended = None
         browser.connections += 1
         try:
             await self._proxy(client, f"ws://127.0.0.1:{browser.port}/devtools/{request.match_info['path']}",
-                              browser.commands)
+                              browser)
         finally:
             browser.connections -= 1
-            if browser.key != "main" and not browser.connections and self.unattended_seconds:
-                browser.unattended = asyncio.get_running_loop().create_task(self._close_unattended(browser))
         return client
 
-    async def _proxy(self, client: web.WebSocketResponse, target_url: str, commands: list[dict]) -> None:
-        """The box's CDP proxy, keeping each command a client sends (its method and params)."""
+    async def _proxy(self, client: web.WebSocketResponse, target_url: str, browser: FakeBrowser) -> None:
+        """The box's CDP proxy, keeping each command a client sends (its method and params);
+        one that wakes the browser counts it used."""
+        commands = browser.commands
         async with aiohttp.ClientSession() as http:
             async with http.ws_connect(target_url, max_msg_size=0) as chrome:
 
@@ -282,6 +301,8 @@ class FakeBox:
                             return
                         command = json.loads(message.data)
                         commands.append({"method": command.get("method"), "params": command.get("params", {})})
+                        if cdp.WAKING_METHOD.search(message.data, 0, cdp.WAKING_METHOD_SPAN):
+                            browser.last_active = time.monotonic()
                         await chrome.send_str(message.data)
 
                 async def chrome_to_client() -> None:
@@ -295,20 +316,17 @@ class FakeBox:
                     task.cancel()
         await client.close()
 
-    async def _close_unattended(self, browser: FakeBrowser) -> None:
-        await asyncio.sleep(self.unattended_seconds)
-        if self.browsers.get(browser.key) is browser and not browser.connections:
-            await self._discard(browser.key)
-
     async def main_devtools(self, request: web.Request) -> web.StreamResponse:
+        self._refuse_without_token(request)
         return await self._devtools(request, self._running("main"))
 
     async def task_devtools(self, request: web.Request) -> web.StreamResponse:
         return await self._devtools(request, self._running(request.match_info["key"]))
 
     async def handle_open(self, request: web.Request) -> web.Response:
+        self._api_only(request)
         key = request.match_info["key"]
-        if not TASK_KEY.match(key):
+        if not SESSION_KEY.match(key):
             return web.json_response({"error": "Invalid session key"}, status=400)
         body = await request.json() if request.can_read_body else {}
         self.opened.append((key, body))
@@ -322,15 +340,17 @@ class FakeBox:
             if browser is not None:
                 await self._discard(key)
             if len(self.open_keys()) >= self.task_browsers:
-                return web.json_response({"error": "the most task browsers are open"}, status=503)
+                return web.json_response({"error": "the most session browsers are open"}, status=503)
             profile = self.folder / "sessions" / key
             await asyncio.to_thread(copy_live_profile, self.browsers["main"].profile, profile)
             browser = await self._launch(key, profile, egress)
             self.most_open = max(self.most_open, len(self.open_keys()))
         return web.json_response({"session": key, "display": browser.display, "rfb_socket": browser.rfb_socket,
-                                  "egress": browser.egress, "exit_ip": "192.0.2.1", "timezone": "UTC"})
+                                  "egress": browser.egress, "exit_ip": "192.0.2.1", "timezone": "UTC",
+                                  "opened": browser.opened})
 
     async def handle_close(self, request: web.Request) -> web.Response:
+        self._api_only(request)
         key = request.match_info["key"]
         if key not in self.browsers:
             return web.json_response({"session": key, "terminated": False})
@@ -338,30 +358,34 @@ class FakeBox:
         return web.json_response({"session": key, "terminated": True})
 
     async def handle_awake(self, request: web.Request) -> web.Response:
+        self._api_only(request)
         awake = (await request.json())["awake"]
-        self._running(request.match_info.get("key", "main")).awake.append(awake)
+        self._running(request.match_info["key"]).awake.append(awake)
         return web.json_response({"awake": awake})
+
+    async def handle_held(self, request: web.Request) -> web.Response:
+        if not self._has_token(request):
+            return web.json_response({"error": "this route takes the box's API token as a bearer token"}, status=403)
+        held = (await request.json())["held"]
+        self._running(request.match_info["key"]).held = held
+        return web.json_response({"held": held})
 
     async def handle_input(self, request: web.Request) -> web.Response:
         body = await request.json()
+        key = body.get("browser")
+        if not isinstance(key, str):
+            return web.json_response({"error": "browser is required"}, status=400)
+        browser = self._running(key)
+        pages = await cdp.fetch_json(browser.port, "list")
+        if not any(page["id"] == body.get("target") and page["type"] == "page" for page in pages):
+            return web.json_response({"error": f"browser {key} has no page {body.get('target')}"}, status=404)
+        if browser.held:
+            return web.json_response({"error": f"the owner has this browser in the console; wait until GET "
+                                               f"/v1/browsers/{key} says held false"}, status=409)
+        browser.last_active = time.monotonic()
         self.inputs.append(body)
         return web.json_response({"ok": True, "origin": [0, 0], "zoom": 1.0, "actions": len(body["actions"]),
                                   "cursor": [0, 0]})
-
-    async def handle_egress(self, request: web.Request) -> web.Response:
-        site = request.query["site"]
-        egress = self.egress_table.get(site, "direct")
-        return web.json_response({"site": site, "egress": egress, "reason": f"the test's table puts it on {egress}"})
-
-    async def handle_report(self, request: web.Request) -> web.Response:
-        token = self.token_file.read_text().strip()
-        if not hmac.compare_digest(request.headers.get("Authorization", ""), f"Bearer {token}"):
-            return web.json_response({"error": "the egress report takes the box's API token"}, status=401)
-        report = await request.json()
-        self.reports.append(report)
-        return web.json_response({"verdict": {"outcome": "loaded"}, "site": report["site"],
-                                  "egress": report["egress"], "reason": "test", "moved": False, "verify": None,
-                                  "drop_cookies": [], "cookies_dropped": None})
 
 
 def copy_live_profile(source: Path, destination: Path) -> None:

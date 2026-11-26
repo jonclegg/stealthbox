@@ -8,7 +8,7 @@ import statistics
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from box_support import in_page, main_status, send_input
+from box_support import bots_status, in_page, send_input
 
 from stealthbox.box.input import KEY_HOLD_SECONDS, run_script
 
@@ -73,7 +73,7 @@ def test_input_cut_short_lets_go_of_what_it_pressed(page):
     pressed = [(0.0, ["mousedown", "1"]), (0.0, ["keydown", "--", "Shift_L"]), (5.0, []), (0.0, ["mouseup", "1"])]
     # In a thread of its own: Patchright's sync API holds this thread's event loop.
     with ThreadPoolExecutor(1) as thread, pytest.raises(RuntimeError, match="stopped"):
-        thread.submit(asyncio.run, run_script(pressed, main_status()["display"], seconds=0.5)).result()
+        thread.submit(asyncio.run, run_script(pressed, bots_status()["display"], seconds=0.5)).result()
     page.wait_for_function("recorded.some((event) => event.type === 'keyup')")
     assert [event["type"] for event in recorded(page, "mousedown") + recorded(page, "mouseup")] == [
         "mousedown", "mouseup"]
@@ -132,4 +132,4 @@ def test_no_actions_answers_where_the_pointer_is(page):
 
 def test_input_to_a_resting_browser_wakes_it_first(page):
     send_input(page, [{"type": "move", "x": 10, "y": 10}])
-    assert main_status()["resting"] is False
+    assert bots_status()["resting"] is False

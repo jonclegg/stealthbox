@@ -25,14 +25,13 @@ def test_defaults():
 def test_every_setting_is_read():
     config = read(STEALTHBOX_PERSONA="macos", STEALTHBOX_DISPLAY_SIZE="2880x1800", STEALTHBOX_FINGERPRINT_SEED="my-seed_01",
                   STEALTHBOX_PROXY="user:pass@proxy.example:8080", STEALTHBOX_TASK_BROWSERS="2",
-                  STEALTHBOX_REST_SECONDS="0", STEALTHBOX_UNATTENDED_SECONDS="60", STEALTHBOX_GEOIP_TIMEOUT_SECONDS="5",
+                  STEALTHBOX_REST_SECONDS="0", STEALTHBOX_GEOIP_TIMEOUT_SECONDS="5",
                   STEALTHBOX_UDP_ANSWER="1", STEALTHBOX_TCP_FINGERPRINT="windows", STEALTHBOX_EGRESS_TABLE="/shared/t.json",
                   STEALTHBOX_CACHE_DIR="/c", STEALTHBOX_API_PORT="8500", TZ="Europe/Berlin")
     assert config.persona == "macos" and config.display == (2880, 1800) and config.fingerprint_seed == "my-seed_01"
     # A proxy without a scheme is an HTTP proxy.
     assert config.proxy == "http://user:pass@proxy.example:8080"
-    assert (config.task_browsers, config.rest_seconds, config.unattended_seconds, config.geoip_timeout_seconds) == (
-        2, 0.0, 60.0, 5.0)
+    assert (config.task_browsers, config.rest_seconds, config.geoip_timeout_seconds) == (2, 0.0, 5.0)
     assert config.udp_answer and config.tcp_fingerprint == "windows"
     assert config.egress_table_path == Path("/shared/t.json") and config.cache_dir == Path("/c")
     assert config.api_port == 8500 and config.container_timezone == "Europe/Berlin"

@@ -2,8 +2,7 @@
 real API and still get every kind of task:
 
     finish            done, with an answer and a file
-    ask user          a question for the owner with a link to this console
-    ask user nolink   ... with no link
+    ask user          a question the owner must act on, with a link to the console at the task's browser
     ask caller        a question for the caller
     fail <why>        failed with that why
     cancel            cancelled
@@ -16,7 +15,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from stealthbox.tasks.log import CALLER, CANCELLED, FAILED, USER
+from stealthbox.tasks.log import CANCELLED, FAILED
 from stealthbox.tasks.store import TaskStore
 from tests.support.fake_pool import FakePool
 
@@ -46,10 +45,10 @@ class ScriptedRuns:
         if text.startswith("finish"):
             self.pool.finish(task_id, "The answer is 42.", files=["report.txt"])
         elif text.startswith("ask user"):
-            url = None if text == "ask user nolink" else self.console_link(task_id)
-            self.pool.ask(task_id, USER, "Please sign in to the shop.", url=url)
+            self.pool.ask(task_id, "Please sign in to the shop.",
+                          url=self.console_link(self.store.state(task_id).browser))
         elif text.startswith("ask caller"):
-            self.pool.ask(task_id, CALLER, "Which size do you want?")
+            self.pool.ask(task_id, "Which size do you want?")
         elif text.startswith("fail "):
             self.pool.finish(task_id, "It did not work.", outcome=FAILED, why=text.split()[1])
         elif text.startswith("cancel"):

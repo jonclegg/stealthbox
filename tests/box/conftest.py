@@ -5,7 +5,8 @@
     docker exec stealthbox2 python3 -m pytest -p no:cacheprovider -m box /tmp/box-tests
 
 Each drives the real browsers through the control server on 127.0.0.1:9222, as the API
-and outside CDP clients do, and serves its own pages from a local port.
+and bots do (a browser of a bot's own, under `box_support.BOTS`), and serves its own pages
+from a local port.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from box_support import BOX, EVENTS_PAGE, box_get
+from box_support import BOTS, BOX, EVENTS_PAGE, box_get, box_post
 from patchright.sync_api import Browser, Page, sync_playwright
 
 from stealthbox.config import BoxConfig
@@ -70,16 +71,19 @@ def playwright():
         yield driver
 
 
-@pytest.fixture
-def main_browser(playwright) -> Iterator[Browser]:
-    browser = playwright.chromium.connect_over_cdp(BOX)
+@pytest.fixture(scope="session")
+def bots_browser(playwright) -> Iterator[Browser]:
+    """A browser of a bot's own, opened as `stealthbox open` opens one, closed at the end."""
+    box_post(f"/sessions/{BOTS}/open")
+    browser = playwright.chromium.connect_over_cdp(f"{BOX}/sessions/{BOTS}")
     yield browser
     browser.close()
+    box_post(f"/sessions/{BOTS}/close")
 
 
 @pytest.fixture
-def page(main_browser, site) -> Iterator[Page]:
-    context = main_browser.contexts[0]
+def page(bots_browser, site) -> Iterator[Page]:
+    context = bots_browser.contexts[0]
     page = context.new_page()
     page.goto(site)
     page.bring_to_front()

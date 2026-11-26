@@ -69,21 +69,22 @@ class Run:
 
 class Stack:
     def __init__(self, folder: Path, sites: Sites, tls_sites: Sites, task_browsers: int = 3,
-                 idle_seconds: float = 1800.0, step_seconds: float = 0.2, box_ready: bool = True,
-                 unattended_seconds: float = 0.0, watchdog_seconds: float = 120.0, connect_seconds: float = 20.0):
+                 browser_idle_seconds: float = 1800.0, step_seconds: float = 0.2, box_ready: bool = True,
+                 watchdog_seconds: float = 120.0, connect_seconds: float = 20.0):
         self.folder = folder
         self.config = Config(data_dir=folder / "data", password_scrypt_n=2 ** 10)
         self.data = Data(self.config.data_dir)
         write_private(self.data.model_key, b"sk-or-v1-test\n")
         ConsolePassword(self.data, self.config, time.time).set(CONSOLE_PASSWORD)
         self.box = FakeBox(folder / "box", self.data.api_token, task_browsers=task_browsers, ready=box_ready,
-                           chromium_arguments=("--ignore-certificate-errors", tls_sites.host_rules()),
-                           unattended_seconds=unattended_seconds)
+                           chromium_arguments=("--ignore-certificate-errors", tls_sites.host_rules()))
         self.port = free_port()
         self.environment = {
             **os.environ, "STEALTHBOX_DATA": str(self.data.root), "STEALTHBOX_API_HOST": "127.0.0.1",
             "STEALTHBOX_API_PORT": str(self.port), "STEALTHBOX_BOX_URL": self.box.url,
-            "STEALTHBOX_TASK_BROWSERS": str(task_browsers), "STEALTHBOX_IDLE_SECONDS": str(idle_seconds),
+            "STEALTHBOX_HOST_CDP_PORT": str(self.box.port),
+            "STEALTHBOX_TASK_BROWSERS": str(task_browsers),
+            "STEALTHBOX_BROWSER_IDLE_SECONDS": str(browser_idle_seconds),
             "STEALTHBOX_STUCK_STEPS": "100", "STEALTHBOX_ALLOW_LOCAL_SITES": "1", "STACK_SITES": sites.base,
             "STACK_STEP_SECONDS": str(step_seconds), "STACK_CHECK_SECONDS": "0.5",
             "STACK_WATCHDOG_SECONDS": str(watchdog_seconds), "STACK_CONNECT_SECONDS": str(connect_seconds),
@@ -192,6 +193,17 @@ class Stack:
 
     def started(self, task_id: str) -> bool:
         return any(entry["kind"] == "started" for entry in self.task(task_id)["entries"])
+
+    def open(self, *arguments: str) -> dict:
+        """A browser of the bot's own, opened as a bot opens one (`stealthbox open`)."""
+        result = self.client("open", *arguments)
+        assert result.code == 0, result.out + result.err + self.logs()[-3000:]
+        return result.json["browser"]
+
+    def browser(self, browser_id: str) -> dict:
+        status, browser = self.http("GET", f"/v1/browsers/{browser_id}")
+        assert status == 200, browser
+        return browser
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

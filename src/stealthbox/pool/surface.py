@@ -1,5 +1,6 @@
-"""The product's Surface: what the agent sees is the task browser's X display, and what it
-touches is real X11 input through the box.
+"""The product's Surface: what the agent sees is the browser's X display, and what it
+touches is real X11 input through the box. And the console's preview of a browser, grabbed
+from its display too.
 
 The screenshot is taken from the display, not with CDP: input is real X11 events, so the
 model has to see what they land on. A CDP screenshot leaves out browser UI drawn over the
@@ -14,7 +15,6 @@ from __future__ import annotations
 import base64
 import io
 import random
-from collections.abc import Callable
 from typing import Protocol
 
 import mss
@@ -75,10 +75,27 @@ def flat(image: Image.Image, most_stddev: float) -> bool:
     return max(ImageStat.Stat(image).stddev) <= most_stddev
 
 
+def display_shot(display: str, most_width: int) -> bytes:
+    """The whole X display now, as a JPEG at most `most_width` wide. Grabbed from the display,
+    not with CDP, so a resting browser is not woken: it shows its last frame."""
+    try:
+        with mss.MSS(display=display) as screen:
+            raw = screen.grab(screen.monitors[0])
+    except mss.exception.ScreenShotError as error:
+        raise SurfaceError(f"the display {display} could not be read: {error}") from error
+    image = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+    if image.width > most_width:
+        image = image.resize((most_width, round(image.height * most_width / image.width)), Image.LANCZOS)
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=JPEG_QUALITY)
+    return out.getvalue()
+
+
 class ScreenSurface:
-    def __init__(self, box: Box, display: Callable[[], str], page: Page, config: Config):
+    def __init__(self, box: Box, key: str, display: str, page: Page, config: Config):
         self.box = box
-        self.display = display                # the browser's display now: an egress switch moves it
+        self.key = key                        # the browser's, as the box names it
+        self.display = display
         self.page = page
         self.config = config
 
@@ -102,7 +119,7 @@ class ScreenSurface:
         except GeometryError as error:
             raise SurfaceError(str(error)) from error
         try:
-            with mss.MSS(display=self.display()) as screen:
+            with mss.MSS(display=self.display) as screen:
                 raw = screen.grab(region)
         except mss.exception.ScreenShotError as error:  # the region is off the X screen; the loop retries
             raise SurfaceError(f"the display could not be read at {region}: {error}") from error
@@ -117,7 +134,7 @@ class ScreenSurface:
         """A grab of one flat colour where Chrome's own render of the page is not flat is not
         the page: the window is not drawing on the display (SwiftShader's Vulkan swapchain
         left it a light grey, and the model was handed six of those as the page, 22.11.2026),
-        or has not drawn yet (a task browser's first new tab). A page that is one colour, such
+        or has not drawn yet (a new browser's first tab). A page that is one colour, such
         as a white page of invisible controls, renders flat too and is let through: asking
         whether the page laid out elements refused those (22.11.2026). Chrome renders the
         page itself for this, not through the window, so it shows what the window should."""
@@ -138,7 +155,7 @@ class ScreenSurface:
         except PlaywrightError as error:
             raise SurfaceError(f"the tab could not be reached: {str(error).splitlines()[0][:200]}") from error
         try:
-            x, y = self.box.input(target, actions)
+            x, y = self.box.input(self.key, target, actions)
         except BoxError as error:
             raise SurfaceError(f"input was not delivered: {error}") from error
         return Cursor(x, y)
@@ -174,7 +191,7 @@ class ScreenSurface:
 
 
 def screen_surfaces(box: Box, config: Config):
-    """The product's surface factory: a ScreenSurface on the task browser's display."""
-    def make(display: Callable[[], str], page: Page) -> ScreenSurface:
-        return ScreenSurface(box, display, page, config)
+    """The product's surface factory: a ScreenSurface on the browser's display."""
+    def make(key: str, display: str, page: Page) -> ScreenSurface:
+        return ScreenSurface(box, key, display, page, config)
     return make

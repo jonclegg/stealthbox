@@ -154,7 +154,7 @@ def test_a_proxy_in_the_environment_is_not_used(run, api, monkeypatch):
 
 # usage -------------------------------------------------------------------------------------------------
 
-USAGE = ['stealthbox chat "<message>" [--task <id>] [--message-id <id>] [--tab <target id>] [--wait <seconds>] [--json]']
+USAGE = ['stealthbox chat "<message>" [--browser <id>] [--task <id>] [--message-id <id>] [--wait <seconds>] [--json]']
 
 
 def test_usage_error_in_json_mode(run_process, api):
@@ -176,7 +176,7 @@ def test_usage_error_in_text_mode(run_process, api):
 
 @pytest.mark.parametrize("arguments", [
     [], ["frobnicate"], ["chat", ""], ["chat", "hi", "--wait", "-5"], ["chat", "hi", "--wait", "soon"],
-    ["chat", "hi", "--bogus"], ["wait"], ["task"], ["stop-task"], ["close", "a", "b"], ["smoke"], ["smoke", "a.com", "--run", "x"], ["status", "extra"], ["help", "nothing"],
+    ["chat", "hi", "--bogus"], ["wait"], ["task"], ["stop-task"], ["close", "a", "b"], ["close-task"], ["open", "x"], ["smoke"], ["smoke", "a.com", "--run", "x"], ["status", "extra"], ["help", "nothing"],
     ["key", "--wait", "5"],
 ])
 def test_wrong_usage_exits_2_and_says_so_as_json(run, api, arguments):
@@ -187,8 +187,8 @@ def test_wrong_usage_exits_2_and_says_so_as_json(run, api, arguments):
     assert api.requests == []
 
 
-def test_abbreviated_flags_are_not_guessed(run, api):
-    assert run("chat", "hi", "--wai", "5", "--json").code == 2
+def test_abbreviated_flags_are_not_guessed(chat, run, api):
+    assert chat("hi", "--wai", "5", "--json").code == 2
 
 
 def test_a_bug_in_the_client_is_still_one_answer(run, api, monkeypatch):
