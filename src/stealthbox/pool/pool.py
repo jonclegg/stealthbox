@@ -248,16 +248,16 @@ class TaskPool:
         with self.lock:
             browser = self.browsers.get(state.browser)
             gone = browser is None or browser.closing
-            if not gone:
-                browser.put(RunMessage(task_id, message))
-                held = state.browser in self.held
+            held = state.browser in self.held
         if gone:
             if self.store.started(task_id, message, None):
                 self.store.result(task_id, message, FAILED, BROWSER, BROWSER_CLOSED.format(browser=state.browser),
                                   [], 0.0, None)
             return
-        if held:
+        if held and not state.paused:
+            # Before the run is queued, so it starts held.
             self.store.pause(task_id)
+        browser.put(RunMessage(task_id, message))
 
     def stop(self, task_id: str) -> None:
         """The task store has ended the messages no run started; the run in progress ends here,
