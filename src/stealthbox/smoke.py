@@ -51,13 +51,22 @@ class Smoke:
         sites = list(sites) or botcheck.smoke_sites()
         with self.lock:
             self.runs[smoke_id] = {"state": "running", "results": []}
-        self.pool.borrow(smoke_key(smoke_id), lambda browser: self._visit_all(smoke_id, sites, browser))
+        self.pool.borrow(smoke_key(smoke_id), lambda browser: self._visit_all(smoke_id, sites, browser),
+                         lambda why: self._unopened(smoke_id, sites, why))
         return smoke_id
 
     def get(self, smoke_id: str) -> dict | None:
         with self.lock:
             run = self.runs.get(smoke_id)
             return None if run is None else {"state": run["state"], "results": list(run["results"])}
+
+    def _unopened(self, smoke_id: str, sites: list[str], why: str) -> None:
+        """Its browser did not open: every site's result says so, and the test is done."""
+        with self.lock:
+            self.runs[smoke_id]["results"] = [
+                {"site": site, "reached": False, "screenshot": None,
+                 "error": f"the browser could not be opened: {why}"} for site in sites]
+            self.runs[smoke_id]["state"] = "done"
 
     def _visit_all(self, smoke_id: str, sites: list[str], browser: BoxBrowser) -> None:
         """The chore, on the browser's worker: whatever goes wrong at a site is that site's

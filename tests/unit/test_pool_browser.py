@@ -20,9 +20,11 @@ from stealthbox.config import Config
 from stealthbox.data import Data
 from stealthbox.pool import browser as browser_module
 from stealthbox.pool.box import BoxError
-from stealthbox.pool.browser import CLOSE, BoxBrowser, PageUnreachable, Release, Services, report, site_in_message
+from stealthbox.pool.browser import (
+    CLOSE, BoxBrowser, Chore, Open, PageUnreachable, Release, RunMessage, Services, report, site_in_message,
+)
 from stealthbox.tasks.log import (
-    BROWSER, CALLER, COST_CAP, ERROR, INTERRUPTED, MODEL, REPORTED, STEP_CAP, STUCK, USER,
+    BROWSER, BROWSER_CLOSED, CALLER, COST_CAP, ERROR, INTERRUPTED, MODEL, REPORTED, STEP_CAP, STUCK, USER,
 )
 from stealthbox.tasks.store import TaskStore
 
@@ -452,6 +454,54 @@ def test_a_release_lets_go_only_of_the_connection_its_own_task_kept(browser, sto
     monkeypatch.setattr(browser_module, "sync_playwright", lambda: type("Driver", (), {"start": lambda self: None})())
     browser._work()
     assert dropped == [True] and browser.kept_for is None
+
+
+def worked_until_it_ends(browser, monkeypatch) -> None:
+    """The worker's loop, on this thread, with no driver and no box to close."""
+    monkeypatch.setattr(browser, "_shut", lambda: None)
+    monkeypatch.setattr(browser_module, "sync_playwright", lambda: type("Driver", (), {"start": lambda self: None})())
+    browser._work()
+
+
+def test_a_run_queued_in_a_closing_browser_ends_failed_and_is_never_worked(browser, store, monkeypatch):
+    plays(monkeypatch, browser)
+    store.create("task-one", "Press and hold the button", CALLER, browser=BOTS)
+    store.create("task-two", "Tick the box", CALLER, browser="b_" + "Zz9" * 7 + "Q")
+    browser.closing = True
+    browser.put(RunMessage("task-one", 2))
+    browser.put(CLOSE)
+    browser.put(RunMessage("task-two", 2))      # landed after the close: ended all the same
+    worked_until_it_ends(browser, monkeypatch)
+    assert browser.jobs == []
+    for task_id in ("task-one", "task-two"):
+        result = store.state(task_id).result
+        assert (result.outcome, result.why, result.text) == (FAILED, BROWSER, BROWSER_CLOSED.format(browser=BOTS))
+
+
+def test_a_browser_that_does_not_open_ends_what_waits_on_it(browser, store, monkeypatch):
+    """A queued chore (the smoke test) is told, and a queued run ends failed: nothing waits for ever."""
+    plays(monkeypatch, browser)
+    told = []
+
+    def fails(item):
+        browser.failure = "GeoIP resolution failed"
+    monkeypatch.setattr(browser, "_open", fails)
+    store.create("task-one", "Tick the box", CALLER, browser=BOTS)
+    browser.put(Open(None))
+    browser.put(Chore(lambda made: pytest.fail("the chore ran"), told.append))
+    browser.put(RunMessage("task-one", 2))
+    worked_until_it_ends(browser, monkeypatch)
+    assert told == ["GeoIP resolution failed"] and store.state("task-one").result.why == BROWSER
+
+
+def test_runs_cut_off_by_a_clean_stop_are_left_for_the_restart(browser, store, monkeypatch):
+    plays(monkeypatch, browser)
+    store.create("task-one", "Tick the box", CALLER, browser=BOTS)
+    browser.shutting_down = browser.closing = True
+    browser.put(CLOSE)
+    browser.put(RunMessage("task-one", 2))
+    worked_until_it_ends(browser, monkeypatch)
+    assert store.state("task-one").queued == (2,), "the next start ends it as interrupted"
 
 
 def test_the_front_page_is_found_from_one_listing_without_asking_each_page(tmp_path, store, monkeypatch):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from stealthbox.client.result import ClientError
+from stealthbox.tasks.log import BROWSER_CLOSED, NO_PAGE
 
 LOCAL_LINK_PREFIX = "http://127.0.0.1"
 
@@ -42,6 +43,16 @@ LEAVE_THE_BROWSER = ("Do not drive your browser {browser} until the task stops, 
                      "agent is working in its front page.")
 BROWSER_HANDED_BACK = ("Your browser {browser} is yours again: carry on in it from where task.result.text says its "
                        "page was left.")
+# The task's browser is gone, and a task stays in the browser it started in.
+BROWSER_GONE = ("Your browser {browser} is gone, and a task stays in the browser it started in: open a browser with "
+                "`stealthbox open` and start a new task in it with `stealthbox chat --browser <id> --task "
+                "<new-task-id> --message-id <new-message-id> \"<message>\"`.")
+NO_PAGE_OPEN = ("Your browser {browser} has no page open: open one in it and bring it to the front, then send the "
+                "message again with {send}.")
+# A task from before browsers per bot names none, and takes no message.
+OLD_TASK = ("Task {id} is from before browsers per bot and cannot go on: close it with `stealthbox close-task {id}`, "
+            "open a browser with `stealthbox open`, and start a new task in it with `stealthbox chat --browser <id> "
+            "--task <new-task-id> --message-id <new-message-id> \"<message>\"`.")
 BROWSER_MAYBE_GONE = ("Stealthbox has stopped working in your browser {browser}; task.result.text says whether its "
                       "page is still open.")
 
@@ -55,6 +66,8 @@ def send(identifier: str, what: str = "message") -> str:
 def task_next(task: dict) -> str:
     """One instruction for the task as it stands, after what to do with the caller's browser."""
     state = task["state"]
+    if task["browser"] is None and state != "working":
+        return OLD_TASK.format(id=task["id"])
     if state == "working":
         return in_browser(task, LEAVE_THE_BROWSER) + working(task)
     if state == "waiting":
@@ -64,8 +77,18 @@ def task_next(task: dict) -> str:
         if result is None:
             return stopped(task)
         broken = result["outcome"] == "failed" and result["why"] == "browser"
+        if broken and browser_gone(result):
+            return BROWSER_GONE.format(browser=task["browser"])
+        if broken and NO_PAGE in result["text"]:
+            return NO_PAGE_OPEN.format(browser=task["browser"], send=send(task["id"]))
         return in_browser(task, BROWSER_MAYBE_GONE if broken else BROWSER_HANDED_BACK) + stopped(task)
     raise ClientError(f"the Stealthbox API sent a task state this client does not know: {state}")
+
+
+def browser_gone(result: dict) -> bool:
+    """Whether a failed run says its browser had closed: no retry in that browser can mend it."""
+    before, after = BROWSER_CLOSED.split("{browser}")
+    return result["text"].startswith(before) and after in result["text"]
 
 
 def in_browser(task: dict, sentence: str) -> str:

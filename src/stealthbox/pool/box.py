@@ -78,15 +78,15 @@ class Box:
         """Open a session browser, or find it running: a new one on `egress`, else on the egress
         `site` needs, else on the box's default. A running one on another egress is refused (409)."""
         body = {"egress": egress} if egress else {"site": site} if site else {}
-        answer = self._request("POST", f"/sessions/{key}/open", body, self.open_seconds)
+        answer = self._request("POST", f"/sessions/{key}/open", body, self.open_seconds, authorised=True)
         return Opened(display=answer["display"], rfb_socket=answer["rfb_socket"], egress=answer["egress"],
                       opened=answer["opened"])
 
     def close(self, key: str) -> bool:
-        return self._request("POST", f"/sessions/{key}/close", {}, self.open_seconds)["terminated"]
+        return self._request("POST", f"/sessions/{key}/close", {}, self.open_seconds, authorised=True)["terminated"]
 
     def awake(self, key: str, awake: bool) -> None:
-        self._request("POST", f"/sessions/{key}/awake", {"awake": awake}, self.call_seconds)
+        self._request("POST", f"/sessions/{key}/awake", {"awake": awake}, self.call_seconds, authorised=True)
 
     def held(self, key: str, held: bool) -> None:
         """The owner has the browser in the console (or has handed it back): the box refuses
@@ -94,10 +94,12 @@ class Box:
         self._request("POST", f"/sessions/{key}/held", {"held": held}, self.call_seconds, authorised=True)
 
     def sessions(self) -> dict[str, dict]:
-        """The session browsers the box has running: each key's `egress`, `opened` (wall clock)
-        and `idle_seconds` (since a command that wakes it or input last used it)."""
-        processes = self._request("GET", "/", None, self.call_seconds)["processes"]
-        return {key: {"egress": browser["egress"], "opened": browser["opened"], "idle_seconds": browser["idle_seconds"]}
+        """The session browsers the box has running: each key's `egress`, `opened` (wall clock),
+        `idle_seconds` (since a command that wakes it or input last used it) and `held` (the
+        owner has it in the console)."""
+        processes = self._request("GET", "/", None, self.call_seconds, authorised=True)["processes"]
+        return {key: {"egress": browser["egress"], "opened": browser["opened"], "idle_seconds": browser["idle_seconds"],
+                      "held": browser["held"]}
                 for key, browser in processes.items() if key != "main"}
 
     def pages(self, key: str) -> list[dict]:

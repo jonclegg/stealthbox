@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import urllib.request
+from pathlib import Path
 
 from patchright.sync_api import Page
 
@@ -12,6 +13,8 @@ BOX = os.environ.get("STEALTHBOX_BOX_URL", "http://127.0.0.1:9222")
 API = os.environ.get("STEALTHBOX_API_URL", "http://127.0.0.1:8423")
 # The browser these tests drive, as a bot drives its own: a session browser under a bot's id.
 BOTS = "b_" + "boxtest" * 3 + "x"
+# The box's API token, in the data folder: listing, opening and closing browsers are the API's.
+TOKEN_FILE = Path(os.environ.get("STEALTHBOX_DATA", "/data")) / "api-token"
 
 # The page input lands on: it records every event with its time and whether it is trusted.
 EVENTS_PAGE = """<!doctype html><html><head><title>events</title><style>
@@ -32,14 +35,20 @@ EVENTS_PAGE = """<!doctype html><html><head><title>events</title><style>
 </script></body></html>"""
 
 
+def authorisation() -> dict[str, str]:
+    return {"Authorization": f"Bearer {TOKEN_FILE.read_text().strip()}"}
+
+
 def box_get(path: str, base: str = BOX) -> dict:
-    with urllib.request.urlopen(f"{base}{path}", timeout=30) as answer:
+    request = urllib.request.Request(f"{base}{path}", headers=authorisation() if path == "/" else {})
+    with urllib.request.urlopen(request, timeout=30) as answer:
         return json.loads(answer.read())
 
 
 def box_post(path: str, body: dict | None = None) -> dict:
     request = urllib.request.Request(f"{BOX}{path}", data=json.dumps(body or {}).encode(), method="POST",
-                                     headers={"Content-Type": "application/json"})
+                                     headers={"Content-Type": "application/json",
+                                              **(authorisation() if path.startswith("/sessions/") else {})})
     with urllib.request.urlopen(request, timeout=120) as answer:
         return json.loads(answer.read())
 

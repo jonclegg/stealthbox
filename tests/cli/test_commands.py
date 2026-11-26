@@ -121,11 +121,12 @@ def test_open_gives_the_browsers_id_and_how_to_drive_it(run, api):
     assert api.posted("/v1/browsers")[-1] == {}
 
 
-def test_open_when_all_are_in_use_fails_and_says_to_look_at_them(run, api):
+def test_open_when_all_are_in_use_fails_and_says_to_close_one_of_your_own(run, api):
     api.pool.full = "all 3 browsers are in use"
     result = run("open", "--json")
     assert result.code == 1
-    assert result.json == {"ok": False, "error": "all 3 browsers are in use", "next": "stealthbox browsers"}
+    assert result.json == {"ok": False, "error": "all 3 browsers are in use",
+                           "next": "stealthbox close <your browser's id>"}
 
 
 def test_browsers_lists_the_open_ones(run, api):

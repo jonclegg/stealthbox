@@ -225,9 +225,9 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 | `POST /v1/tasks/{id}/pause`, `/resume` | device | the user takes over; the agent holds after its current step, and looks again when handed back |
 | `POST /v1/tasks/{id}/close` | device | |
 | `GET /v1/changes?after=<n>&wait=25` | device | a counter that moves whenever any task changes, and when a browser opens, closes, is taken over or handed back, or its front page's address changes (read at each pool check) |
-| `POST /v1/browsers` | token | `{"site": "example.com"}` (optional; it picks the way out): open a browser for a bot. `201` the browser with `cdp` and `input`, its addresses on the caller's computer; `503` when `task_browsers` are open or memory is short (next `stealthbox browsers`); `502` when the box could not open it |
+| `POST /v1/browsers` | token | `{"site": "example.com"}` (optional; it picks the way out): open a browser for a bot. `201` the browser with `cdp` and `input`, its addresses on the caller's computer; `503` when `task_browsers` are open or memory is short (the bot closes a browser it opened itself or waits; next `stealthbox close <your browser's id>`); `502` when the box could not open it |
 | `GET /v1/browsers`, `GET /v1/browsers/{id}` | device | the open bots' browsers, newest first; one |
-| `POST /v1/browsers/{id}/close` | token | close it, its cookies copied back first: `{"closed": true}` |
+| `POST /v1/browsers/{id}/close` | token | close it, its cookies copied back first, and runs queued in it end failed: `{"closed": true}` once it has closed; `504` while it is still closing |
 | `POST /v1/browsers/{id}/take`, `/give` | device | the owner takes it over in the console (the box refuses outside input, a help run in it holds) or hands it back; the browser |
 | `GET /v1/browsers/{id}/shot` | device | `image/jpeg`: its screen now, from its X display (a resting browser is not woken), at most 640 px wide |
 | `GET /viewer/{id}` (WebSocket) | device | a browser's live screen (RFB over WebSocket) |
@@ -480,8 +480,10 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
   stopped (BoxConfig).
 - `POST /sessions/{key}/open`, `/close`, `/awake`, `/held` (the API token): a session
   browser (a bot's, `b_...`, or the smoke test's, `s_smoke.<id>`) on its own display; the box
-  closes none by itself. `GET /` names each one's `opened`, `held` and `idle_seconds` (since a
-  command that wakes it, or input, last used it). The open answer names the display's RFB
+  closes none by itself. `GET /` (the API token too) names each one's `opened`, `held` and
+  `idle_seconds` (since a command that wakes it, or input, last used it): a bot reaches its own
+  browser by its id, never the list. `GET /ready`, a session browser's CDP and `POST /input`
+  take no token. The open answer names the display's RFB
   server as `rfb_socket`, a unix socket in a folder only
   root may enter (`/run/stealthbox/screens`): it has no password, so it listens on no TCP
   port a page in the box could reach. The API, root in the same box, bridges the console's
@@ -513,8 +515,9 @@ The console never asks anyone anything: a step only the owner can do reaches the
 their bot, with a link to the console at that browser (`/console#<browser id>`).
 
 It reads `GET /v1/changes` with waits, and `GET /v1/browsers` when the counter moves;
-Settings reads `GET /v1/status` and `GET /v1/devices` when it opens. There is no other
-channel and nothing polls faster than its wait. A link it shows always opens from where
+Settings reads `GET /v1/status` and `GET /v1/devices` when it opens. The previews are
+fetched every 10 s, only while the browsers' screen is shown. There is no other channel,
+and nothing else polls faster than its wait. A link it shows always opens from where
 the person is: when the console is reached through a share, links use the share's address.
 
 ## The client

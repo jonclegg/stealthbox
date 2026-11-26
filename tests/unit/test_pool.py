@@ -13,9 +13,9 @@ from stealthbox.config import Config
 from stealthbox.data import Data
 from stealthbox.pool.box import BoxError, Opened
 from stealthbox.pool.browser import AWAKE, CLOSE, Chore, Open, Release, RunMessage
-from stealthbox.pool.pool import BROWSER_CLOSED, TaskPool, cgroup_memory
+from stealthbox.pool.pool import TaskPool, cgroup_memory
 from stealthbox.pool.types import NoSuchBrowser, PoolFull
-from stealthbox.tasks.log import BROWSER, BROWSER_ID, CALLER, DONE, FAILED
+from stealthbox.tasks.log import BROWSER, BROWSER_CLOSED, BROWSER_ID, CALLER, DONE, FAILED
 from stealthbox.tasks.store import TaskStore
 
 
@@ -40,8 +40,8 @@ class LockProbe:
 class FakeBrowser:
     """Opens the moment it is asked (or fails, when the world says so)."""
 
-    def __init__(self, key, owner, probe, fails: str | None):
-        self.key, self.owner, self.probe, self.fails = key, owner, probe, fails
+    def __init__(self, key, owner, probe, fails: str | None, slow: bool = False):
+        self.key, self.owner, self.probe, self.fails, self.slow = key, owner, probe, fails, slow
         self.closing = False
         self.shutting_down = False
         self.working = False
@@ -68,7 +68,7 @@ class FakeBrowser:
 
     def put(self, item) -> None:
         self.items.append(item)
-        if isinstance(item, Open):
+        if isinstance(item, Open) and not self.slow:
             if self.fails is None:
                 self.box_browser = Opened(display=":100", rfb_socket="/run/stealthbox/screens/100",
                                           egress=item.egress or "direct", opened=1_700_000_000.0)
@@ -142,18 +142,19 @@ class World:
         self.box = FakeBox(self.probe)
         self.made: list[FakeBrowser] = []
         self.fails: str | None = None
+        self.slow = False                           # the box takes longer than browser_open_seconds
         self.pool = TaskPool(self.config, self.store, self.box, self.make, memory)
         self.probe.pool = self.pool
 
     def make(self, key, owner):
-        browser = FakeBrowser(key, owner, self.probe, self.fails)
+        browser = FakeBrowser(key, owner, self.probe, self.fails, self.slow)
         self.made.append(browser)
         return browser
 
     def open(self) -> FakeBrowser:
         """A bot's browser, open; the box counts it unused for a second."""
         key = self.pool.open(None)["id"]
-        self.box.running[key] = {"egress": "direct", "opened": 1_700_000_000.0, "idle_seconds": 1}
+        self.box.running[key] = {"egress": "direct", "opened": 1_700_000_000.0, "idle_seconds": 1, "held": False}
         return self.pool.browsers[key]
 
     def task(self, task_id: str, browser: FakeBrowser, state: str = "working") -> None:
@@ -195,8 +196,10 @@ def test_a_bot_gets_a_browser_of_its_own_named_by_a_random_id(world):
 def test_at_the_cap_a_bot_is_told_no_and_nothing_waits(world):
     world.open()
     world.open()
-    with pytest.raises(PoolFull, match="all 2 browsers are in use"):
+    with pytest.raises(PoolFull) as full:
         world.pool.open(None)
+    assert str(full.value) == ("all 2 browsers are in use: close a browser you opened yourself (stealthbox close "
+                               "<your browser's id>) or wait; there is no queue"), "never another bot's"
     assert len(world.made) == 2 and world.pool.status()["waiting"] == 0
 
 
@@ -209,11 +212,27 @@ def test_no_new_browser_opens_above_the_no_new_browser_mark(tmp_path):
     assert world.pool.open(None)["id"] in world.pool.browsers
 
 
-def test_a_browser_that_does_not_open_frees_its_place_at_once_and_says_why(world):
+def test_a_browser_that_does_not_open_frees_its_place_once_its_worker_closed_it_and_says_why(world):
+    """Its worker closes it in the box as it ends; only then is the place free (a KeyError
+    freeing it twice was a 500 to the bot)."""
     world.fails = "the box refused POST /sessions/b_x/open (502): GeoIP"
     with pytest.raises(BoxError, match="the browser could not be opened: the box refused"):
         world.pool.open(None)
-    assert world.pool.browsers == {} and world.made[0].closing
+    [browser] = world.made
+    assert browser.closing and browser.items[-1] == CLOSE
+    browser.finish_closing()
+    assert world.pool.browsers == {}
+
+
+def test_a_browser_the_box_is_still_starting_keeps_its_place_until_it_is_closed_there(tmp_path):
+    world = World(tmp_path, browser_open_seconds=0.05)
+    world.slow = True
+    with pytest.raises(BoxError, match="the box took too long"):
+        world.pool.open(None)
+    [browser] = world.made
+    assert browser.closing and browser.key in world.pool.browsers, "the box may still be starting it"
+    browser.finish_closing()
+    assert world.pool.browsers == {}
 
 
 def test_a_browser_that_is_not_open_is_no_such_browser(world):
@@ -281,6 +300,16 @@ def test_taking_over_holds_the_browser_in_the_box_and_pauses_its_help_run_until_
     assert world.store.changes > changes + 1
 
 
+def test_taking_over_a_browser_whose_run_has_ended_or_asks_is_no_failure(world):
+    """The run can end between the check and the pause: the hold stands, and the owner is
+    not told 409."""
+    browser = world.open()
+    world.task("task-one", browser, state="waiting")
+    world.pool.take(browser.key)
+    assert world.pool.view(browser.key)["held"] and not world.store.state("task-one").paused
+    world.pool.give(browser.key)
+
+
 def test_a_run_started_in_a_browser_the_owner_holds_starts_paused(world):
     browser = world.open()
     world.pool.take(browser.key)
@@ -311,6 +340,20 @@ def test_an_unused_browser_closes_after_browser_idle_seconds(world):
     world.unused_for(browser, 600)
     world.pool.tick()
     assert browser.closing and browser.items[-1] == CLOSE
+
+
+def test_a_browser_whose_help_run_waits_on_a_question_does_not_idle_close_or_close_for_memory(tmp_path):
+    memory = Memory(0.1)
+    world = World(tmp_path, memory=memory)
+    asking = world.open()
+    world.task("task-one", asking, state="waiting")
+    world.unused_for(asking, 10_000)
+    memory.use = 0.9
+    world.pool.tick()
+    assert not asking.closing, "the owner may be signing in, or the bot answering"
+    world.store.close("task-one", CALLER)
+    world.pool.tick()
+    assert asking.closing
 
 
 def test_a_watched_held_or_working_browser_does_not_idle_close(world):
@@ -397,7 +440,7 @@ def test_the_list_is_newest_first(world):
 
 def test_a_borrowed_browser_does_its_chore_then_closes(world):
     done = []
-    world.pool.borrow("s_smoke.1", lambda browser: done.append(browser.key))
+    world.pool.borrow("s_smoke.1", lambda browser: done.append(browser.key), lambda why: None)
     browser = world.pool.browsers["s_smoke.1"]
     assert browser.items[0] == Open(None)
     chore = browser.items[1]
@@ -409,7 +452,7 @@ def test_a_borrowed_browser_does_its_chore_then_closes(world):
 
 def test_a_borrowed_browser_waits_for_a_place(world):
     one, _ = world.open(), world.open()
-    world.pool.borrow("s_smoke.1", lambda browser: None)
+    world.pool.borrow("s_smoke.1", lambda browser: None, lambda why: None)
     assert "s_smoke.1" not in world.pool.browsers and world.pool.status()["waiting"] == 1
     world.pool.close_browser(one.key)
     one.finish_closing()
@@ -417,13 +460,18 @@ def test_a_borrowed_browser_waits_for_a_place(world):
 
 
 def test_at_the_start_the_bots_browsers_the_box_runs_are_taken_up_and_the_rest_closed(world):
-    bots = "b_" + "Abc123" * 3 + "Zz99"
-    world.box.running = {bots: {"egress": "proxy", "opened": 1_699_000_000.0, "idle_seconds": 30},
-                         "s_smoke.0a1b": {"egress": "direct", "opened": 1_699_000_000.0, "idle_seconds": 3},
-                         "s_task-one": {"egress": "direct", "opened": 1_699_000_000.0, "idle_seconds": 3}}
+    bots, held = "b_" + "Abc123" * 3 + "Zz99", "b_" + "Held12" * 3 + "Zz99"
+    world.box.running = {bots: {"egress": "proxy", "opened": 1_699_000_000.0, "idle_seconds": 30, "held": False},
+                         held: {"egress": "direct", "opened": 1_699_000_000.0, "idle_seconds": 3, "held": True},
+                         "s_smoke.0a1b": {"egress": "direct", "opened": 1_699_000_000.0, "idle_seconds": 3,
+                                          "held": False},
+                         "s_task-one": {"egress": "direct", "opened": 1_699_000_000.0, "idle_seconds": 3,
+                                        "held": False}}
     world.pool.take_up()
-    assert set(world.pool.browsers) == {bots} and world.pool.browsers[bots].items == [Open(None, "proxy")]
+    assert set(world.pool.browsers) == {bots, held} and world.pool.browsers[bots].items == [Open(None, "proxy")]
     assert world.box.closed == ["s_smoke.0a1b", "s_task-one"]
+    # The owner's hold outlives the API's restart: still held, still spared.
+    assert world.pool.view(held)["held"] and not world.pool.view(bots)["held"]
 
 
 def test_status_reports_the_box_the_browsers_and_the_waiting(tmp_path):

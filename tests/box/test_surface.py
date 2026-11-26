@@ -9,7 +9,7 @@ import time
 from collections.abc import Iterator
 
 import pytest
-from box_support import BOX, in_page
+from box_support import BOX, TOKEN_FILE, in_page
 from PIL import Image, ImageChops, ImageStat
 
 from stealthbox.agent.page import cdp
@@ -29,7 +29,7 @@ MOST_DIFFERENCE = 12
 @pytest.fixture
 def surface(playwright, site, tmp_path) -> Iterator[ScreenSurface]:
     config = Config(data_dir=tmp_path)
-    box = Box(BOX, tmp_path / "api-token", config)
+    box = Box(BOX, TOKEN_FILE, config)     # opening a browser is the API's: the box's token
     opened = box.open(KEY, None)
     browser = playwright.chromium.connect_over_cdp(box.cdp_url(KEY))
     page = browser.contexts[0].pages[0]

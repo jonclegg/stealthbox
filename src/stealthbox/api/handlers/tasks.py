@@ -40,7 +40,7 @@ def task_view(context: Context, task_id: str, state: State, steps: int, entries:
     (the share's while the console is shared), whatever address there was when it was asked."""
     task = {**view(task_id, state, steps, entries), "files_folder": context.files_folder(task_id)}
     waiting = task["waiting"]
-    if waiting is not None and waiting["url"] is not None:
+    if waiting is not None and waiting["url"] is not None and state.browser is not None:
         task["waiting"] = {**waiting, "url": context.share.console_link(state.browser)}
     return task
 

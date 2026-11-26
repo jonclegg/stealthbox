@@ -42,7 +42,7 @@ from stealthbox.config import Config
 from stealthbox.data import Data
 from stealthbox.pool.box import Box, BoxError, Opened
 from stealthbox.pool.surface import TabSurface
-from stealthbox.tasks.log import BROWSER, BROWSER_ID, CALLER, ERROR
+from stealthbox.tasks.log import BROWSER, BROWSER_CLOSED, BROWSER_ID, CALLER, ERROR, NO_PAGE
 from stealthbox.tasks.store import TaskStore
 
 logger = logging.getLogger("stealthbox.pool")
@@ -91,9 +91,11 @@ class Release:
 
 @dataclass(frozen=True)
 class Chore:
-    """Work on the worker's thread with the browser itself (the smoke test). It must not raise."""
+    """Work on the worker's thread with the browser itself (the smoke test). It must not raise.
+    `unopened` is called instead, with why, when the browser could not be opened."""
 
     work: Callable[[BoxBrowser], None]
+    unopened: Callable[[str], None]
 
 
 AWAKE = "awake"                  # tell the box again whether to hold the browser awake
@@ -249,11 +251,16 @@ class BoxBrowser:
                     self._idle_round()
                     continue
                 if item == CLOSE:
+                    self._drain()
                     return
                 if isinstance(item, Open):
                     self._open(item)
                     if self.failure is not None:
+                        self._drain()
                         return
+                    continue
+                if isinstance(item, RunMessage) and self.closing:
+                    self._end_unrun(item)
                     continue
                 if item == AWAKE:
                     self._keep_awake()
@@ -271,6 +278,29 @@ class BoxBrowser:
                     self._keep_awake()
         finally:
             self._shut()
+
+    def _drain(self) -> None:
+        """The browser closes, or never opened: what is still queued is ended, never left
+        unanswered. A run gets a failed result saying the browser is gone; a chore is told."""
+        while True:
+            try:
+                item = self.queue.get_nowait()
+            except queue.Empty:
+                return
+            if isinstance(item, RunMessage):
+                self._end_unrun(item)
+            elif isinstance(item, Chore):
+                item.unopened(self.failure or "the browser closed before it began")
+
+    def _end_unrun(self, item: RunMessage) -> None:
+        """A run its browser closed before: failed, saying so. Not when Stealthbox is stopping:
+        the next start ends it as interrupted, as any run cut off by a restart."""
+        if self.shutting_down:
+            return
+        store = self.services.store
+        if store.started(item.task_id, item.message, None):
+            store.result(item.task_id, item.message, FAILED, BROWSER, BROWSER_CLOSED.format(browser=self.key), [],
+                         0.0, None)
 
     def _do(self, item: object) -> None:
         if isinstance(item, RunMessage):
@@ -378,7 +408,7 @@ class BoxBrowser:
         others only if that is not it (a page mid-navigation)."""
         listed = self.services.box.pages(self.key)
         if not listed:
-            raise PageUnreachable("it has no page open")
+            raise PageUnreachable(NO_PAGE)
         front = listed[0]
         pages = [page for page in context.pages if not page.is_closed()]
         for page in sorted(pages, key=lambda page: page.url != front["url"]):

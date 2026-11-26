@@ -9,6 +9,7 @@ import pytest
 from aiohttp.test_utils import TestServer
 
 from stealthbox.api.app import create_app
+from stealthbox.pool.box import BoxError
 from stealthbox.tasks.log import BROWSER_ID, CALLER
 from tests.support.fake_pool import jpeg
 
@@ -45,10 +46,23 @@ async def test_a_body_is_optional_and_a_site_must_be_one(api, bearer, pool):
 
 
 async def test_when_none_may_open_it_is_503_and_says_what_to_run(api, bearer, pool):
-    pool.full = "all 3 browsers are in use"
+    pool.full = "all 3 browsers are in use: close a browser you opened yourself"
     response = await api.post("/v1/browsers", headers=bearer)
     assert response.status == 503
-    assert await response.json() == {"error": "all 3 browsers are in use", "next": "stealthbox browsers"}
+    assert await response.json() == {"error": "all 3 browsers are in use: close a browser you opened yourself",
+                                     "next": "stealthbox close <your browser's id>"}
+
+
+async def test_a_browser_still_closing_after_the_wait_is_not_said_closed(api, bearer, pool, monkeypatch):
+    browser = pool.add_browser()
+
+    def still_closing(key):
+        raise BoxError(f"browser {key} is still closing; ask again in a moment")
+    monkeypatch.setattr(pool, "close_browser", still_closing)
+    response = await api.post(f"/v1/browsers/{browser}/close", headers=bearer)
+    assert response.status == 504
+    assert await response.json() == {"error": f"browser {browser} is still closing; ask again in a moment",
+                                     "next": f"stealthbox close {browser}"}
 
 
 async def test_the_list_is_newest_first_and_one_reads_alone(api, device, pool):

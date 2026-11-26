@@ -20,12 +20,14 @@ CDP_INPUT = {"mouse", "keyboard", "touchscreen", "fill", "press", "press_sequent
 
 
 def test_the_example_searches_a_front_page_with_real_input_through_the_box(tmp_path, tls_sites):
+    (tmp_path / "api-token").write_text("the-api-token\n")
     box = FakeBox(tmp_path / "box", tmp_path / "api-token",
                   chromium_arguments=("--ignore-certificate-errors", tls_sites.host_rules()))
     try:
         # As `stealthbox open` leaves it: a browser of the bot's own, in the box.
         browser = "b_" + "Ex4mple" * 3 + "1"
-        request = urllib.request.Request(f"{box.url}/sessions/{browser}/open", method="POST")
+        request = urllib.request.Request(f"{box.url}/sessions/{browser}/open", method="POST",
+                                         headers={"Authorization": "Bearer the-api-token"})
         urllib.request.urlopen(request, timeout=60).close()
         finished = subprocess.run([sys.executable, str(EXAMPLE), browser, "shop.test", "blue kettle", "--box", box.url],
                                   capture_output=True, text=True, timeout=120)

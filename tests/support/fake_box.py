@@ -245,7 +245,14 @@ class FakeBox:
                                                               "your own with stealthbox open"}),
                                     content_type="application/json")
 
+    def _api_only(self, request: web.Request) -> None:
+        """As the box: listing, opening, closing and holding awake are the API's (the token)."""
+        if not self._has_token(request):
+            raise web.HTTPForbidden(text=json.dumps({"error": "this route takes the box's API token as a bearer "
+                                                              "token"}), content_type="application/json")
+
     async def status(self, request: web.Request) -> web.Response:
+        self._api_only(request)
         return web.json_response({"status": "ok", "processes": {
             key: {"port": browser.port, "display": browser.display, "rfb_socket": browser.rfb_socket,
                   "connections": browser.connections, "egress": browser.egress, "opened": browser.opened,
@@ -317,6 +324,7 @@ class FakeBox:
         return await self._devtools(request, self._running(request.match_info["key"]))
 
     async def handle_open(self, request: web.Request) -> web.Response:
+        self._api_only(request)
         key = request.match_info["key"]
         if not SESSION_KEY.match(key):
             return web.json_response({"error": "Invalid session key"}, status=400)
@@ -342,6 +350,7 @@ class FakeBox:
                                   "opened": browser.opened})
 
     async def handle_close(self, request: web.Request) -> web.Response:
+        self._api_only(request)
         key = request.match_info["key"]
         if key not in self.browsers:
             return web.json_response({"session": key, "terminated": False})
@@ -349,6 +358,7 @@ class FakeBox:
         return web.json_response({"session": key, "terminated": True})
 
     async def handle_awake(self, request: web.Request) -> web.Response:
+        self._api_only(request)
         awake = (await request.json())["awake"]
         self._running(request.match_info["key"]).awake.append(awake)
         return web.json_response({"awake": awake})

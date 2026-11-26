@@ -37,7 +37,7 @@ async def open_browser(request: web.Request) -> web.Response:
     try:
         view = await asyncio.get_running_loop().run_in_executor(context.opens, context.pool.open, site)
     except PoolFull as error:
-        raise ApiError(503, str(error), "stealthbox browsers") from None
+        raise ApiError(503, str(error), "stealthbox close <your browser's id>") from None
     except BoxError as error:
         raise ApiError(502, str(error), "stealthbox status") from None
     return reply(with_addresses(context, view), 201)
@@ -55,7 +55,11 @@ async def get_browser(request: web.Request) -> web.Response:
 
 async def close_browser(request: web.Request) -> web.Response:
     context = context_of(request)
-    await asyncio.to_thread(context.pool.close_browser, browser_id(request))
+    key = browser_id(request)
+    try:
+        await asyncio.to_thread(context.pool.close_browser, key)
+    except BoxError as error:
+        raise ApiError(504, str(error), f"stealthbox close {key}") from None
     return reply({"closed": True})
 
 

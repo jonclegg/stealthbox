@@ -20,6 +20,12 @@ TASK_ID = re.compile(r"\A[A-Za-z0-9_-]{6,64}\Z")
 # A bot's browser (stealthbox open): b_ and 22 letters and digits.
 BROWSER_ID = re.compile(r"\Ab_[A-Za-z0-9]{22}\Z")
 STEPS_FILE = "steps.jsonl"
+# A help run's failure that no retry in the same browser mends: its browser is gone (the
+# client's `next` says to open another and start a new task, the task's browser being fixed).
+BROWSER_CLOSED = ("Your browser {browser} closed before this could start (its bot closed it, it sat unused, or "
+                  "Stealthbox restarted). Open a browser with stealthbox open and start a new task in it.")
+# A help run's failure in a browser that is open but shows no page.
+NO_PAGE = "it has no page open"
 
 CALLER, USER, STEALTHBOX, SYSTEM = "caller", "user", "stealthbox", "system"
 

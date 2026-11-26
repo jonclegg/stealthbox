@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from stealthbox.client import commands
-from stealthbox.tasks.log import USER
+from stealthbox.tasks.log import BROWSER_CLOSED, USER, TaskLog
 from tests.support.fake_pool import browser_for
 
 TASK_ID = "00000000-0000-4000-8000-000000000001"
@@ -395,3 +395,49 @@ def test_chat_naming_another_browser_than_the_tasks_is_refused_not_ignored(chat,
     result = chat("--browser", other, "--task", "help-one", "work", "--wait", "0", "--json")
     assert result.code == 1
     assert result.json["error"] == f"task help-one works in browser {BROWSER}, not in {other}"
+
+
+# When the task's browser is gone
+
+def test_a_run_whose_browser_closed_says_to_open_another_and_start_a_new_task(run, api):
+    """Sending it again could never work: a task stays in the browser it started in."""
+    api.seed("gonetask", ("message", "caller", {"id": "m1", "text": "finish"}),
+             ("started", "stealthbox", {"message": 2}),
+             ("result", "stealthbox", {"message": 2, "outcome": "failed", "why": "browser", "files": [],
+                                       "cost_usd": 0, "text": BROWSER_CLOSED.format(browser=BROWSER)}))
+    body = run("task", "gonetask", "--json").json
+    assert body["next"] == (
+        f"Your browser {BROWSER} is gone, and a task stays in the browser it started in: open a browser with "
+        f"`stealthbox open` and start a new task in it with `stealthbox chat --browser <id> --task <new-task-id> "
+        f"--message-id <new-message-id> \"<message>\"`.")
+
+
+def test_a_run_in_a_browser_with_no_page_says_to_open_one_and_send_again(run, api):
+    api.seed("nopage", ("message", "caller", {"id": "m1", "text": "finish"}),
+             ("started", "stealthbox", {"message": 2}),
+             ("result", "stealthbox", {"message": 2, "outcome": "failed", "why": "browser", "files": [],
+                                       "cost_usd": 0,
+                                       "text": "Stealthbox could not work in your browser: it has no page open. "
+                                               "Nothing was done."}))
+    assert run("task", "nopage", "--json").json["next"] == (
+        f"Your browser {BROWSER} has no page open: open one in it and bring it to the front, then send the message "
+        f"again with `stealthbox chat --task nopage --message-id <new-message-id> \"<message>\"`.")
+
+
+def test_a_task_from_before_browsers_per_bot_waiting_for_the_owner_says_it_cannot_go_on(run, api):
+    """Its log names no browser and its question is for the user: read, never a crash."""
+    log = TaskLog(api.data.task("oldtask") / "log.jsonl")
+    log.append("created", "caller", 1_700_000_000.0)
+    log.append("message", "caller", 1_700_000_001.0, id="oldtask", text="Buy it", answers=None)
+    log.append("started", "stealthbox", 1_700_000_002.0, message=2, site=None)
+    log.append("question", "stealthbox", 1_700_000_003.0, message=2, **{"for": "user"}, text="Sign in.",
+               url="http://127.0.0.1:8423/console#oldtask", cost_usd=0.0, site=None, remembered=[])
+    api.store.logs["oldtask"], api.store.steps["oldtask"] = log, 0
+    result = run("task", "oldtask", "--json")
+    assert result.code == 0, result.out
+    assert result.json["task"]["waiting"]["url"] == "http://127.0.0.1:8423/console#oldtask", "never #None"
+    assert result.json["next"] == (
+        "Task oldtask is from before browsers per bot and cannot go on: close it with `stealthbox close-task "
+        "oldtask`, open a browser with `stealthbox open`, and start a new task in it with `stealthbox chat "
+        "--browser <id> --task <new-task-id> --message-id <new-message-id> \"<message>\"`.")
+    assert "Question for the owner:" in run("task", "oldtask").out

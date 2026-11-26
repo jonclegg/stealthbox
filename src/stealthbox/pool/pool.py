@@ -46,18 +46,17 @@ from stealthbox.pool.box import Box, BoxError, Opened
 from stealthbox.pool.browser import AWAKE, CLOSE, Chore, Open, Owner, Release, RunMessage
 from stealthbox.pool.surface import display_shot
 from stealthbox.pool.types import NoSuchBrowser, PoolFull
-from stealthbox.tasks.log import BROWSER, BROWSER_ID, FAILED, WORKING
-from stealthbox.tasks.store import TaskStore
+from stealthbox.tasks.log import BROWSER, BROWSER_CLOSED, BROWSER_ID, FAILED
+from stealthbox.tasks.store import Refused, TaskStore
 
 logger = logging.getLogger("stealthbox.pool")
 
 CGROUP = Path("/sys/fs/cgroup")
 ID_CHARACTERS = string.ascii_letters + string.digits
 ID_LENGTH = 22
+# What a bot told no does: never another bot's browser, which it cannot tell from its own.
+CLOSE_YOURS = "close a browser you opened yourself (stealthbox close <your browser's id>) or wait; there is no queue"
 SHOT_WIDTH = 640
-BROWSER_CLOSED = ("Your browser {browser} closed before this could start (its bot closed it, it sat unused, or "
-                  "Stealthbox restarted). Open a browser with stealthbox open and start a new task in it.")
-
 
 class PoolBrowser(Protocol):
     """A browser as the pool holds it (browser.BoxBrowser)."""
@@ -150,18 +149,21 @@ class TaskPool:
         use = self._memory_use()
         with self.lock:
             if len(self.browsers) >= self.config.task_browsers:
-                raise PoolFull(f"all {self.config.task_browsers} browsers are in use")
+                raise PoolFull(f"all {self.config.task_browsers} browsers are in use: {CLOSE_YOURS}")
             if use is not None and use > self.config.memory_no_new_browser:
-                raise PoolFull(f"memory is short ({use:.0%} of the limit is in use)")
+                raise PoolFull(f"memory is short ({use:.0%} of the limit is in use): {CLOSE_YOURS}")
             key = new_browser_id()
             browser = self._add(key)
             browser.put(Open(site))
         browser.settled.wait(self.config.browser_open_seconds)
         if browser.box_browser is None:
             with self.lock:
-                # Its place is free at once: a bot that tries again must not find it taken.
                 self._close(browser, "it did not open")
-                del self.browsers[key]
+            if browser.failure is not None:
+                # Its worker closes it in the box and frees its place as it ends, at once: a bot
+                # that tries again must not find the place taken. One the box is still starting
+                # keeps its place until its worker has closed it there.
+                browser.thread.join(self.config.box_call_seconds)
             raise BoxError(f"the browser could not be opened: {browser.failure or 'the box took too long'}")
         logger.info("Opened browser %s (%d of %d)", key, len(self.browsers), self.config.task_browsers)
         self.store.note_change()
@@ -190,13 +192,16 @@ class TaskPool:
         return sorted(views, key=lambda view: -view["opened"])
 
     def close_browser(self, key: str) -> None:
-        """Close a bot's browser, its cookies copied back first; a help run in it is stopped.
-        Waits for it to close. NoSuchBrowser unless it is open."""
+        """Close a bot's browser, its cookies copied back first; a help run in it is stopped and
+        runs queued in it end failed. Waits for it to close: BoxError when it is still closing
+        after browser_open_seconds. NoSuchBrowser unless it is open."""
         with self.lock:
             browser = self._open_browser(key)
             self._close(browser, "its bot closed it")
         browser.stop_run()
         browser.thread.join(self.config.browser_open_seconds)
+        if browser.thread.is_alive():
+            raise BoxError(f"browser {key} is still closing; ask again in a moment")
 
     def take(self, key: str) -> None:
         """The owner takes the browser over in the console: the box refuses outside input, and
@@ -246,18 +251,20 @@ class TaskPool:
         the run at once, failed, saying so; one the owner holds starts it held."""
         state = self.store.state(task_id)
         with self.lock:
+            held = state.browser in self.held
+        if held and not state.paused:
+            # Before the run is queued, so it starts held.
+            self._pause_quietly(task_id)
+        with self.lock:
             browser = self.browsers.get(state.browser)
             gone = browser is None or browser.closing
-            held = state.browser in self.held
+            if not gone:
+                # Under the lock: a close puts CLOSE under it too, so a run is never queued after it.
+                browser.put(RunMessage(task_id, message))
         if gone:
             if self.store.started(task_id, message, None):
                 self.store.result(task_id, message, FAILED, BROWSER, BROWSER_CLOSED.format(browser=state.browser),
                                   [], 0.0, None)
-            return
-        if held and not state.paused:
-            # Before the run is queued, so it starts held.
-            self.store.pause(task_id)
-        browser.put(RunMessage(task_id, message))
 
     def stop(self, task_id: str) -> None:
         """The task store has ended the messages no run started; the run in progress ends here,
@@ -292,16 +299,16 @@ class TaskPool:
 
     # Borrowed browsers
 
-    def borrow(self, key: str, chore: Callable[[object], None]) -> None:
+    def borrow(self, key: str, chore: Callable[[object], None], unopened: Callable[[str], None]) -> None:
         """Do `chore` in a browser of its own under `key`, which closes after it; it waits for
-        a place."""
+        a place. When the browser does not open, `unopened` is told why instead."""
         def then_close(browser) -> None:
             chore(browser)
             with self.lock:
                 self._close(browser, "its chore is done")
         use = self._memory_use()
         with self.lock:
-            self.waiting.append((key, Chore(then_close)))
+            self.waiting.append((key, Chore(then_close, unopened)))
             self._dispatch(use)
 
     # What browsers ask (Owner)
@@ -334,6 +341,8 @@ class TaskPool:
         except BoxError as error:
             logger.info("The box's browsers were not read: %s", first_line(error))
             sessions = {}
+        # Read before the lock: a browser a help run works or waits in is spared.
+        helped = self.store.helped_browsers()
         with self.lock:
             open_browsers = [browser for browser in self.browsers.values()
                              if not browser.closing and browser.box_browser is not None]
@@ -355,7 +364,7 @@ class TaskPool:
                     self.fronts[key] = front
                     moved = True
             closable = [browser for browser in open_browsers
-                        if browser.key in sessions and self._closable(browser)]
+                        if browser.key in sessions and self._closable(browser, helped)]
             for browser in closable:
                 idle = sessions[browser.key]["idle_seconds"]
                 if idle >= self.config.browser_idle_seconds:
@@ -409,6 +418,8 @@ class TaskPool:
                 logger.info("Taking up browser %s, which the box still runs", key)
                 with self.lock:
                     self._add(key).put(Open(None, session["egress"]))
+                    if session["held"]:
+                        self.held.add(key)       # the owner still has it in the console
                 continue
             try:
                 self.box.close(key)
@@ -442,13 +453,21 @@ class TaskPool:
                 self.held.discard(key)
             browser.put(AWAKE)
         helping = self.store.helping(key)
-        if helping is not None and self.store.state(helping).state == WORKING:
+        if helping is not None:
             if held:
-                self.store.pause(helping)
+                self._pause_quietly(helping)
             else:
                 self.store.resume(helping)
             browser.pause_run(held)
         self.store.note_change()
+
+    def _pause_quietly(self, task_id: str) -> None:
+        """Mark the task's run taken over if it is still working: one that ended meanwhile has
+        nothing to take over, which is no failure of the hold."""
+        try:
+            self.store.pause(task_id)
+        except Refused:
+            pass
 
     def _task_browser(self, task_id: str) -> PoolBrowser | None:
         key = self.store.state(task_id).browser
@@ -468,11 +487,12 @@ class TaskPool:
         browser.start()
         return browser
 
-    def _closable(self, browser: PoolBrowser) -> bool:
-        """A bot's browser nobody needs open now: no help run works in it, nobody watches it and
-        the owner does not hold it."""
+    def _closable(self, browser: PoolBrowser, helped: set[str]) -> bool:
+        """A bot's browser nobody needs open now: no help run works or waits in it (a question
+        to the caller or the owner keeps it), nobody watches it and the owner does not hold it."""
         return (BROWSER_ID.match(browser.key) is not None and not browser.closing and not browser.busy
-                and not self.viewers.get(browser.key) and browser.key not in self.held)
+                and browser.key not in helped and not self.viewers.get(browser.key)
+                and browser.key not in self.held)
 
     def _dispatch(self, use: float | None) -> None:
         """Give borrowed browsers waiting a place, oldest first, while there is room and memory."""

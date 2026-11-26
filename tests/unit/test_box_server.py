@@ -206,7 +206,7 @@ BOTS = "b_" + "Ab3" * 7 + "x"
 
 
 async def test_a_session_browser_opens_on_its_own_display(box, fake_displays):
-    answer = await box.client.post(f"/sessions/{BOTS}/open")
+    answer = await box.client.post(f"/sessions/{BOTS}/open", headers=AUTH)
     assert answer.status == 200
     opened = await answer.json()
     assert opened == {"session": BOTS, "display": ":100",
@@ -217,17 +217,17 @@ async def test_a_session_browser_opens_on_its_own_display(box, fake_displays):
     assert session == {"key": BOTS, "seed": main["seed"], "profile": box.browsers.config.browsers_dir / BOTS,
                        "display": 100, "egress": "direct"}
     assert fake_displays.started == [100]
-    again = await box.client.post(f"/sessions/{BOTS}/open", json={})
+    again = await box.client.post(f"/sessions/{BOTS}/open", json={}, headers=AUTH)
     assert (await again.json())["display"] == ":100" and len(box.launcher.launches) == 2
 
 
 async def test_session_browsers_opening_together_take_different_displays(box, fake_displays):
-    answers = await asyncio.gather(*(box.client.post(f"/sessions/s_{name}/open") for name in ("a", "b", "c")))
+    answers = await asyncio.gather(*(box.client.post(f"/sessions/s_{name}/open", headers=AUTH) for name in ("a", "b", "c")))
     assert sorted([(await answer.json())["display"] for answer in answers]) == [":100", ":101", ":102"]
 
 
 async def test_a_session_browsers_json_routes_its_sockets_through_its_route(box):
-    await box.client.post("/sessions/s_one/open")
+    await box.client.post("/sessions/s_one/open", headers=AUTH)
     answer = await box.client.get("/sessions/s_one/json/version")
     assert (await answer.json())["webSocketDebuggerUrl"] == (
         f"ws://127.0.0.1:{box.client.port}/sessions/s_one/devtools/browser/browser-guid")
@@ -243,37 +243,37 @@ async def test_a_session_browser_that_is_not_open_is_not_found(box):
 
 
 async def test_closing_a_session_browser_gives_back_its_display_and_profile_copy(box, fake_displays):
-    await box.client.post("/sessions/s_one/open")
+    await box.client.post("/sessions/s_one/open", headers=AUTH)
     copy = box.browsers.config.browsers_dir / "s_one"
     assert copy.exists()
-    answer = await box.client.post("/sessions/s_one/close")
+    answer = await box.client.post("/sessions/s_one/close", headers=AUTH)
     assert await answer.json() == {"session": "s_one", "terminated": True}
     assert fake_displays.stopped == [100] and not copy.exists()
     assert box.launcher.chromes["s_one"].closed_by_browser_close.is_set()
-    again = await box.client.post("/sessions/s_one/close")
+    again = await box.client.post("/sessions/s_one/close", headers=AUTH)
     assert await again.json() == {"session": "s_one", "terminated": False}
-    reopened = await box.client.post("/sessions/s_two/open")
+    reopened = await box.client.post("/sessions/s_two/open", headers=AUTH)
     assert (await reopened.json())["display"] == ":100"
 
 
 @pytest.mark.parametrize("key", ["12345", "main", "s_../x", "s_", "__default__", "b_short", "b_" + "a" * 23])
 async def test_only_session_keys_open_and_close(box, key):
-    assert (await box.client.post(f"/sessions/{key}/close")).status in (400, 404)
-    assert (await box.client.post(f"/sessions/{key}/open")).status in (400, 404)
+    assert (await box.client.post(f"/sessions/{key}/close", headers=AUTH)).status in (400, 404)
+    assert (await box.client.post(f"/sessions/{key}/open", headers=AUTH)).status in (400, 404)
 
 
 async def test_the_session_browser_limit_is_kept(aiohttp_client, box_config, fake_displays):
     config = BoxConfig(**{**box_config.__dict__, "task_browsers": 1})
     box = await make_box(aiohttp_client, config)
-    assert (await box.client.post("/sessions/s_one/open")).status == 200
-    full = await box.client.post("/sessions/s_two/open")
+    assert (await box.client.post("/sessions/s_one/open", headers=AUTH)).status == 200
+    full = await box.client.post("/sessions/s_two/open", headers=AUTH)
     assert full.status == 503 and "close one" in (await full.json())["error"]
 
 
 async def test_the_session_browser_limit_is_kept_when_two_open_at_once(aiohttp_client, box_config, fake_displays):
     config = BoxConfig(**{**box_config.__dict__, "task_browsers": 1})
     box = await make_box(aiohttp_client, config)
-    answers = await asyncio.gather(*(box.client.post(f"/sessions/s_{name}/open") for name in ("one", "two")))
+    answers = await asyncio.gather(*(box.client.post(f"/sessions/s_{name}/open", headers=AUTH) for name in ("one", "two")))
     assert sorted(answer.status for answer in answers) == [200, 503]
     assert len([key for key in box.browsers.browsers if key != MAIN]) == 1
 
@@ -281,28 +281,28 @@ async def test_the_session_browser_limit_is_kept_when_two_open_at_once(aiohttp_c
 async def test_a_session_browser_keeps_its_egress(aiohttp_client, box_config, fake_displays):
     box = await make_box(aiohttp_client, box_config, proxy="http://user:pass@proxy.example:8080")
     assert box.launcher.launches[0]["egress"] == "proxy"
-    assert (await (await box.client.post("/sessions/s_one/open", json={"egress": "direct"})).json())["egress"] == "direct"
-    conflict = await box.client.post("/sessions/s_one/open", json={"egress": "proxy"})
+    assert (await (await box.client.post("/sessions/s_one/open", json={"egress": "direct"}, headers=AUTH)).json())["egress"] == "direct"
+    conflict = await box.client.post("/sessions/s_one/open", json={"egress": "proxy"}, headers=AUTH)
     assert conflict.status == 409 and "runs on direct" in (await conflict.json())["error"]
-    both = await box.client.post("/sessions/s_two/open", json={"egress": "direct", "site": "shop.example"})
+    both = await box.client.post("/sessions/s_two/open", json={"egress": "direct", "site": "shop.example"}, headers=AUTH)
     assert both.status == 400
 
 
 async def test_a_site_picks_the_tables_egress(aiohttp_client, box_config, fake_displays):
     box = await make_box(aiohttp_client, box_config, proxy="http://user:pass@proxy.example:8080")
-    a shop = await box.client.post("/sessions/s_one/open", json={"site": "www.shop.example"})
-    a shop = await box.client.post("/sessions/s_two/open", json={"site": "shop.example"})
+    a shop = await box.client.post("/sessions/s_one/open", json={"site": "www.shop.example"}, headers=AUTH)
+    a shop = await box.client.post("/sessions/s_two/open", json={"site": "shop.example"}, headers=AUTH)
     assert (await a shop.json())["egress"] == "proxy" and (await a shop.json())["egress"] == "direct"
 
 
 async def test_the_proxy_egress_needs_a_proxy(box):
-    answer = await box.client.post("/sessions/s_one/open", json={"egress": "proxy"})
+    answer = await box.client.post("/sessions/s_one/open", json={"egress": "proxy"}, headers=AUTH)
     assert answer.status == 400 and "no proxy" in (await answer.json())["error"]
 
 
 async def test_the_box_closes_no_session_browser_by_itself(box, fake_displays):
     """A bot connects and leaves as it likes; the API decides when its browser closes."""
-    await box.client.post("/sessions/s_one/open")
+    await box.client.post("/sessions/s_one/open", headers=AUTH)
     async with box.client.ws_connect("/sessions/s_one/devtools/page/AAAA1111"):
         pass
     await asyncio.sleep(0.1)
@@ -310,20 +310,20 @@ async def test_the_box_closes_no_session_browser_by_itself(box, fake_displays):
 
 
 async def test_awake_holds_a_session_browser_and_lets_it_go(box):
-    await box.client.post("/sessions/s_one/open")
-    assert (await box.client.post("/sessions/s_one/awake", data="{}")).status == 415
-    assert (await box.client.post("/sessions/s_one/awake", json={"awake": "yes"})).status == 400
-    assert await (await box.client.post("/sessions/s_one/awake", json={"awake": True})).json() == {"awake": True}
+    await box.client.post("/sessions/s_one/open", headers=AUTH)
+    assert (await box.client.post("/sessions/s_one/awake", data="{}", headers=AUTH)).status == 415
+    assert (await box.client.post("/sessions/s_one/awake", json={"awake": "yes"}, headers=AUTH)).status == 400
+    assert await (await box.client.post("/sessions/s_one/awake", json={"awake": True}, headers=AUTH)).json() == {"awake": True}
     assert box.browsers.browsers["s_one"].kept_awake is True
-    await box.client.post("/sessions/s_one/awake", json={"awake": False})
+    await box.client.post("/sessions/s_one/awake", json={"awake": False}, headers=AUTH)
     assert box.browsers.browsers["s_one"].kept_awake is False
-    assert (await box.client.post("/sessions/s_none/awake", json={"awake": True})).status == 404
+    assert (await box.client.post("/sessions/s_none/awake", json={"awake": True}, headers=AUTH)).status == 404
     # Nothing holds the main browser awake: nobody works in it.
     assert (await box.client.post("/awake", json={"awake": True})).status in (404, 405)
 
 
 async def test_the_held_flag_takes_the_api_token(box):
-    await box.client.post("/sessions/s_one/open")
+    await box.client.post("/sessions/s_one/open", headers=AUTH)
     refused = await box.client.post("/sessions/s_one/held", json={"held": True})
     assert refused.status == 403 and box.browsers.browsers["s_one"].held is False
     answer = await box.client.post("/sessions/s_one/held", json={"held": True}, headers=AUTH)
@@ -333,7 +333,7 @@ async def test_the_held_flag_takes_the_api_token(box):
 
 
 async def test_the_status_names_each_browser(box):
-    status = await (await box.client.get("/")).json()
+    status = await (await box.client.get("/", headers=AUTH)).json()
     assert status["active"] == 1 and status["max_processes"] == 4
     main = status["processes"][MAIN]
     assert main["display"] == ":99" and main["egress"] == "direct"
@@ -362,7 +362,7 @@ FLAT = {"visualViewport": {"clientWidth": 1920, "clientHeight": 907, "scale": 1,
 @pytest.fixture
 async def session(box):
     """A session browser, s_one, open with one page, AAAA1111; and its fake Chrome."""
-    await box.client.post("/sessions/s_one/open")
+    await box.client.post("/sessions/s_one/open", headers=AUTH)
     return box, box.launcher.chromes["s_one"]
 
 
@@ -439,7 +439,7 @@ async def test_input_goes_only_to_a_page_of_the_browser_it_names(session, xdotoo
     """Two bots on one box never type into each other's pages: the input names the browser,
     and a page of another browser (or of the main one) is not its."""
     box, chrome = session
-    await box.client.post("/sessions/s_two/open")
+    await box.client.post("/sessions/s_two/open", headers=AUTH)
     box.launcher.chromes["s_two"].pages = ["BBBB2222"]
     page_answers(box.launcher.chromes["s_two"], MAXIMIZED, FLAT, 1920)
     move = [{"type": "move", "x": 1, "y": 1}]
@@ -560,3 +560,18 @@ async def test_a_main_browser_that_fails_to_start_answers_why(aiohttp_client, bo
     answer = await client.get("/json/version", headers=AUTH)
     assert answer.status == 502 and "GeoIP" in (await answer.json())["error"]
     assert (await client.get("/ready")).status == 503
+
+
+async def test_only_the_api_lists_opens_closes_and_holds_browsers_awake(box):
+    """GET / names every bot's browser: a bot reaches its own by its id, never the list."""
+    refused = "this route takes the box's API token as a bearer token"
+    for method, path in (("GET", "/"), ("POST", "/sessions/s_one/open"), ("POST", "/sessions/s_one/close")):
+        answer = await box.client.request(method, path)
+        assert answer.status == 403 and (await answer.json()) == {"error": refused}, path
+    assert [launch["key"] for launch in box.launcher.launches] == [MAIN]
+    await box.client.post("/sessions/s_one/open", headers=AUTH)
+    awake = await box.client.post("/sessions/s_one/awake", json={"awake": True})
+    assert awake.status == 403 and box.browsers.browsers["s_one"].kept_awake is False
+    # The bot's own CDP and readiness take no token.
+    assert (await box.client.get("/ready")).status == 200
+    assert (await box.client.get("/sessions/s_one/json/list")).status == 200

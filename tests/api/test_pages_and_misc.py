@@ -238,6 +238,9 @@ def test_every_next_the_api_sends_is_a_stealthbox_command_or_nothing():
             checked += 1
             if isinstance(given, ast.Constant):
                 assert given.value is None or given.value.startswith("stealthbox "), f"{path.name}: {given.value}"
+            elif isinstance(given, ast.JoinedStr):
+                start = given.values[0]
+                assert isinstance(start, ast.Constant) and start.value.startswith("stealthbox "), ast.unparse(given)
             else:
                 # Passed on from an error that was itself made by one of these calls.
                 assert ast.unparse(given) in ("error.next_step", "next_step"), f"{path.name}: {ast.unparse(given)}"

@@ -81,6 +81,7 @@ def test_a_refusal_says_which_route_and_carries_its_status(server, box):
 
 
 def test_a_box_that_does_not_answer_is_a_box_error_and_not_ready(tmp_path):
+    (tmp_path / "api-token").write_text("the-api-token\n")
     box = Box("http://127.0.0.1:9", tmp_path / "api-token",
               Config(data_dir=tmp_path, box_call_seconds=1, browser_open_seconds=1, box_ready_seconds=1))
     with pytest.raises(BoxError) as unreached:
@@ -95,13 +96,29 @@ def test_ready_is_the_boxs_own_answer(server, box):
     assert box.ready() is True
 
 
-def test_holding_a_browser_for_the_owner_alone_carries_the_api_token_and_no_error_shows_it(server, box):
+def test_what_only_the_api_may_ask_carries_the_api_token_and_no_error_shows_it(server, box):
+    """Listing, opening, closing, holding and keeping awake are the API's; readiness, a
+    browser's pages and input are anyone's on this computer."""
     server.answers[f"/sessions/{BOTS}/held"] = (200, {"held": True})
     box.held(BOTS, True)
     server.answers[f"/sessions/{BOTS}/awake"] = (200, {"awake": True})
     box.awake(BOTS, True)
-    assert [request["authorization"] for request in server.requests] == ["Bearer the-api-token", None]
-    assert [request["body"] for request in server.requests] == [{"held": True}, {"awake": True}]
+    server.answers[f"/sessions/{BOTS}/open"] = (200, {"display": ":100", "rfb_socket": "/s", "egress": "direct",
+                                                      "opened": 1.0})
+    box.open(BOTS, None)
+    server.answers[f"/sessions/{BOTS}/close"] = (200, {"terminated": True})
+    box.close(BOTS)
+    server.answers["/"] = (200, {"processes": {}})
+    box.sessions()
+    assert all(request["authorization"] == "Bearer the-api-token" for request in server.requests)
+    assert [request["body"] for request in server.requests][:2] == [{"held": True}, {"awake": True}]
+    server.requests.clear()
+    box.ready()
+    server.answers[f"/sessions/{BOTS}/json/list"] = (200, [])
+    box.pages(BOTS)
+    server.answers["/input"] = (200, {"cursor": [0, 0]})
+    box.input(BOTS, "ABCDEF0123", [])
+    assert [request["authorization"] for request in server.requests] == [None, None, None]
     server.answers[f"/sessions/{BOTS}/held"] = (403, {"error": "this route takes the box's API token"})
     with pytest.raises(BoxError) as refused:
         box.held(BOTS, False)
@@ -119,7 +136,7 @@ def test_the_sessions_the_box_has_and_a_browsers_pages(server, box):
     server.answers["/"] = (200, {"processes": {
         "main": {"egress": "direct", "opened": 1.0, "idle_seconds": 5},
         BOTS: {"egress": "proxy", "opened": 1_700_000_000.0, "idle_seconds": 42, "held": False}}})
-    assert box.sessions() == {BOTS: {"egress": "proxy", "opened": 1_700_000_000.0, "idle_seconds": 42}}
+    assert box.sessions() == {BOTS: {"egress": "proxy", "opened": 1_700_000_000.0, "idle_seconds": 42, "held": False}}
     server.answers[f"/sessions/{BOTS}/json/list"] = (200, [
         {"id": "ABCDEF0123", "type": "page", "url": "https://a.example/", "title": "A"},
         {"id": "0123ABCDEF", "type": "iframe", "url": "https://b.example/", "title": ""},

@@ -21,8 +21,9 @@ class Pool:
     def __init__(self):
         self.borrowed: list[tuple[str, object]] = []
 
-    def borrow(self, key, chore) -> None:
+    def borrow(self, key, chore, unopened) -> None:
         self.borrowed.append((key, chore))
+        self.unopened = unopened
 
 
 class UnopenableBrowser:
@@ -132,3 +133,13 @@ def test_a_smoke_tests_browser_key_is_one_no_bots_browser_can_have_and_the_box_t
     key = pool.borrowed[0][0]
     assert SESSION_KEY.match(key), "the box opens it"
     assert not BROWSER_ID.match(key), "no bot's browser has this key"
+
+
+def test_a_browser_that_never_opened_ends_the_smoke_test_with_each_site_saying_so(tmp_path):
+    """It stayed "running" for ever: the chore never ran in a browser that did not open."""
+    runner, pool = smoke(tmp_path)
+    smoke_id = runner.start(["shop.example", "news.example"])
+    pool.unopened("GeoIP resolution failed")
+    assert runner.get(smoke_id) == {"state": "done", "results": [
+        {"site": site, "reached": False, "screenshot": None,
+         "error": "the browser could not be opened: GeoIP resolution failed"} for site in ("shop.example", "news.example")]}

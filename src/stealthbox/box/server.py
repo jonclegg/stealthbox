@@ -1,22 +1,23 @@
 """The control server: `python -m stealthbox.box.server`, on port 9222 in the box.
 
-    GET  /                                     every browser's state
+    GET  /                                     every browser's state (API token)
     GET  /ready                                200 once the main browser answers, else 503
     GET  /json/version, /json/list, /json      the main browser's, socket addresses rewritten (API token)
     GET  /devtools/<path>                      the main browser's CDP sockets, frame for frame (API token)
     POST /input {"browser", "target", "actions"}   native input to a page of a session browser,
                                                moved as a hand moves (input.py)
-    POST /sessions/<key>/open [{"egress"} | {"site"}]   a session's browser on its own display
-    POST /sessions/<key>/close                 close it and delete its profile copy
-    POST /sessions/<key>/awake {"awake": bool}
+    POST /sessions/<key>/open [{"egress"} | {"site"}]   a session's browser on its own display (API token)
+    POST /sessions/<key>/close                 close it and delete its profile copy (API token)
+    POST /sessions/<key>/awake {"awake": bool} (API token)
     POST /sessions/<key>/held {"held": bool}   the owner has it in the console (API token)
     GET  /sessions/<key>/json/version|list     a session browser's, as above
     GET  /sessions/<key>/devtools/<path>
     GET  /egress[?site=], POST /egress/report  egress.py (the report with the API token)
 
 The main browser is the home of the saved profile: only Stealthbox itself reaches it, with
-the API token. A bot drives a session browser of its own. Every error is {"error": "..."}
-with a fitting status.
+the API token, and only the API lists, opens, closes and holds browsers. A bot drives a
+session browser of its own by its id: its CDP and /input take no token. Every error is
+{"error": "..."} with a fitting status.
 """
 
 from __future__ import annotations
@@ -106,6 +107,9 @@ async def chrome_json(request: web.Request, browser: Browser, endpoint: str, pre
 
 
 async def handle_root(request: web.Request) -> web.Response:
+    refused = refuse_without_token(request)
+    if refused is not None:
+        return refused
     return web.json_response(request.app[BROWSERS].status())
 
 
@@ -118,7 +122,7 @@ def refuse_without_token(request: web.Request) -> web.Response | None:
     """The main browser and the held flag answer only Stealthbox itself: the API token."""
     if egress_module.has_api_token(request.headers.get("Authorization", ""), request.app[TOKEN_FILE]):
         return None
-    return error(MAIN_IS_STEALTHBOXS if not request.path.startswith("/sessions/")
+    return error(MAIN_IS_STEALTHBOXS if request.path.startswith(("/json", "/devtools/"))
                  else "this route takes the box's API token as a bearer token", 403)
 
 
@@ -175,6 +179,9 @@ async def handle_session_devtools(request: web.Request) -> web.StreamResponse:
 
 
 async def handle_session_open(request: web.Request) -> web.Response:
+    refused = refuse_without_token(request)
+    if refused is not None:
+        return refused
     key = request.match_info["key"]
     body = await json_body(request, required=False)
     egress = await request.app[EGRESS].requested(body.get("egress"), body.get("site"))
@@ -185,6 +192,9 @@ async def handle_session_open(request: web.Request) -> web.Response:
 
 
 async def handle_session_close(request: web.Request) -> web.Response:
+    refused = refuse_without_token(request)
+    if refused is not None:
+        return refused
     key = request.match_info["key"]
     return web.json_response({"session": key, "terminated": await request.app[BROWSERS].close(key)})
 
@@ -192,6 +202,9 @@ async def handle_session_close(request: web.Request) -> web.Response:
 async def handle_awake(request: web.Request) -> web.Response:
     """Hold a session browser awake, or let it rest again. The API holds one while it works
     in it or someone watches it; let go, it rests after rest_seconds unused."""
+    refused = refuse_without_token(request)
+    if refused is not None:
+        return refused
     if request.content_type != "application/json":
         return error("Content-Type must be application/json", 415)
     awake = (await json_body(request, required=True)).get("awake")

@@ -295,6 +295,13 @@ class TaskStore:
                     return task_id
         return None
 
+    def helped_browsers(self) -> set[str]:
+        """Every browser a help run works or waits in."""
+        with self.changed:
+            states = [log.state() for log in self.logs.values()]
+        return {state.browser for state in states
+                if state.browser is not None and state.state in (WORKING, WAITING) and not state.closed}
+
     def note_change(self) -> None:
         """Something the console lists changed outside the tasks (a browser opened, closed,
         was taken over or handed back, or its front page moved): the change counter moves."""
