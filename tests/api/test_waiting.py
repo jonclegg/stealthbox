@@ -11,13 +11,16 @@ from aiohttp.test_utils import TestServer
 
 from stealthbox.api.app import create_app
 from stealthbox.api.context import CONTEXT
-from stealthbox.tasks.log import USER
+from stealthbox.tasks.log import CALLER
 from stealthbox.tasks.store import TaskStore
 from tests.api.conftest import PASSWORD
+from tests.api.test_task_routes import opened
+from tests.support.fake_pool import browser_for
 
 
 async def start_task(api, bearer, pool, task_id="task-one"):
-    await api.put(f"/v1/tasks/{task_id}", json={"message": "Find the price"}, headers=bearer)
+    await api.put(f"/v1/tasks/{task_id}", json={"message": "Find the price", "browser": opened(api, task_id)},
+                  headers=bearer)
 
 
 async def timed(call):
@@ -142,12 +145,12 @@ async def test_changes_with_nothing_new_returns_the_same_counter_at_the_cap(api,
 async def test_a_restart_ends_the_run_it_cut_off_and_keeps_open_questions(
         config, data, store, pool, share, smoke, key_checks, agents_document, clock, aiohttp_client):
     first = TaskStore(data, clock=clock)
-    first.create("task-run", "Working when it stopped", "caller")
+    first.create("task-run", "Working when it stopped", "caller", browser=browser_for("task-run"))
     first.started("task-run", 2, None)
-    first.create("task-ask", "Needs the user", "caller")
+    first.create("task-ask", "Needs the user", "caller", browser=browser_for("task-ask"))
     first.started("task-ask", 2, None)
-    first.question("task-ask", 2, USER, "Sign in, please.", "http://127.0.0.1:8423/console#task-ask", 0.0, None)
-    first.create("task-queued", "Never started", "caller")
+    first.question("task-ask", 2, CALLER, "Sign in, please.", "http://127.0.0.1:8423/console#task-ask", 0.0, None)
+    first.create("task-queued", "Never started", "caller", browser=browser_for("task-queued"))
 
     restarted = TaskStore(data, clock=clock)
     assert sorted(restarted.recover()) == ["task-queued", "task-run"]
@@ -184,14 +187,16 @@ def hold_the_store(store, seconds: float) -> threading.Thread:
 
 
 @pytest.mark.parametrize("request_made", [
-    lambda api, bearer, device: api.put("/v1/tasks/task-two", json={"message": "Find the hours"}, headers=bearer),
+    lambda api, bearer, device: api.put("/v1/tasks/task-two", json={"message": "Find the hours",
+                                                                     "browser": opened(api, "task-two")}, headers=bearer),
     lambda api, bearer, device: api.get("/v1/tasks/task-one", headers=device),
     lambda api, bearer, device: api.get("/v1/tasks", headers=device),
     lambda api, bearer, device: api.post("/v1/tasks/task-one/stop", headers=device),
-    lambda api, bearer, device: api.get("/viewer/task-one", headers=device),
+    lambda api, bearer, device: api.get("/v1/browsers", headers=device),
 ])
 async def test_the_event_loop_is_free_while_the_task_store_is_busy(api, bearer, device, pool, store, request_made):
     await start_task(api, bearer, pool)
+    opened(api, "task-two")       # here: opening a fake browser takes the store's lock
     holder = hold_the_store(store, 0.6)
     started = time.monotonic()
     slow = asyncio.create_task(request_made(api, bearer, device))
@@ -220,20 +225,20 @@ async def test_the_event_loop_is_free_while_a_password_is_hashed(api, bearer, de
     assert (await changing).status == 200
 
 
-async def test_views_waiting_on_browsers_never_hold_up_sign_in(api, bearer, device, pool, monkeypatch):
-    """Opening a browser for a live view can take minutes; signing in, the status and the key
-    check share the default threads and must not queue behind views."""
-    await start_task(api, bearer, pool)
+async def test_browsers_opening_never_hold_up_sign_in(api, bearer, device, pool, monkeypatch):
+    """Opening a browser can take minutes; signing in, the status and the key check share the
+    default threads and must not queue behind browsers opening."""
     release = threading.Event()
+    real = pool.open
 
-    def opening(task_id):
+    def opening(site):
         release.wait(10)
-        return None
+        return real(site)
 
-    monkeypatch.setattr(pool, "viewer", opening)
-    views = [asyncio.create_task(api.ws_connect("/viewer/task-one", headers=device)) for _ in range(40)]
+    monkeypatch.setattr(pool, "open", opening)
+    opens = [asyncio.create_task(api.post("/v1/browsers", headers=bearer)) for _ in range(40)]
     await asyncio.sleep(0.3)
     response, seconds = await timed(api.post("/console/sign-in", data={"password": PASSWORD}, allow_redirects=False))
     release.set()
     assert response.status == 303 and seconds < 1.0
-    await asyncio.gather(*views, return_exceptions=True)
+    await asyncio.gather(*opens, return_exceptions=True)

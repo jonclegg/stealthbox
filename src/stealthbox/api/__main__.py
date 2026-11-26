@@ -20,7 +20,7 @@ from stealthbox.api.app import create_app
 from stealthbox.config import Config
 from stealthbox.data import Data
 from stealthbox.pool.box import Box
-from stealthbox.pool.browser import Services, SurfaceFactory, TaskBrowser
+from stealthbox.pool.browser import BoxBrowser, Services, SurfaceFactory
 from stealthbox.pool.pool import TaskPool, cgroup_memory
 from stealthbox.pool.surface import screen_surfaces
 from stealthbox.share import Share
@@ -42,8 +42,7 @@ def assemble(config: Config, data: Data, *, model: Model, surfaces: Callable[[Bo
     services = Services(config=config, data=data, store=store, box=box, model=model, surfaces=surfaces(box, config),
                         notebook=Notebook(data),
                         console_link=share.console_link)
-    pool = TaskPool(config, store, box,
-                    lambda key, task_id, tab, owner: TaskBrowser(key, task_id, tab, services, owner), cgroup_memory())
+    pool = TaskPool(config, store, box, lambda key, owner: BoxBrowser(key, services, owner), cgroup_memory())
     application = create_app(config, data, store, pool, share, Smoke(services, pool))
 
     async def start_pool(app: web.Application) -> None:

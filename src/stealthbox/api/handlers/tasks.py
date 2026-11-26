@@ -23,8 +23,8 @@ from stealthbox.api.http import (
     reply,
     text_field,
 )
-from stealthbox.pool.box import BoxError
-from stealthbox.tasks.log import CALLER, TAB_ID, TASK_ID, USER, State, StepsFile, view
+from stealthbox.pool.types import NoSuchBrowser
+from stealthbox.tasks.log import BROWSER_ID, CALLER, TASK_ID, USER, State, StepsFile, view
 from stealthbox.tasks.store import Accepted, NoSuchTask
 
 
@@ -35,13 +35,13 @@ def sender_of(request: web.Request) -> str:
 
 def task_view(context: Context, task_id: str, state: State, steps: int, entries: list[dict] | None = None) -> dict:
     """The task as the API gives it: its view, with where things are for whoever reads it.
-    Its files are in `files_folder` on the caller's computer. A question for the user links
-    to the console at the task from the address that works now (the share's while the
-    console is shared), whatever address there was when it was asked."""
+    Its files are in `files_folder` on the caller's computer. A question that needs the owner
+    in the console links to the console at the task's browser from the address that works now
+    (the share's while the console is shared), whatever address there was when it was asked."""
     task = {**view(task_id, state, steps, entries), "files_folder": context.files_folder(task_id)}
     waiting = task["waiting"]
-    if waiting is not None and waiting["for"] == USER and waiting["url"] is not None:
-        task["waiting"] = {**waiting, "url": context.share.console_link(task_id)}
+    if waiting is not None and waiting["url"] is not None:
+        task["waiting"] = {**waiting, "url": context.share.console_link(state.browser)}
     return task
 
 
@@ -81,30 +81,29 @@ def check_id(value: object, what: str) -> str:
     return value
 
 
-def tab_of(body: dict) -> str | None:
-    """The caller's tab of the main browser a task works in, when the body names one."""
-    tab = body.get("tab")
-    if tab is not None and (not isinstance(tab, str) or not TAB_ID.match(tab)):
-        raise ApiError(400, "a tab is its CDP target id, 8 to 64 hex digits, as the main browser's /json/list "
-                            "gives it", None)
-    return tab
+def browser_of(body: dict) -> str | None:
+    """The bot's browser a task works in, when the body names one."""
+    browser = body.get("browser")
+    if browser is not None and (not isinstance(browser, str) or not BROWSER_ID.match(browser)):
+        raise ApiError(400, "a browser is its id, b_ and 22 letters and digits, as stealthbox open prints it",
+                       "stealthbox browsers")
+    return browser
 
 
-def require_tab_open(context: Context, task_id: str, tab: str) -> None:
-    """A new task's tab must be open in the main browser; a create repeated later answers as
-    the first did, whatever became of the tab since."""
+def require_browser_open(context: Context, browser: str) -> None:
+    """A run works in an open browser of the bot's."""
+    try:
+        context.pool.view(browser)
+    except NoSuchBrowser:
+        raise ApiError(404, f"no browser {browser} is open; open one with stealthbox open", "stealthbox open") from None
+
+
+def is_new(context: Context, task_id: str) -> bool:
     try:
         context.store.state(task_id)
-        return
+        return False
     except NoSuchTask:
-        pass
-    try:
-        open_now = context.pool.tab_open(tab)
-    except BoxError as error:
-        raise ApiError(503, f"the main browser could not be asked for its tabs: {error}", "stealthbox status") from None
-    if not open_now:
-        raise ApiError(404, f"the main browser has no tab {tab} open: give the target id of the tab you are "
-                            f"driving, its `id` in the main browser's /json/list", None)
+        return True
 
 
 async def create_task(request: web.Request) -> web.Response:
@@ -115,14 +114,18 @@ async def create_task(request: web.Request) -> web.Response:
     if message_id is not None:
         message_id = check_id(message_id, "message")
     text, left_out = message_text(request, body, "message")
-    tab = tab_of(body)
+    browser = browser_of(body)
+    if browser is None:
+        raise ApiError(400, "a task works in a browser of yours: name it as \"browser\"; open one first",
+                       "stealthbox open")
     sender = sender_of(request)
 
     def create() -> tuple[dict, bool]:
         require_model_key(context)
-        if tab is not None:
-            require_tab_open(context, task_id, tab)
-        accepted = context.store.create(task_id, text, sender, message_id, tab)
+        # A create repeated later answers as the first did, whatever became of the browser since.
+        if is_new(context, task_id):
+            require_browser_open(context, browser)
+        accepted = context.store.create(task_id, text, sender, message_id, browser=browser)
         return accepted_view(context, task_id, accepted, left_out), accepted.new
     task, new = await asyncio.to_thread(create)
     return reply(task, 201 if new else 200)
@@ -137,12 +140,17 @@ async def send_message(request: web.Request) -> web.Response:
     if answers is not None and (type(answers) is not int or answers < 1):
         raise ApiError(400, '"answers" is the number of the question entry, such as 7', None)
     text, left_out = message_text(request, body, "text")
-    tab = tab_of(body)
+    browser = browser_of(body)
     sender = sender_of(request)
 
     def send() -> tuple[dict, bool]:
         require_model_key(context)
-        accepted = context.store.message(task_id, message_id, text, sender, answers, tab)
+        # A message repeated later answers as the first did, whatever became of the browser since.
+        repeat = any(entry["kind"] == "message" and entry["id"] == message_id for entry in context.store.entries(task_id))
+        works_in = context.store.state(task_id).browser
+        if not repeat and works_in is not None:
+            require_browser_open(context, works_in)
+        accepted = context.store.message(task_id, message_id, text, sender, answers, browser)
         return accepted_view(context, task_id, accepted, left_out), accepted.new
     task, new = await asyncio.to_thread(send)
     return reply(task, 201 if new else 200)

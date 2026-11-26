@@ -15,7 +15,7 @@ from aiohttp import web
 
 from stealthbox.api.auth import ApiToken, ConsolePassword, Devices, SignInRefused, origin_allowed
 from stealthbox.api.context import CONTEXT, Context
-from stealthbox.api.handlers import console, smoke, status, tasks, viewer
+from stealthbox.api.handlers import browsers, console, smoke, status, tasks, viewer
 from stealthbox.api.handlers import links as link_handlers
 from stealthbox.api.handlers import share as share_handlers
 from stealthbox.api.http import ANYONE, CALLER_KEY, DEVICE, LINK, TOKEN, ApiError, Caller, LinkGone, failure
@@ -25,7 +25,7 @@ from stealthbox.api.pages import page
 from stealthbox.api.protocols import Smoke
 from stealthbox.config import Config
 from stealthbox.data import Data
-from stealthbox.pool.types import Pool
+from stealthbox.pool.types import NoSuchBrowser, Pool
 from stealthbox.share import Share, ShareFailed
 from stealthbox.tasks.store import NoSuchTask, Refused, TaskStore
 
@@ -61,7 +61,14 @@ ROUTES = (
     Route("POST", "/v1/tasks/{id}/resume", BY_DEVICE, tasks.resume_task),
     Route("POST", "/v1/tasks/{id}/close", BY_DEVICE, tasks.close_task),
     Route("GET", "/v1/changes", BY_DEVICE, tasks.get_changes),
-    Route("GET", "/viewer/{id}", BY_DEVICE, viewer.view_task),
+    Route("POST", "/v1/browsers", BY_TOKEN, browsers.open_browser),
+    Route("GET", "/v1/browsers", BY_DEVICE, browsers.list_browsers),
+    Route("GET", "/v1/browsers/{id}", BY_DEVICE, browsers.get_browser),
+    Route("POST", "/v1/browsers/{id}/close", BY_TOKEN, browsers.close_browser),
+    Route("POST", "/v1/browsers/{id}/take", BY_DEVICE, browsers.take_browser),
+    Route("POST", "/v1/browsers/{id}/give", BY_DEVICE, browsers.give_browser),
+    Route("GET", "/v1/browsers/{id}/shot", BY_DEVICE, browsers.browser_shot),
+    Route("GET", "/viewer/{id}", BY_DEVICE, viewer.view_browser),
     Route("POST", "/v1/links", BY_TOKEN, link_handlers.make_link),
     Route("GET", "/link/{code}", BY_CODE, link_handlers.show_link),
     Route("POST", "/link/{code}", BY_CODE, link_handlers.submit_link),
@@ -123,6 +130,8 @@ async def errors(request: web.Request, handler: Handler) -> web.StreamResponse:
         return failure(error.status, error.error, error.next_step)
     except NoSuchTask as error:
         return failure(404, f"no task {error}", "stealthbox tasks")
+    except NoSuchBrowser as error:
+        return failure(404, f"no browser {error} is open", "stealthbox browsers")
     except Refused as error:
         return failure(409, str(error), None)
     except ShareFailed as error:
@@ -165,7 +174,7 @@ def create_app(config: Config, data: Data, store: TaskStore, pool: Pool, share: 
         token=ApiToken(data), password=ConsolePassword(data, config, clock), devices=Devices(data, config, clock),
         links=Links(config.link_seconds, clock), validate_key=validate_key,
         waiters=ThreadPoolExecutor(max_workers=config.waiting_threads, thread_name_prefix="waiting"),
-        opens=ThreadPoolExecutor(max_workers=config.viewer_threads, thread_name_prefix="viewer"))
+        opens=ThreadPoolExecutor(max_workers=config.opening_threads, thread_name_prefix="opening"))
     app = web.Application(middlewares=[headers, errors])
     app[CONTEXT] = context
     for route in ROUTES:

@@ -91,7 +91,9 @@ async def test_paths_are_given_as_the_host_sees_the_data_folder(config, data, st
                                                      validate_key=key_checks,
                                                      clock=clock)))
     bearer = {"Authorization": f"Bearer {data.api_token.read_text().strip()}"}
-    task = await (await api.put("/v1/tasks/task-one", json={"message": "Find the price"}, headers=bearer)).json()
+    browser = pool.add_browser()
+    task = await (await api.put("/v1/tasks/task-one", json={"message": "Find the price", "browser": browser},
+                                headers=bearer)).json()
     assert task["files_folder"] == "/home/owner/.stealthbox2/data/tasks/task-one/files"
     listed = (await (await api.get("/v1/tasks", headers=bearer)).json())["tasks"][0]
     assert listed["files_folder"] == task["files_folder"]
@@ -176,7 +178,8 @@ async def test_an_unhandled_error_is_a_json_500_with_no_details_and_is_logged(ap
 
     pool.run = explode
     with caplog.at_level(logging.ERROR, logger="stealthbox.api"):
-        response = await api.put("/v1/tasks/task-one", json={"message": "hi"}, headers=bearer)
+        response = await api.put("/v1/tasks/task-one", json={"message": "hi", "browser": pool.add_browser()},
+                                 headers=bearer)
     body = await response.json()
     assert response.status == 500 and body.keys() == {"error", "next"}
     assert "internal detail" not in str(body) and "Traceback" not in str(body)

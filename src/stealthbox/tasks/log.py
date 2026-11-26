@@ -17,8 +17,8 @@ from stealthbox.data import append_private_line
 
 # \Z, not $: $ matches before a final newline, which the file system takes into a folder's name.
 TASK_ID = re.compile(r"\A[A-Za-z0-9_-]{6,64}\Z")
-# A tab of the main browser: its CDP target id.
-TAB_ID = re.compile(r"\A[A-Fa-f0-9]{8,64}\Z")
+# A bot's browser (stealthbox open): b_ and 22 letters and digits.
+BROWSER_ID = re.compile(r"\Ab_[A-Za-z0-9]{22}\Z")
 STEPS_FILE = "steps.jsonl"
 
 CALLER, USER, STEALTHBOX, SYSTEM = "caller", "user", "stealthbox", "system"
@@ -72,7 +72,7 @@ class State:
     result: Result | None
     site: str | None
     message: str | None         # the task's first message
-    tab: str | None             # the caller's tab of the main browser its runs work in; None: a browser of its own
+    browser: str | None         # the bot's browser its runs work in (its id)
     created: float
     updated: float
     seq: int
@@ -128,7 +128,7 @@ def fold(entries: list[dict]) -> State:
                             files=tuple(last_end.get("files") or ()), cost_usd=last_end.get("cost_usd") or 0.0,
                             seq=last_end["seq"])
     return State(state=state, paused=paused and state == WORKING, closed=closed, waiting=waiting, result=result,
-                 site=site, message=first_message, tab=entries[0].get("tab"), created=entries[0]["time"],
+                 site=site, message=first_message, browser=entries[0].get("browser"), created=entries[0]["time"],
                  updated=entries[-1]["time"], seq=entries[-1]["seq"], running=running, queued=queued)
 
 
@@ -138,7 +138,7 @@ def view(task_id: str, state: State, steps: int, entries: list[dict] | None = No
     things are for the caller (api/handlers/tasks.py)."""
     task = {
         "id": task_id, "state": state.state, "paused": state.paused, "closed": state.closed, "site": state.site,
-        "message": state.message, "tab": state.tab, "created": state.created, "updated": state.updated,
+        "message": state.message, "browser": state.browser, "created": state.created, "updated": state.updated,
         "seq": state.seq, "steps": steps, "waiting": None, "result": None,
     }
     if state.waiting is not None:

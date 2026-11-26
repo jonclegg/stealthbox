@@ -1,0 +1,143 @@
+"""Bots' browsers over HTTP, with the fake pool: open, list, read, close, take over, hand back,
+a preview, and the change counter that follows them."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+from aiohttp.test_utils import TestServer
+
+from stealthbox.api.app import create_app
+from stealthbox.tasks.log import BROWSER_ID, CALLER
+from tests.support.fake_pool import jpeg
+
+
+async def changes(api, device) -> int:
+    return (await (await api.get("/v1/changes", headers=device)).json())["changes"]
+
+
+async def test_a_bot_opens_a_browser_and_is_told_where_to_reach_it(api, bearer, pool):
+    response = await api.post("/v1/browsers", json={"site": "Example.com"}, headers=bearer)
+    assert response.status == 201
+    browser = await response.json()
+    assert BROWSER_ID.match(browser["id"]) and pool.calls == [("open", "example.com")]
+    assert browser == {"id": browser["id"], "opened": pool.browsers[browser["id"]].opened, "url": "about:blank",
+                       "title": "", "held": False, "helping": None, "egress": "direct",
+                       "cdp": f"http://127.0.0.1:9222/sessions/{browser['id']}", "input": "http://127.0.0.1:9222/input"}
+
+
+async def test_the_cdp_address_is_on_the_port_the_host_publishes(config, data, store, pool, share, smoke, key_checks,
+                                                                 clock, aiohttp_client):
+    moved = replace(config, host_cdp_port=9333)
+    api = await aiohttp_client(TestServer(create_app(moved, data, store, pool, share, smoke, validate_key=key_checks,
+                                                     clock=clock)))
+    bearer = {"Authorization": f"Bearer {data.api_token.read_text().strip()}"}
+    browser = await (await api.post("/v1/browsers", headers=bearer)).json()
+    assert browser["cdp"] == f"http://127.0.0.1:9333/sessions/{browser['id']}"
+    assert browser["input"] == "http://127.0.0.1:9333/input"
+
+
+async def test_a_body_is_optional_and_a_site_must_be_one(api, bearer, pool):
+    assert (await api.post("/v1/browsers", headers=bearer)).status == 201
+    assert pool.calls == [("open", None)]
+    assert (await api.post("/v1/browsers", json={"site": "not a site"}, headers=bearer)).status == 400
+
+
+async def test_when_none_may_open_it_is_503_and_says_what_to_run(api, bearer, pool):
+    pool.full = "all 3 browsers are in use"
+    response = await api.post("/v1/browsers", headers=bearer)
+    assert response.status == 503
+    assert await response.json() == {"error": "all 3 browsers are in use", "next": "stealthbox browsers"}
+
+
+async def test_the_list_is_newest_first_and_one_reads_alone(api, device, pool):
+    older = pool.add_browser(url="https://example.com/", title="Example", opened=1_700_000_000.0)
+    newer = pool.add_browser(opened=1_700_000_100.0)
+    listed = (await (await api.get("/v1/browsers", headers=device)).json())["browsers"]
+    assert [browser["id"] for browser in listed] == [newer, older]
+    one = await (await api.get(f"/v1/browsers/{older}", headers=device)).json()
+    assert one == {"id": older, "opened": 1_700_000_000.0, "url": "https://example.com/", "title": "Example",
+                   "held": False, "helping": None, "egress": "direct"}
+
+
+@pytest.mark.parametrize("name", ["b_" + "0" * 22, "nothing-here", "b_short"])
+async def test_a_browser_that_is_not_open_is_a_json_404(api, bearer, device, name):
+    for method, path, headers in (("GET", f"/v1/browsers/{name}", device), ("POST", f"/v1/browsers/{name}/close", bearer),
+                                  ("POST", f"/v1/browsers/{name}/take", device),
+                                  ("POST", f"/v1/browsers/{name}/give", device),
+                                  ("GET", f"/v1/browsers/{name}/shot", device)):
+        response = await api.request(method, path, headers=headers)
+        assert response.status == 404, path
+        assert await response.json() == {"error": f"no browser {name} is open", "next": "stealthbox browsers"}
+
+
+async def test_a_bot_closes_its_browser(api, bearer, device, pool):
+    browser = pool.add_browser()
+    response = await api.post(f"/v1/browsers/{browser}/close", headers=bearer)
+    assert response.status == 200 and await response.json() == {"closed": True}
+    assert (await api.get(f"/v1/browsers/{browser}", headers=device)).status == 404
+
+
+async def test_a_browser_shows_the_task_helping_in_it(api, bearer, device, pool, store):
+    browser = pool.add_browser()
+    await api.put("/v1/tasks/task-one", json={"message": "Tick the box", "browser": browser}, headers=bearer)
+    assert (await (await api.get(f"/v1/browsers/{browser}", headers=device)).json())["helping"] == "task-one"
+    pool.started("task-one")
+    pool.ask("task-one", "Which size?")
+    assert (await (await api.get(f"/v1/browsers/{browser}", headers=device)).json())["helping"] == "task-one"
+    await api.post("/v1/tasks/task-one/messages", json={"id": "answer-1", "text": "Medium"}, headers=bearer)
+    pool.started("task-one")
+    pool.finish("task-one", "Ticked.")
+    assert (await (await api.get(f"/v1/browsers/{browser}", headers=device)).json())["helping"] is None
+
+
+async def test_taking_over_holds_the_browser_and_pauses_its_help_run_until_handed_back(api, bearer, device, pool,
+                                                                                      store):
+    browser = pool.add_browser()
+    await api.put("/v1/tasks/task-one", json={"message": "Tick the box", "browser": browser}, headers=bearer)
+    pool.started("task-one")
+    taken = await api.post(f"/v1/browsers/{browser}/take", headers=device)
+    assert taken.status == 200 and (await taken.json())["held"] is True
+    assert store.state("task-one").paused
+    given = await api.post(f"/v1/browsers/{browser}/give", headers=device)
+    assert given.status == 200 and (await given.json())["held"] is False
+    assert not store.state("task-one").paused
+    assert [entry["kind"] for entry in store.entries("task-one")][-2:] == ["paused", "resumed"]
+
+
+async def test_the_shot_is_the_screen_as_a_jpeg(api, device, pool):
+    browser = pool.add_browser()
+    pool.browsers[browser].shot = jpeg((10, 120, 200))
+    response = await api.get(f"/v1/browsers/{browser}/shot", headers=device)
+    assert response.status == 200 and response.content_type == "image/jpeg"
+    assert await response.read() == pool.browsers[browser].shot
+
+
+async def test_the_change_counter_follows_the_browsers(api, bearer, device, pool):
+    before = await changes(api, device)
+    browser = (await (await api.post("/v1/browsers", headers=bearer)).json())["id"]
+    opened = await changes(api, device)
+    assert opened > before
+    pool.navigate(browser, "https://example.com/cart", "Cart")
+    moved = await changes(api, device)
+    assert moved > opened
+    await api.post(f"/v1/browsers/{browser}/take", headers=device)
+    taken = await changes(api, device)
+    assert taken > moved
+    await api.post(f"/v1/browsers/{browser}/give", headers=device)
+    given = await changes(api, device)
+    assert given > taken
+    await api.post(f"/v1/browsers/{browser}/close", headers=bearer)
+    assert await changes(api, device) > given
+
+
+async def test_a_help_run_in_a_browser_held_by_the_owner_is_still_accepted(api, bearer, device, pool, store):
+    """The bot may ask while the owner holds its browser; the run starts held (the real pool
+    pauses it) and carries on once handed back."""
+    browser = pool.add_browser()
+    await api.post(f"/v1/browsers/{browser}/take", headers=device)
+    response = await api.put("/v1/tasks/task-one", json={"message": "Tick the box", "browser": browser},
+                             headers=bearer)
+    assert response.status == 201 and pool.runs("task-one") == [2]
+    assert store.entries("task-one")[0]["from"] == CALLER
