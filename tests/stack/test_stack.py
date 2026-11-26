@@ -107,13 +107,15 @@ def test_two_bots_never_reach_each_others_pages(stack):
     assert stack.box.inputs == []
 
 
-def test_at_the_cap_a_bot_is_told_no_and_shown_the_browsers(make_stack):
+def test_at_the_cap_a_bot_is_told_to_close_one_of_its_own_or_wait(make_stack):
     stack = make_stack(task_browsers=2)
     stack.open()
     stack.open()
     refused = stack.client("open")
     assert refused.code == 1
-    assert refused.json["error"] == "all 2 browsers are in use" and refused.json["next"] == "stealthbox browsers"
+    assert refused.json["error"] == ("all 2 browsers are in use: close a browser you opened yourself (stealthbox close "
+                                     "<your browser's id>) or wait; there is no queue")
+    assert refused.json["next"] == "stealthbox close <your browser's id>"
 
 
 def test_an_unused_browser_closes_but_one_the_owner_holds_does_not(make_stack):
