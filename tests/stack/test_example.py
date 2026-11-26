@@ -42,17 +42,12 @@ def test_the_example_searches_a_front_page_with_real_input_through_the_box(tmp_p
         assert enter == {"type": "key", "keys": "Return"}
         # It worked in the bot's browser and left it open, in the page it opened with: no page of its own.
         assert box.browsers[browser].running and box.opened == [(browser, {})]
+        # One page before, one page after: it opened none of its own (Grok Bot's report, 2026-11-26).
+        with urllib.request.urlopen(f"{box.url}/sessions/{browser}/json/list", timeout=30) as answer:
+            pages = [target for target in json.loads(answer.read()) if target["type"] == "page"]
+        assert len(pages) == 1 and pages[0]["id"] == sent["target"]
     finally:
         box.stop()
-
-
-def test_the_example_works_in_the_browsers_own_page():
-    """A second page clashes with one page per browser: Stealthbox's agent helps in the front
-    page, and the console shows one (Grok Bot's report, 2026-11-26)."""
-    source = EXAMPLE.read_text()
-    assert "pages[0]" in source and "new_page" not in source and "page.close()" not in source
-    agents = (EXAMPLE.parents[1] / "AGENTS.md").read_text()
-    assert "`pages[0]`: work in that page and open no other" in agents
 
 
 def test_the_example_never_uses_cdp_input():

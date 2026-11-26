@@ -78,8 +78,8 @@ def main() -> None:
     with sync_playwright() as playwright:
         browser = playwright.chromium.connect_over_cdp(f"{arguments.box}/sessions/{arguments.browser}")
         profile = browser.contexts[0]           # a copy of the saved profile: the owner's cookies and sign-ins
-        # The page your browser opened with: work in it, and open no other. Stealthbox's agent
-        # helps in the front page, and one page is all the owner sees in the console.
+        # The page your browser opened with: work in it rather than opening one of your own.
+        # The owner sees, and Stealthbox's agent helps in, whichever page is in front.
         page = profile.pages[0]
         page.goto(f"https://{arguments.site}/", wait_until="domcontentloaded", timeout=LOAD_SECONDS * 1000)
         x, y = a_point_inside(page, "input[type=search], input[name=q], [role=searchbox]")
