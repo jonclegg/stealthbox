@@ -10,6 +10,7 @@
 import { act } from './action.js';
 import { request } from './api.js';
 import { announce, byId, element } from './dom.js';
+import { leaveFullScreen, wireFullScreen } from './fullscreen.js';
 import { LiveView } from './live.js';
 import { LongPoll } from './poll.js';
 
@@ -30,6 +31,7 @@ export function siteOf(browser) {
 export class Browsers {
   constructor() {
     this.live = new LiveView();
+    wireFullScreen();
     this.list = null;               // the browsers as last read, newest first
     this.picked = null;             // the id the address asks for, or null for the newest
     this.shown = null;              // the id on screen
@@ -70,6 +72,7 @@ export class Browsers {
   }
 
   hide() {
+    leaveFullScreen();
     this.visible = false;
     byId('browser-screen').hidden = true;
     byId('empty-screen').hidden = true;
@@ -149,12 +152,19 @@ export class Browsers {
       else preview.removeAttribute('aria-current');
     }
     if (browser === null) {
-      if (this.shown !== null) this.live.close();
+      if (this.shown !== null) {
+        this.live.close();
+        // Out of sight (another Space, a locked phone) the view lets go but full screen stays for the return.
+        if (document.visibilityState === 'visible') leaveFullScreen();
+      }
       this.shown = null;
       document.title = 'Stealthbox console';
       return;
     }
     if (browser.id !== this.shown) {
+      // Another browser taking the screen (a newer one opened) must not do it unseen: in full
+      // screen the strip that would show the change is covered.
+      if (this.shown !== null) leaveFullScreen();
       this.shown = browser.id;
       byId('actions-error').replaceChildren();
       this.live.open(browser.id);

@@ -187,6 +187,17 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 .browser > .error, .browser > .done-note { flex: none; }
 /* While the owner types on a phone, the screen gets the room. */
 .app[data-typing] .browser-head, .app[data-typing] .helping, .app[data-typing] .strip { display: none; }
+/* Full screen: the browser's own (:fullscreen), or the view over the whole window where an
+   element cannot have it (iPhone Safari). The header goes under the screen. */
+.browser:fullscreen { background: var(--ground); padding: 8px; gap: 8px; }
+/* Each kind in rules of its own: a browser that does not know :fullscreen drops the whole rule. */
+.browser:fullscreen .browser-head { order: 2; }
+.browser:fullscreen .helping, .browser:fullscreen > .error { order: 3; }
+body.expanded .browser .browser-head { order: 2; }
+body.expanded .browser .helping, body.expanded .browser > .error { order: 3; }
+body.expanded .browser { position: fixed; inset: 0; z-index: 40; background: var(--ground);
+                         padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+                                  max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
 
 /* ---------- the strip: a preview of every open browser ---------- */
 .strip { flex: none; display: flex; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain;
