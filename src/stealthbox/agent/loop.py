@@ -58,16 +58,16 @@ ERROR_CHARACTERS = 200
 TODAY = "%A %d %B %Y"
 # Steps whose page navigated under a call: tried again, as a closed tab is replaced.
 NAVIGATED = ("Execution context was destroyed", "navigat")
-# Told on every step of a run in the caller's own tab of the main browser.
-IN_CALLERS_TAB = ("You are working in the caller's own tab: the caller was driving this page itself, got stuck, "
-                  "and handed it to you to get it unstuck. Do what the latest message asks, here, from where the "
-                  "page is now: do not go to another page, open or close tabs, or redo what the caller already did, "
-                  "unless the message asks. When it is done, reply; the caller carries on in this tab from where you "
-                  "leave it.")
-TAB_CLOSED = ("Your tab was closed (or the main browser stopped) while Stealthbox worked in it, so this stopped "
-              "there; no other tab was used.")
-TAB_HUNG = ("The page in your tab stopped answering for {seconds:g} s, so Stealthbox stopped here without closing "
-            "it. The tab is still open, though the page may still be busy.")
+# Told on every step of a run in the caller's own page, in the caller's browser.
+IN_CALLERS_PAGE = ("You are working in the caller's own page: the caller was driving this page itself, got stuck, "
+                   "and handed it to you to get it unstuck. Do what the latest message asks, here, from where the "
+                   "page is now: do not go to another page, open or close tabs, or redo what the caller already "
+                   "did, unless the message asks. When it is done, reply; the caller carries on in this page from "
+                   "where you leave it.")
+PAGE_CLOSED = ("Your page was closed (or your browser closed) while Stealthbox worked in it, so this stopped there; "
+               "no other page was used.")
+PAGE_HUNG = ("Your page stopped answering for {seconds:g} s, so Stealthbox stopped here without closing it. The "
+             "page is still open, though it may still be busy.")
 DIALOG_ANSWERS = {"ok": "OK", "cancel": "Cancel"}
 
 
@@ -99,18 +99,14 @@ class Job:
     # Called from the watchdog's thread while the job's thread is stuck in a hung call.
     close_tab: Callable[[str], None]
     on_step: Callable[[Step], None]     # each step, once it is on disk; called on the job's thread
-    # Called with the site `open` is about to enter and the page, before loading it; returns
-    # the page to enter it from (in another browser when the site needs another way out)
-    # and a note for the step's log line. None: every site is entered from the page.
-    enter_site: Callable[[str, Page], tuple[Page, str]] | None = None
-    # The caller's own tab of the main browser (its CDP target id) that `page` is, when the run
-    # works there to get the caller unstuck; None when the task has a browser of its own.
-    tab: str | None = None
-    # In the caller's tab, what the watchdog does instead of closing it: stops the tab's
+    # The caller's own page (its CDP target id) that `page` is, in the caller's browser: a help
+    # run works there to get the caller unstuck. None for the smoke test, in a browser of its own.
+    callers_page: str | None = None
+    # In the caller's page, what the watchdog does instead of closing it: stops the page's
     # running script, so a hung call returns.
     stop_scripts: Callable[[], None] | None = None
-    # In the caller's tab, called from the watchdog's thread when a call is still stuck after
-    # the tab's script was stopped: cuts the run's connection to the browser, so the call fails.
+    # In the caller's page, called from the watchdog's thread when a call is still stuck after
+    # the page's script was stopped: cuts the run's connection to the browser, so the call fails.
     cut_off: Callable[[], None] | None = None
 
 
@@ -119,11 +115,11 @@ def work(job: Job) -> Outcome:
     for name in ("shots", "files"):
         (job.folder / name).mkdir(mode=0o700, parents=True, exist_ok=True)
     job.watcher.watch(job.page.context)
-    notices = [IN_CALLERS_TAB] if job.tab is not None else []
+    notices = [IN_CALLERS_PAGE] if job.callers_page is not None else []
     notices.extend(job.watcher.take_back(job.page, job.controls))
     watchdog = Watchdog(lambda target: _free_hung_tab(job, target), job.config.watchdog_seconds,
                         on_stuck=job.cut_off, grace=job.config.hung_call_grace_seconds)
-    tabs = Tabs(job.page, watchdog, job.page if job.tab is not None else None)
+    tabs = Tabs(job.page, watchdog, job.page if job.callers_page is not None else None)
     run = Run(job=job, page=job.page, watcher=job.watcher, watchdog=watchdog, tabs=tabs)
     try:
         outcome = _answer_open_dialogs(run, notices) or _steps(run, notices)
@@ -166,19 +162,19 @@ def _steps(run: Run, notices: list[str]) -> Outcome:
         if job.controls.cancelled:
             return _outcome(run, CANCELLED, "Stopped before it was done.")
         if run.watchdog.hung:
-            return _outcome(run, FAILED, TAB_HUNG.format(seconds=job.config.watchdog_seconds), BROWSER)
+            return _outcome(run, FAILED, PAGE_HUNG.format(seconds=job.config.watchdog_seconds), BROWSER)
         if run.tabs.lost():
-            return _outcome(run, FAILED, TAB_CLOSED, BROWSER)
+            return _outcome(run, FAILED, PAGE_CLOSED, BROWSER)
         try:
             ending = _step(run, screens, first + index, notices)
         except TabLost:
-            return _outcome(run, FAILED, TAB_CLOSED, BROWSER)
+            return _outcome(run, FAILED, PAGE_CLOSED, BROWSER)
         except PlaywrightError as error:
             if run.watchdog.hung:
-                # The call freed in the caller's tab, or the connection cut under it.
-                return _outcome(run, FAILED, TAB_HUNG.format(seconds=job.config.watchdog_seconds), BROWSER)
+                # The call freed in the caller's page, or the connection cut under it.
+                return _outcome(run, FAILED, PAGE_HUNG.format(seconds=job.config.watchdog_seconds), BROWSER)
             if run.tabs.lost():
-                return _outcome(run, FAILED, TAB_CLOSED, BROWSER)
+                return _outcome(run, FAILED, PAGE_CLOSED, BROWSER)
             if not run.tabs.closed(run.page) and not any(words in str(error) for words in NAVIGATED):
                 raise
             # The tab closed (the watchdog closed a hung one, or someone did), or the page
@@ -200,9 +196,9 @@ def _steps(run: Run, notices: list[str]) -> Outcome:
 
 
 def _free_hung_tab(job: Job, target: str) -> bool:
-    """For the watchdog: the caller's own tab has its script stopped, never closed; any other
-    (a task's own, or a window the caller's tab opened) is closed. Whether it was closed."""
-    if target == job.tab:
+    """For the watchdog: the caller's own page has its script stopped, never closed; any other
+    (a window the caller's page opened, or the smoke test's) is closed. Whether it was closed."""
+    if target == job.callers_page:
         job.stop_scripts()
         return False
     job.close_tab(target)
@@ -210,7 +206,7 @@ def _free_hung_tab(job: Job, target: str) -> bool:
 
 
 def _answer_open_dialogs(run: Run, notices: list[str]) -> Outcome | None:
-    """In the caller's tab: each dialog held open is put to the model, which says OK or
+    """In the caller's page: each dialog held open is put to the model, which says OK or
     Cancel, and is answered so; a line for each goes to the notices. An outcome when the
     model cannot say."""
     job = run.job
@@ -232,7 +228,7 @@ def _answer_open_dialogs(run: Run, notices: list[str]) -> Outcome | None:
             return _outcome(run, FAILED, str(error)[:ERROR_CHARACTERS], MODEL)
         if not _dialog_answer(parsed):
             return _outcome(run, FAILED, f"The model did not say how to answer the {dialog.type} dialog {message!r} "
-                                         f"open in your tab; it is still open.", MODEL)
+                                         f"open in your page; it is still open.", MODEL)
         accepted = parsed["answer"] == "ok"
         try:
             if accepted:

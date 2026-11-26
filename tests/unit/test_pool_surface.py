@@ -134,7 +134,7 @@ def grabbed(monkeypatch, display) -> list:
 
 def test_a_window_maximized_again_is_measured_after_it_is(grabbed):
     page = ShrunkWindow()
-    shot = ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data")).screenshot()
+    shot = ScreenSurface(None, "s_one", ":100", page, Config(data_dir="/data")).screenshot()
     assert page.maximized
     assert grabbed == [{"left": 0, "top": 25 + 1055 - 968, "width": 1920, "height": 968}]
     assert (shot.width, shot.height) == (1920, 968)
@@ -163,14 +163,14 @@ class MinimizedWindow(ShrunkWindow):
 
 def test_a_hidden_tab_brought_to_the_front_is_painted_before_it_is_grabbed(grabbed):
     page = MinimizedWindow(grabbed)
-    ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data")).screenshot()
+    ScreenSurface(None, "s_one", ":100", page, Config(data_dir="/data")).screenshot()
     bring, wait, region = grabbed
     assert bring == "bring to front" and 400 <= wait <= 800 and region["width"] == 1920
 
 
 def test_the_wait_for_a_restored_window_is_the_configs(grabbed):
     page = MinimizedWindow(grabbed)
-    ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data", window_restore_seconds=(1.0, 1.0))).screenshot()
+    ScreenSurface(None, "s_one", ":100", page, Config(data_dir="/data", window_restore_seconds=(1.0, 1.0))).screenshot()
     assert grabbed[1] == 1000
 
 
@@ -210,7 +210,7 @@ def test_a_flat_grab_of_a_page_with_content_is_refused(grabbed, display):
     display["flat"] = (242, 244, 245, 255)
     page = RenderedPage(has_content=True)
     with pytest.raises(SurfaceError, match="flat colour"):
-        ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data")).screenshot()
+        ScreenSurface(None, "s_one", ":100", page, Config(data_dir="/data")).screenshot()
     assert page.rendered[0]["clip"] == {"x": 0, "y": 0, "width": 1920, "height": 968, "scale": surface.RENDER_SCALE}
 
 
@@ -218,11 +218,11 @@ def test_a_flat_grab_of_a_page_of_one_colour_is_the_page(grabbed, display):
     # An empty page, or a white page of invisible controls: refusing every page that laid
     # out elements failed the in-image screen tests, whose pages are just that (22.11.2026).
     display["flat"] = (255, 255, 255, 255)
-    shot = ScreenSurface(None, lambda: ":100", RenderedPage(has_content=False), Config(data_dir="/data")).screenshot()
+    shot = ScreenSurface(None, "s_one", ":100", RenderedPage(has_content=False), Config(data_dir="/data")).screenshot()
     assert (shot.width, shot.height) == (1920, 968)
 
 
 def test_a_grab_with_content_is_not_rendered_again(grabbed, display):
     page = RenderedPage(has_content=True)
-    ScreenSurface(None, lambda: ":100", page, Config(data_dir="/data")).screenshot()
+    ScreenSurface(None, "s_one", ":100", page, Config(data_dir="/data")).screenshot()
     assert page.rendered == []

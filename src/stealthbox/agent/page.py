@@ -396,12 +396,12 @@ class Watcher:
     "Pay $480?"), and the model is told so it can do the action again: an open dialog blocks
     every script in its page. One watcher serves a browser across its runs.
 
-    A task in the caller's own tab of the main browser (`tab`, its target id) watches that tab
-    and the windows it opens, and nothing else: the caller's other tabs, their dialogs and
-    their downloads are the caller's."""
+    A help run in the caller's own page (`callers_page`, its target id) watches that page and
+    the windows it opens, and nothing else: the caller's other pages, their dialogs and their
+    downloads are the caller's."""
 
-    def __init__(self, tab: str | None) -> None:
-        self.tab = tab
+    def __init__(self, callers_page: str | None) -> None:
+        self.callers_page = callers_page
         self.controls: Controls | None = None    # the run's, while the agent has the browser
         self.downloads: list[Download] = []
         self.dialogs: list[str] = []
@@ -411,20 +411,20 @@ class Watcher:
     def watch(self, context: BrowserContext) -> None:
         if context in self.contexts:
             return
-        if self.tab is None:
+        if self.callers_page is None:
             for page in context.pages:
                 self._watch_page(page)
             context.on("page", self._watch_page)
         else:
             for page in context.pages:
-                if not page.is_closed() and target_id(page) == self.tab:
+                if not page.is_closed() and target_id(page) == self.callers_page:
                     self._watch_page(page)
         self.contexts.append(context)
 
     def _watch_page(self, page: Page) -> None:
         page.on("download", self._download)
         page.on("dialog", self._dialog)
-        if self.tab is not None:
+        if self.callers_page is not None:
             page.on("popup", self._watch_page)
 
     def _download(self, download: Download) -> None:
@@ -445,11 +445,11 @@ class Watcher:
         on each dialog that opened while it did not have it and was dismissed now. The round
         trip first hands over the events of dialogs that opened while the person had it.
 
-        In the caller's tab none is dismissed: a dialog open there may be the very thing the
+        In the caller's page none is dismissed: a dialog open there may be the very thing the
         caller is stuck on, so it stays held for the model to answer (`open_dialogs`)."""
         deliver_events(page.context.browser)
         self.controls = controls
-        if self.tab is not None:
+        if self.callers_page is not None:
             return []
         held, self.held = self.held, []
         return [self._dismiss(dialog) for dialog in held]
@@ -632,7 +632,7 @@ class Watchdog:
                     continue
                 self.notes.append(f"the tab stopped answering for {self.seconds:.0f} s, so Stealthbox stopped the "
                                   f"page's running script")
-            # The caller's tab: never closed; the run ends, and a call still stuck is cut off.
+            # The caller's page: never closed; the run ends, and a call still stuck is cut off.
             self.hung = True
             with self.lock:
                 self.freed = (time.monotonic(), generation)
@@ -643,7 +643,7 @@ class Watchdog:
 
 
 class TabLost(Exception):
-    """The caller's tab a run works in has closed, or its browser has gone."""
+    """The caller's page a run works in has closed, or its browser has gone."""
 
 
 class Tabs:
@@ -654,8 +654,8 @@ class Tabs:
     step (a course player, a sign-in popup), maybe a moment after the click, is followed:
     bringing the opener back to the front instead hid a course player behind it.
 
-    A run in the caller's own tab (`callers`) never takes another of the caller's tabs or
-    opens one: a window closed takes it back to the caller's tab, and once the caller's tab
+    A run in the caller's own page (`callers`) never takes another of the caller's pages or
+    opens one: a window closed takes it back to the caller's page, and once the caller's page
     itself is closed (`lost`) the run is over.
     """
 
@@ -669,7 +669,7 @@ class Tabs:
         return page.is_closed() or known_target_id(page) in self.watchdog.closed
 
     def lost(self) -> bool:
-        """Whether the caller's tab the run works in has closed (or its browser gone)."""
+        """Whether the caller's page the run works in has closed (or its browser gone)."""
         return self.callers is not None and self.closed(self.callers)
 
     def opened(self, page: Page, new: Page) -> None:
@@ -685,10 +685,10 @@ class Tabs:
             page = opener
             repairs.append(f"the window closed; back on {page_url(page)[:URL_SHOWN]}")
         if self.lost():
-            raise TabLost("the caller's tab was closed")
+            raise TabLost("the caller's page was closed")
         if self.closed(page) and self.callers is not None:
             page = self.callers
-            repairs.append(f"the window closed; back in the caller's tab, on {page_url(page)[:URL_SHOWN]}")
+            repairs.append(f"the window closed; back in the caller's page, on {page_url(page)[:URL_SHOWN]}")
         if self.closed(page):
             site = site_of(last_url)
             same_site = [item for item in page.context.pages

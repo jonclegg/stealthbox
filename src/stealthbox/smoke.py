@@ -3,8 +3,8 @@
 The sites are the caller's, or with none named, the ones the bot-check module lists. Each
 is entered at its front page, as a person typing its address would; a bot check on it is
 worked by the agent (when the model key is set); and the page it lands on is screenshotted
-into <data>/smoke/<id>/. It runs in a task browser of its own, so it never shares a tab or
-a screen with a task.
+into <data>/smoke/<id>/. It runs in a browser of its own, so it never shares a page or a
+screen with a bot's browser.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from stealthbox.agent.loop import Job, first_line
 from stealthbox.agent.page import scan
 from stealthbox.agent.types import Controls, SurfaceError
 from stealthbox.pool.box import BoxError
-from stealthbox.pool.browser import Services, TaskBrowser
+from stealthbox.pool.browser import Services, BoxBrowser
 from stealthbox.pool.pool import TaskPool
 from stealthbox.tasks.log import CALLER
 
@@ -34,8 +34,8 @@ CHALLENGE_MESSAGE = ("A bot check is blocking this page. Work it so the real pag
 
 
 def smoke_key(smoke_id: str) -> str:
-    """The box's key for a smoke test's browser: with a dot, which no task id has, so it is
-    never a task's browser (session_key)."""
+    """The box's key for a smoke test's browser: never a bot's browser's (b_ and 22 letters
+    and digits)."""
     return f"s_smoke.{smoke_id}"
 
 
@@ -59,7 +59,7 @@ class Smoke:
             run = self.runs.get(smoke_id)
             return None if run is None else {"state": run["state"], "results": list(run["results"])}
 
-    def _visit_all(self, smoke_id: str, sites: list[str], browser: TaskBrowser) -> None:
+    def _visit_all(self, smoke_id: str, sites: list[str], browser: BoxBrowser) -> None:
         """The chore, on the browser's worker: whatever goes wrong at a site is that site's
         result, so it never ends the worker, which would take the API down with it."""
         try:
@@ -76,21 +76,21 @@ class Smoke:
             with self.lock:
                 self.runs[smoke_id]["state"] = "done"
 
-    def _visit(self, smoke_id: str, site: str, browser: TaskBrowser) -> dict:
+    def _visit(self, smoke_id: str, site: str, browser: BoxBrowser) -> dict:
         """One site's result; a failure is a result, never an exception."""
         services = self.services
         config = services.config
         folder = services.data.folder("smoke", smoke_id)
         result = {"site": site, "reached": False, "screenshot": None, "error": None}
         try:
-            context = browser.connect(None).context
+            context = browser.connect()
         except (BoxError, PlaywrightError) as error:
             result["error"] = f"the browser could not be opened: {first_line(error)}"
             return result
         before = set(context.pages)
         try:
             page = context.new_page()
-            browser.surface.use(page)
+            browser.use(page)
             page.bring_to_front()
             page.goto(f"https://{site}/", wait_until="domcontentloaded", timeout=config.load_seconds * 1000)
             page.wait_for_timeout(random.uniform(*config.smoke_settle_seconds) * config.pause_scale * 1000)
