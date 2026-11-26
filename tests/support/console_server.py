@@ -1,13 +1,21 @@
 """The real API application on a localhost port, in a thread, for the console's browser
-tests: a real task store and data folder, the FakePool playing the runs, a fake screen for
-the live view, and small fakes where the API meets the smoke test and
-OpenRouter. It can be stopped and started again on the same port and data, as a restart.
+tests: a real task store and data folder, the FakePool keeping bots' browsers and playing
+the runs, a fake screen for every browser's live view, and small fakes where the API meets
+the smoke test and OpenRouter. It can be stopped and started again on the same port and
+data, as a restart (the browsers are the fake pool's, so a restart starts with none).
 
     server = ConsoleServer(tmp_path, screen.path)
-    server.create("task-one", "Find a coffee maker under $50")
+    browser = server.open_browser("https://shop.example/", "Shop")     # as a bot's `stealthbox open`
+    server.navigate(browser, "https://shop.example/cart", "Cart")     # its front page moved
+    server.shot(browser, jpeg((20, 120, 200)))                        # what GET /v1/browsers/{id}/shot answers
+    server.create("task-one", "Get past the check", browser=browser)  # a help run in it
     server.started("task-one")
     server.step("task-one", "Clicked Search", observation="The shop's front page")
-    server.ask("task-one", USER, "Sign in to example.com, please.")
+    server.ask("task-one", "Sign in to the shop, please.", url=server.console_link(browser))
+    server.close_browser(browser)
+
+Taking a browser over and handing it back are the console's own calls (POST
+/v1/browsers/{id}/take and /give); `server.browser(id)` reads what the API answers for it.
 """
 
 from __future__ import annotations
@@ -81,7 +89,7 @@ class ConsoleServer:
         self.store = TaskStore(self.data)
         self.store.recover()
         self.pool = FakePool(self.store)
-        self.pool.viewer_socket = self.screen_socket
+        self.pool.screen_socket = self.screen_socket
         self.app = create_app(self.config, self.data, self.store, self.pool,
                               Share(self.config, command=[str(fake_cloudflared(self.folder))]),
                               FakeSmoke(), validate_key=accept_key)
@@ -140,11 +148,39 @@ class ConsoleServer:
     def context(self):
         return self.app[CONTEXT]
 
+    # Bots' browsers
+
+    def open_browser(self, url: str = "about:blank", title: str = "", opened: float | None = None) -> str:
+        """A bot's browser, open on `url`; its id."""
+        return self.pool.add_browser(url=url, title=title, opened=opened)
+
+    def navigate(self, browser: str, url: str, title: str = "") -> None:
+        """Its front page moved, as the pool sees at its next check: the change counter moves."""
+        self.pool.navigate(browser, url, title)
+
+    def shot(self, browser: str, image: bytes) -> None:
+        """What GET /v1/browsers/{id}/shot answers for it from now on (a JPEG)."""
+        self.pool.browsers[browser].shot = image
+
+    def close_browser(self, browser: str) -> None:
+        """Its bot closed it."""
+        self.pool.close_browser(browser)
+
+    def browser(self, browser: str) -> dict:
+        """The browser as GET /v1/browsers/{id} answers it."""
+        return self.pool.view(browser)
+
+    def console_link(self, browser: str) -> str:
+        return self.context.share.console_link(browser)
+
     # Playing a run
 
-    def create(self, task_id: str, text: str, sender: str = CALLER) -> None:
-        accepted = self.store.create(task_id, text, sender)
+    def create(self, task_id: str, text: str, sender: str = CALLER, browser: str | None = None) -> str:
+        """A task helping in `browser` (a new one when not given); its browser."""
+        browser = browser or self.open_browser()
+        accepted = self.store.create(task_id, text, sender, browser=browser)
         self.pool.run(task_id, accepted.run)
+        return browser
 
     def message(self, task_id: str, message_id: str, text: str, sender: str = CALLER, answers: int | None = None):
         accepted = self.store.message(task_id, message_id, text, sender, answers)
@@ -171,8 +207,9 @@ class ConsoleServer:
         self.store.step_recorded(task_id)
         return step
 
-    def ask(self, task_id: str, who: str, text: str, url: str | None = None, site: str = "example.com") -> None:
-        self.pool.ask(task_id, who, text, url=url, site=site)
+    def ask(self, task_id: str, text: str, url: str | None = None, site: str = "example.com") -> None:
+        """The run asks its caller; with `url` (the console at its browser) the owner must act there."""
+        self.pool.ask(task_id, text, url=url, site=site)
 
     def finish(self, task_id: str, text: str, outcome: str = DONE, why: str | None = None,
                files: dict[str, bytes] | None = None, site: str = "example.com") -> None:

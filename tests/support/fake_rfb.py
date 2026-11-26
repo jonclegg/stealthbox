@@ -4,7 +4,7 @@ image), and records the pointer, key and clipboard messages it receives. It list
 unix socket, as the box's RFB servers do.
 
     screen = FakeScreen(width=1280, height=800)
-    pool.viewer_socket = screen.path
+    pool.screen_socket = screen.path        # every browser's screen
     ...
     assert screen.pointer_events() and not screen.keys()
 """
