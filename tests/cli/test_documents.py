@@ -166,8 +166,8 @@ def real_fields(run, api):
                  ("result", "stealthbox", {"message": 2, "outcome": "done", "why": None, "text": "$59.",
                                            "files": ["shoes.png"], "cost_usd": 0.04, "site": "shop.example.com"})],
         "wait-task": [message("Buy."), ("started", "stealthbox", {"message": 2}),
-                 ("question", "stealthbox", {"message": 2, "for": "user", "text": "Sign in.",
-                                             "url": "http://127.0.0.1:8423/console#wait-task", "cost_usd": 0.01,
+                 ("question", "stealthbox", {"message": 2, "for": "caller", "text": "Sign in.",
+                                             "url": "http://127.0.0.1:8423/console#b_0", "cost_usd": 0.01,
                                              "site": "shop.example.com"})],
         "ask-task": [message("Order."), ("started", "stealthbox", {"message": 2}),
                 ("question", "stealthbox", {"message": 2, "for": "caller", "text": "Which size?", "url": None,
@@ -182,8 +182,8 @@ def real_fields(run, api):
     found = set()
     outputs = [run("task", name, "--json").json for name in seeds]
     outputs += [run(*arguments, "--json").json for arguments in (
-        ("status",), ("tasks",), ("share",), ("unshare",), ("key",), ("password",),
-        ("stop-task", "work-task"), ("close", "done-task"), ("smoke", "example.com"),
+        ("status",), ("tasks",), ("share",), ("unshare",), ("key",), ("password",), ("open",), ("browsers",),
+        ("close", api.browser()), ("stop-task", "work-task"), ("close-task", "done-task"), ("smoke", "example.com"),
         ("wait", "ask-task", "--seconds", "0"))]
     api.set_model_key(False)
     outputs.append(run("status", "--json").json)
@@ -331,12 +331,19 @@ def test_the_drive_it_yourself_lines_are_exact():
     port = yaml.safe_load(read("box/compose.yml"))["services"]["box"]["ports"][0]
     assert port == "127.0.0.1:${STEALTHBOX_CDP_PORT:-9222}:9222" and "http://127.0.0.1:9222" in line
     server = read("src/stealthbox/box/server.py")
-    assert '"/input"' in server and 'body.get("target")' in server and 'body.get("actions")' in server
-    assert '`POST http://127.0.0.1:9222/input` (`{"target": "<tab\'s target id>", "actions": [...]}`)' in line
+    assert '"/input"' in server and 'body.get("browser")' in server and 'body.get("target")' in server
+    assert 'body.get("actions")' in server
+    assert ('`POST http://127.0.0.1:9222/input` (`{"browser": "<your browser\'s id>", "target": "<page\'s target id>", '
+            '"actions": [...]}`)') in line
+    assert 'connect_over_cdp("http://127.0.0.1:9222/sessions/<id>")' in line
     example = read("examples/drive_it_yourself.py")
+    for name in ("connect_over_cdp", "contexts[0]", "/input", "/sessions/", "stealthbox open",
+                 f"patchright=={patchright_fixes.PATCHRIGHT_VERSION}",
+                 "~/.stealthbox2/app/src/stealthbox/box/patchright_fixes.py"):
+        assert name in example, name
     for name in ("connect_over_cdp", "contexts[0]", "/input", f"patchright=={patchright_fixes.PATCHRIGHT_VERSION}",
                  "~/.stealthbox2/app/src/stealthbox/box/patchright_fixes.py"):
-        assert name in example and name in line, name
+        assert name in line, name
 
 
 def test_the_document_never_contradicts_itself_on_the_data_folder():
@@ -390,31 +397,18 @@ def test_the_hand_off_lines_name_the_password_first():
     assert "When the owner names another address" in text and "`install.sh`" in text
 
 
-def test_the_command_the_document_says_is_safe_to_run_twice_is(run, api):
-    """Run three times against the real API, the line AGENTS.md shows starts one run."""
+def test_the_getting_unstuck_command_works_in_the_bots_browser_and_is_safe_to_run_twice(run, api):
+    """Run three times against the real API, the line AGENTS.md shows starts one run, in the browser it names."""
     text = read("AGENTS.md")
-    assert "To make a command safe to run twice (your shell may stop it), give it `--task` and `--message-id`" in text
-    [words] = [words for _, words in command_lines(text)
-               if "--message-id" in words and "--task" in words and "--tab" not in words]
-    values = {"<goal>": "finish", "<your-task-id>": "doc-errand", "<your-message-id>": "doc-goal-1"}
-    filled = [values.get(word, word) for word in words]
-    assert filled != words
-    for _ in range(3):
-        assert run(*filled).code == 0
-    assert api.pool.runs("doc-errand") == [2]
-
-
-def test_the_getting_unstuck_command_works_in_the_callers_tab_and_is_safe_to_run_twice(run, api):
-    text = read("AGENTS.md")
-    [words] = [words for _, words in command_lines(text) if "--tab" in words]
-    tab = "4F1C0A2B9D8E7F6A5B4C3D2E1F0A9B8C"
-    api.pool.tabs.add(tab)
-    values = {"<target-id>": tab, "<your-task-id>": "doc-unstuck", "<your-message-id>": "doc-unstuck-1",
+    assert "to make a command safe to run twice (your shell may stop it), give it `--task` and `--message-id`" in text
+    [words] = [words for _, words in command_lines(text) if "--browser" in words and "--message-id" in words]
+    browser = api.browser()
+    values = {"<id>": browser, "<your-task-id>": "doc-unstuck", "<your-message-id>": "doc-unstuck-1",
               "<what you need, in a sentence>": "finish"}
     filled = [values.get(word, word) for word in words]
     assert filled != words and "<" not in " ".join(filled)
-    for _ in range(2):
+    for _ in range(3):
         result = run(*filled)
-        assert result.code == 0 and result.json["task"]["tab"] == tab
+        assert result.code == 0 and result.json["task"]["browser"] == browser
     assert api.pool.runs("doc-unstuck") == [2]
-    assert "Do not touch the tab until `task.state` is `stopped`" in text
+    assert "Do not touch your browser until `task.state` is `stopped`" in text

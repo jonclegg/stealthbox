@@ -33,10 +33,14 @@ Then:
 ```bash
 stealthbox key        # a page to paste your OpenRouter key into
 stealthbox password   # a page to choose the console password
-stealthbox chat "Find a 12-cup coffee maker under \$50 with good reviews and put the best one in my cart."
+stealthbox open       # a browser of your own: prints its id and its CDP address
+stealthbox chat --browser <id> "Find a 12-cup coffee maker under \$50 with good reviews and put the best one in my cart."
+stealthbox close <id>
 ```
 
 `stealthbox start` and `stealthbox stop` start and stop the box, and `stealthbox update` installs the latest release. Everything else goes into the box. Every command takes `--json`.
+
+Each agent opens a browser of its own and names it by its id in every call, so two agents on one computer never type into each other's pages. It starts signed in where you are, and a sign-in made in one is in every browser opened after it. An agent drives its browser itself over CDP and asks Stealthbox's agent in it when it gets stuck.
 
 ## What you can hand it
 
@@ -51,13 +55,13 @@ And the rest of your list: *"Tell me if Denver to Lisbon in May drops under $700
 
 ## Watch it, or step in
 
-When a site needs you, like a sign-in, Stealthbox stops and your agent sends you a link to the console. You sign in on the page from your phone or any computer, tap **Done, carry on**, and it carries on.
+When a site needs you, like a sign-in, Stealthbox stops and your agent sends you a link to the console. You take its browser over from your phone or any computer, sign in, hand it back, and tell your agent it is done.
 
-The console is a private link behind a password you choose. In it you can see every task and what it is doing right now, watch the live browser, take over the mouse, type in it, hand it back, send a task a message, or stop it.
+The console is a private link behind a password you choose. It shows every open browser: a preview of each, the one you pick live and large, **Take over** and **Hand back**.
 
 ## Signing in
 
-Stealthbox never types a password. When a site wants one, the task hands the page to you: sign in in the console's live browser and press **Done, carry on**. The browser keeps you signed in after that, for later tasks and for any agent driving it.
+Stealthbox never types a password. When a site wants one, your agent hands the page to you: take its browser over in the console, sign in and hand it back. Every browser opened after that is signed in too.
 
 ## Reaching it from other devices
 

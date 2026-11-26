@@ -4,10 +4,12 @@
 import pytest
 
 from stealthbox.client import commands
+from tests.support.fake_pool import browser_for
 
 DONE = ("result", "stealthbox", {"message": 2, "outcome": "done", "why": None, "text": "ok", "files": [],
                                  "cost_usd": 0.5})
 HELLO = ("message", "caller", {"id": "m1", "text": "hello"})
+SEEDED_BROWSER = browser_for("browser-1")     # the browser the first seeded task works in
 
 
 @pytest.fixture(autouse=True)
@@ -93,12 +95,55 @@ def test_stop_task(run, api):
     assert run("stop-task", "stoptask").out == "Stopped the run of task stoptask.\n"
 
 
-def test_close(run, api):
+def test_close_task(run, api):
     api.seed("closetask", HELLO, DONE)
-    result = run("close", "closetask", "--json")
+    result = run("close-task", "closetask", "--json")
     assert (result.code, result.json) == (0, {"ok": True, "task_id": "closetask", "closed": True})
     assert (api.requests[-1]["method"], api.requests[-1]["path"]) == ("POST", "/v1/tasks/closetask/close")
-    assert run("close", "closetask").out == "Closed task closetask.\n"
+    assert run("close-task", "closetask").out == "Closed task closetask.\n"
+
+
+# open, browsers, close ---------------------------------------------------------------------------------
+
+def test_open_gives_the_browsers_id_and_how_to_drive_it(run, api):
+    result = run("open", "--site", "example.com", "--json")
+    assert result.code == 0
+    browser = result.json["browser"]
+    assert browser["id"] in api.pool.browsers and api.posted("/v1/browsers") == [{"site": "example.com"}]
+    assert browser["cdp"] == f"http://127.0.0.1:9222/sessions/{browser['id']}"
+    assert result.json["next"] == (
+        f"Connect to it with Patchright: connect_over_cdp(\"http://127.0.0.1:9222/sessions/{browser['id']}\"); send "
+        f"real input to http://127.0.0.1:9222/input with \"browser\": \"{browser['id']}\". When you are stuck run "
+        f"`stealthbox chat --browser {browser['id']} --task <your-task-id> --message-id <your-message-id> \"<what you "
+        f"need>\"`. When you are done run `stealthbox close {browser['id']}`.")
+    text = run("open").out
+    assert text.startswith("Browser b_") and "\nCDP: http://127.0.0.1:9222/sessions/b_" in text
+    assert api.posted("/v1/browsers")[-1] == {}
+
+
+def test_open_when_all_are_in_use_fails_and_says_to_look_at_them(run, api):
+    api.pool.full = "all 3 browsers are in use"
+    result = run("open", "--json")
+    assert result.code == 1
+    assert result.json == {"ok": False, "error": "all 3 browsers are in use", "next": "stealthbox browsers"}
+
+
+def test_browsers_lists_the_open_ones(run, api):
+    assert run("browsers").out == "No browsers are open.\nNext: open one with `stealthbox open`.\n"
+    api.seed("helping", HELLO)
+    body = run("browsers", "--json").json
+    assert [(browser["id"], browser["helping"]) for browser in body["browsers"]] == [(SEEDED_BROWSER, "helping")]
+    text = run("browsers").out
+    assert SEEDED_BROWSER in text and "helping" in text
+
+
+def test_close_closes_a_browser(run, api):
+    browser = api.browser()
+    result = run("close", browser, "--json")
+    assert (result.code, result.json) == (0, {"ok": True, "browser_id": browser, "closed": True})
+    assert browser not in api.pool.browsers
+    again = run("close", browser, "--json")
+    assert again.code == 1 and again.json["error"] == f"no browser {browser} is open"
 
 
 # share -------------------------------------------------------------------------------------------------
@@ -208,21 +253,21 @@ def test_smoke_still_running_when_time_is_up(run, api):
 def test_help_json_lists_every_command(run):
     body = run("help", "--json").json
     names = [command["name"] for command in body["commands"]]
-    assert names == ["status", "chat", "wait", "task", "tasks", "stop-task", "close", "share", "unshare", "key",
-                     "password", "smoke", "help"]
+    assert names == ["status", "open", "browsers", "close", "chat", "wait", "task", "tasks", "stop-task", "close-task",
+                     "share", "unshare", "key", "password", "smoke", "help"]
     assert all(command["description"] and "arguments" in command for command in body["commands"])
     assert body["launcher_commands"] == ["start", "stop", "update"]
 
 
-def test_help_needs_no_token_and_no_data_folder(run):
+def test_help_needs_no_token_and_no_data_folder(chat, run):
     assert run("help", environ={}).code == 0
-    assert run("chat", "--help", environ={}).code == 0
+    assert chat("--help", environ={}).code == 0
 
 
 EVERY_COMMAND = [
-    ["status"], ["chat", "finish"], ["wait", "donetask", "--seconds", "0"], ["task", "donetask"], ["tasks"],
-    ["stop-task", "donetask"], ["close", "donetask"], ["share"], ["unshare"], ["key"], ["password"],
-    ["smoke", "example.com"], ["help"],
+    ["status"], ["open"], ["browsers"], ["close", SEEDED_BROWSER], ["chat", "--browser", SEEDED_BROWSER, "finish"],
+    ["wait", "donetask", "--seconds", "0"], ["task", "donetask"], ["tasks"], ["stop-task", "donetask"],
+    ["close-task", "donetask"], ["share"], ["unshare"], ["key"], ["password"], ["smoke", "example.com"], ["help"],
 ]
 
 

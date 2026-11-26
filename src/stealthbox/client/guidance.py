@@ -11,8 +11,8 @@ REMOTE_LINK_NOTE = (
     "`stealthbox share` first and do what its `next` says, then `stealthbox task {id}` for a link that works "
     "anywhere.")
 
-# Nobody can sign in to the console without a password, on this computer as anywhere, and a hand-off
-# to the owner happens in the console.
+# Nobody can sign in to the console without a password, on this computer as anywhere, and the owner
+# takes a browser over in the console.
 PASSWORD_FIRST = (
     " The console cannot be opened without the console password, even on this computer: if `stealthbox status` "
     "shows `console_password_set` false, run `stealthbox password` and have the owner choose one first.")
@@ -36,12 +36,14 @@ FAILURE_ADVICE = {
 }
 
 
-# A task in the caller's own tab of the main browser: the tab is Stealthbox's while the task
-# works or waits, and the caller's again once it stops.
-LEAVE_THE_TAB = ("Do not touch your tab {tab} until the task stops, and send no input to any tab of the main browser "
-                 "meanwhile: Stealthbox's agent is working in it, and input goes to whichever tab is in front.")
-TAB_HANDED_BACK = "Your tab {tab} is yours again: carry on in it from where task.result.text says it was left."
-TAB_MAYBE_GONE = "Stealthbox has stopped working in your tab {tab}; task.result.text says whether it is still open."
+# A help run works in the caller's browser: the browser is Stealthbox's while the task works or
+# waits, and the caller's again once it stops.
+LEAVE_THE_BROWSER = ("Do not drive your browser {browser} until the task stops, and send it no input: Stealthbox's "
+                     "agent is working in its front page.")
+BROWSER_HANDED_BACK = ("Your browser {browser} is yours again: carry on in it from where task.result.text says its "
+                       "page was left.")
+BROWSER_MAYBE_GONE = ("Stealthbox has stopped working in your browser {browser}; task.result.text says whether its "
+                      "page is still open.")
 
 
 def send(identifier: str, what: str = "message") -> str:
@@ -51,24 +53,23 @@ def send(identifier: str, what: str = "message") -> str:
 
 
 def task_next(task: dict) -> str:
-    """One instruction for the task as it stands; for a task in the caller's own tab, what to
-    do with the tab first."""
+    """One instruction for the task as it stands, after what to do with the caller's browser."""
     state = task["state"]
     if state == "working":
-        return in_tab(task, LEAVE_THE_TAB) + working(task)
+        return in_browser(task, LEAVE_THE_BROWSER) + working(task)
     if state == "waiting":
-        return in_tab(task, LEAVE_THE_TAB) + waiting(task)
+        return in_browser(task, LEAVE_THE_BROWSER) + waiting(task)
     if state == "stopped":
         result = task["result"]
         if result is None:
             return stopped(task)
         broken = result["outcome"] == "failed" and result["why"] == "browser"
-        return in_tab(task, TAB_MAYBE_GONE if broken else TAB_HANDED_BACK) + stopped(task)
+        return in_browser(task, BROWSER_MAYBE_GONE if broken else BROWSER_HANDED_BACK) + stopped(task)
     raise ClientError(f"the Stealthbox API sent a task state this client does not know: {state}")
 
 
-def in_tab(task: dict, sentence: str) -> str:
-    return sentence.format(tab=task["tab"]) + " " if task["tab"] is not None else ""
+def in_browser(task: dict, sentence: str) -> str:
+    return sentence.format(browser=task["browser"]) + " " if task["browser"] is not None else ""
 
 
 def working(task: dict) -> str:
@@ -82,18 +83,15 @@ def working(task: dict) -> str:
 def waiting(task: dict) -> str:
     identifier = task["id"]
     question = task["waiting"]
-    if question["for"] == "caller":
-        return (f"Ask the owner the question in task.waiting.text and send their answer with "
-                f"{send(identifier, 'answer')}.")
-    if question["for"] != "user":
+    if question["for"] != "caller":
         raise ClientError(f"the Stealthbox API sent a question for someone this client does not know: "
                           f"{question['for']}")
     if question["url"] is None:
-        return (f"Send the owner task.waiting.text now, then run `stealthbox wait {identifier}`; when they have "
-                f"done it in the console the task carries on by itself.{PASSWORD_FIRST}")
-    sentence = (f"Send the owner task.waiting.text and task.waiting.url in the same message, now; when they press "
-                f"Done in the console the task carries on by itself; then run `stealthbox wait {identifier}`."
-                f"{PASSWORD_FIRST}")
+        return (f"Ask the owner the question in task.waiting.text and send their answer with "
+                f"{send(identifier, 'answer')}.")
+    sentence = (f"The owner must do this in your browser: send them task.waiting.text and task.waiting.url in the "
+                f"same message, now; there they take the browser over in the console, do it, and hand it back. When "
+                f"they tell you it is done, answer with {send(identifier, 'done, carry on')}.{PASSWORD_FIRST}")
     if question["url"].startswith(LOCAL_LINK_PREFIX):
         sentence += REMOTE_LINK_NOTE.format(id=identifier)
     return sentence
@@ -108,7 +106,7 @@ def stopped(task: dict) -> str:
         files = (" The saved files are listed in task.result.files, in the folder task.files_folder on this computer."
                  if result["files"] else "")
         return (f"The answer is in task.result.text.{files} To follow up run {send(identifier)}; when you are "
-                f"finished run `stealthbox close {identifier}`.")
+                f"finished run `stealthbox close-task {identifier}`.")
     if result["outcome"] == "cancelled":
         return (f"The task was stopped before it finished and nothing more will happen: to go on, send a message "
                 f"with {send(identifier)}.")
@@ -136,3 +134,12 @@ def share_without_password_next(password_url: str, minutes: float) -> str:
     return (f"Send the owner {password_url} in your message now and tell them to choose the console password there "
             f"(it works once and lasts {minutes:g} minutes; never ask for the password in chat). When they say it is "
             f"chosen, run `stealthbox share` again for the console's address and send them that.")
+
+
+def opened_next(browser: dict) -> str:
+    """What to do with a browser just opened: drive it, and get help in it when stuck."""
+    identifier = browser["id"]
+    return (f"Connect to it with Patchright: connect_over_cdp(\"{browser['cdp']}\"); send real input to "
+            f"{browser['input']} with \"browser\": \"{identifier}\". When you are stuck run "
+            f"`stealthbox chat --browser {identifier} --task <your-task-id> --message-id <your-message-id> "
+            f"\"<what you need>\"`. When you are done run `stealthbox close {identifier}`.")

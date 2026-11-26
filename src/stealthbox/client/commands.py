@@ -27,6 +27,7 @@ class Context:
     longest_wait_seconds: float
     link_seconds: float
     share_request_seconds: float
+    open_request_seconds: float
 
 
 def quoted(value: str) -> str:
@@ -99,20 +100,22 @@ def chat(context: Context, arguments: argparse.Namespace) -> Result:
     api = context.api
     task_id = arguments.task or str(uuid.uuid4())
     current = existing(api, task_id) if arguments.task is not None else None
-    tab = {"tab": arguments.tab} if arguments.tab is not None else {}
-    if current is not None and arguments.tab is not None and current["tab"] != arguments.tab:
-        where = f"in tab {current['tab']}" if current["tab"] is not None else "in a browser of its own"
-        raise ClientError(f"task {task_id} works {where}, not in tab {arguments.tab}")
+    browser = {"browser": arguments.browser} if arguments.browser is not None else {}
+    if current is not None and arguments.browser is not None and current["browser"] != arguments.browser:
+        raise ClientError(f"task {task_id} works in browser {current['browser']}, not in {arguments.browser}")
     if current is None:
+        if arguments.browser is None:
+            raise UsageError("a new task works in a browser of yours: open one with `stealthbox open` and name it "
+                             "with --browser <id>")
         body = {"message": arguments.message}
         if arguments.message_id is not None:
             body["message_id"] = arguments.message_id
-        api.put(f"/v1/tasks/{quoted(task_id)}", {**body, **tab})
+        api.put(f"/v1/tasks/{quoted(task_id)}", {**body, **browser})
     elif arguments.message_id is not None or not repeats_the_create(current, arguments.message):
         body = {"id": arguments.message_id or str(uuid.uuid4()), "text": arguments.message}
         if current["state"] == "waiting":
             body["answers"] = current["waiting"]["seq"]
-        api.post(f"/v1/tasks/{quoted(task_id)}/messages", {**body, **tab})
+        api.post(f"/v1/tasks/{quoted(task_id)}/messages", {**body, **browser})
     return task_result(watch(context, task_id, arguments.wait))
 
 
@@ -134,9 +137,26 @@ def stop_task(context: Context, arguments: argparse.Namespace) -> Result:
     return Result(EXIT_OK, {"task_id": arguments.task, "stopped": True}, f"Stopped the run of task {arguments.task}.")
 
 
-def close(context: Context, arguments: argparse.Namespace) -> Result:
+def close_task(context: Context, arguments: argparse.Namespace) -> Result:
     context.api.post(f"/v1/tasks/{quoted(arguments.task)}/close")
     return Result(EXIT_OK, {"task_id": arguments.task, "closed": True}, f"Closed task {arguments.task}.")
+
+
+def open_browser(context: Context, arguments: argparse.Namespace) -> Result:
+    body = {"site": arguments.site} if arguments.site is not None else {}
+    browser = context.api.post("/v1/browsers", body, timeout=context.open_request_seconds)
+    next_step = guidance.opened_next(browser)
+    return Result(EXIT_OK, {"browser": browser, "next": next_step}, render.render_opened(browser, next_step))
+
+
+def browsers(context: Context, arguments: argparse.Namespace) -> Result:
+    listed = context.api.get("/v1/browsers")["browsers"]
+    return Result(EXIT_OK, {"browsers": listed}, render.render_browser_list(listed))
+
+
+def close(context: Context, arguments: argparse.Namespace) -> Result:
+    context.api.post(f"/v1/browsers/{quoted(arguments.browser)}/close", timeout=context.open_request_seconds)
+    return Result(EXIT_OK, {"browser_id": arguments.browser, "closed": True}, f"Closed browser {arguments.browser}.")
 
 
 def status(context: Context, arguments: argparse.Namespace) -> Result:
@@ -259,11 +279,19 @@ def task_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("task")
 
 
+def browser_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("browser")
+
+
+def open_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--site")
+
+
 def chat_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("message")
     parser.add_argument("--task")
     parser.add_argument("--message-id")
-    parser.add_argument("--tab")
+    parser.add_argument("--browser")
     parser.add_argument("--wait", type=non_negative_seconds, default=DEFAULT_WAIT_SECONDS)
 
 
@@ -284,10 +312,17 @@ def help_arguments(parser: argparse.ArgumentParser) -> None:
 
 COMMANDS = {command.name: command for command in [
     Command("status", "", "Is Stealthbox ready, what is set up, where the console is.", no_arguments, status),
-    Command("chat", "\"<message>\" [--task <id>] [--message-id <id>] [--tab <target id>] [--wait <seconds>]",
-            f"Start a task (under --task's id when it is new; in --tab, your own tab of the main browser, to get you "
-            f"unstuck) or send a message to one, wait up to --wait seconds (default {DEFAULT_WAIT_SECONDS:g}) and "
-            f"print the task.",
+    Command("open", "[--site <site>]",
+            "Open a browser of your own (on the way out --site needs) and print its id and CDP address.",
+            open_arguments, open_browser),
+    Command("browsers", "", "List the open browsers: id, address, whether the owner holds it, the task helping in it.",
+            no_arguments, browsers),
+    Command("close", "<browser>", "Close your browser when you are done; its sign-ins are kept.", browser_argument,
+            close),
+    Command("chat", "\"<message>\" [--browser <id>] [--task <id>] [--message-id <id>] [--wait <seconds>]",
+            f"Get unstuck: start a task that works in the front page of your --browser (under --task's id when it is "
+            f"new; a new task needs --browser), or send a message to one, wait up to --wait seconds (default "
+            f"{DEFAULT_WAIT_SECONDS:g}) and print the task.",
             chat_arguments, chat),
     Command("wait", "<task> [--seconds <n>]",
             f"Keep waiting (default {DEFAULT_WAIT_SECONDS:g} seconds) for a task to stop or ask, and print it.",
@@ -296,7 +331,7 @@ COMMANDS = {command.name: command for command in [
             task_argument, task),
     Command("tasks", "", "List the tasks: id, state, site, first message, when.", no_arguments, tasks),
     Command("stop-task", "<task>", "Stop the run in progress.", task_argument, stop_task),
-    Command("close", "<task>", "Close a task: it leaves the list and gives up its browser.", task_argument, close),
+    Command("close-task", "<task>", "Close a task: it leaves the list.", task_argument, close_task),
     Command("share", "", "Start the console link for other devices and print it; with no console password yet, a link "
             "through it to choose one.", no_arguments, share),
     Command("unshare", "", "Stop the console link for other devices.", no_arguments, unshare),
