@@ -130,3 +130,28 @@ Where the build had to choose, or the design could not work exactly as written:
 - A dialog left open while a task waited is put to the model when the run carries on, as
   any dialog in a bot's page is, instead of being dismissed.
 - Tasks from before this change named no browser and take no new message.
+
+## The bot hands its browser over (decided 2026-11-26, after the first build)
+
+Jon: the console has no **Take over** or **Hand back**. Getting the owner into a browser is
+for the bot to ask for and get. This replaces `POST /v1/browsers/{id}/take` and `/give`
+(device) and the console's two buttons.
+
+- `POST /v1/browsers/{id}/hand-over` (API token): the browser is the owner's. `held` is
+  true, the box refuses `/input` for it (409, as before), and a help run working in it is
+  paused. Answers the browser view. Already held: the same answer.
+- `POST /v1/browsers/{id}/take-back` (API token): the browser is the bot's again. `held` is
+  false and a paused help run goes on. Not held: the same answer.
+- CLI: `stealthbox hand-over <browser>` and `stealthbox take-back <browser>`. `hand-over`
+  prints the console link at that browser (`console_url`, through the share while shared)
+  and its `next` tells the bot to send the owner the link, wait until they say they are
+  done, then run `take-back`.
+- A help run that ends in a question only the owner can act on (`waiting.url` set) hands the
+  browser over by itself, and the bot's answer to that question takes it back before the
+  run goes on. The bot runs no extra command on that path.
+- The console only shows: while `held` its view takes the owner's mouse and keyboard and
+  says **You have control**; otherwise it is view only and says **Live**. It has no control
+  that changes who has the browser. The owner cannot take a browser the bot has not handed
+  over.
+- A held browser still does not idle-close. Closing it (`stealthbox close`) or stopping
+  Stealthbox ends the hold.
