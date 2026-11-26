@@ -93,7 +93,7 @@ def test_previews_load_and_refresh(console, server):
     expect(console.preview(shop)).to_have_attribute("data-loaded", "true")
     assert close_to(image.evaluate(PREVIEW_COLOUR), (200, 30, 30))
     # The poster under the live view is the same picture.
-    expect(page.locator("#view-poster")).to_have_attribute("src", f"/v1/browsers/{shop}/shot")
+    expect(page.locator("#view-poster")).to_have_attribute("src", re.compile(rf"^/v1/browsers/{shop}/shot\?at=\d+$"))
     server.shot(shop, jpeg((30, 160, 60), (640, 400)))
     page.wait_for_function(f"""() => {{
         const image = document.querySelector('#strip .preview[href="#{shop}"] img');

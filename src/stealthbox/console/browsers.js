@@ -1,7 +1,11 @@
 // The open browsers: the one picked shown live and large, every one as a preview in the
 // strip along the bottom. The owner takes one over to sign in, and hands it back. The list
 // is GET /v1/browsers, read again whenever GET /v1/changes moves; the previews are
-// GET /v1/browsers/{id}/shot, fetched again every PREVIEW_SECONDS while the page is seen.
+// GET /v1/browsers/{id}/shot, fetched again every PREVIEW_SECONDS while they are seen.
+//
+// An address naming a browser that is not open says so: showing another bot's browser in
+// its place would have the owner sign in, or pay, in the wrong page. A console tab out of
+// sight lets go of its live view, so it holds no browser open or awake.
 
 import { act } from './action.js';
 import { request } from './api.js';
@@ -36,6 +40,10 @@ export class Browsers {
     byId('take-over').addEventListener('click', () => this.hold('take', byId('take-over'), 'Taking over…'));
     byId('hand-back').addEventListener('click', () => this.hold('give', byId('hand-back'), 'Handing back…'));
     setInterval(() => this.refreshPreviews(), PREVIEW_SECONDS * 1000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.render();
+      else this.show(null);
+    });
   }
 
   start() {
@@ -65,6 +73,7 @@ export class Browsers {
     this.visible = false;
     byId('browser-screen').hidden = true;
     byId('empty-screen').hidden = true;
+    byId('gone-screen').hidden = true;
     byId('strip').hidden = true;
     this.show(null);
   }
@@ -73,11 +82,14 @@ export class Browsers {
     if (this.list === null) return;
     this.renderStrip();
     if (!this.visible) return;
-    const browser = this.list.find((each) => each.id === this.picked) || this.list[0] || null;
+    const browser = this.picked === null ? this.list[0] || null
+      : this.list.find((each) => each.id === this.picked) || null;
+    const gone = this.picked !== null && browser === null;
     byId('strip').hidden = this.list.length === 0;
-    byId('empty-screen').hidden = browser !== null;
+    byId('gone-screen').hidden = !gone;
+    byId('empty-screen').hidden = gone || browser !== null;
     byId('browser-screen').hidden = browser === null;
-    this.show(browser);
+    this.show(document.visibilityState === 'visible' ? browser : null);
   }
 
   renderStrip() {
@@ -118,13 +130,16 @@ export class Browsers {
   }
 
   refreshPreviews() {
-    if (document.visibilityState !== 'visible' || this.list === null) return;
+    if (document.visibilityState !== 'visible' || !this.visible || this.list === null) return;
+    const now = Date.now();
+    // The picture under the live view too: what shows if the view drops is the screen now.
+    if (this.shown !== null) this.live.setPoster(shotAddress(this.shown, now));
     for (const [id, preview] of this.previews) {
       const image = preview.querySelector('img');
       // The next picture replaces this one only once it has loaded, so the strip never blinks.
       const next = new Image();
       next.addEventListener('load', () => { image.src = next.src; });
-      next.src = shotAddress(id, Date.now());
+      next.src = shotAddress(id, now);
     }
   }
 
@@ -153,7 +168,7 @@ export class Browsers {
     helping.hidden = !browser.helping;
     helping.textContent = browser.helping ? 'Stealthbox’s agent is working in this browser for the agent that asked.' : '';
     byId('frame').dataset.mine = browser.held ? 'true' : 'false';
-    this.live.setPoster(shotAddress(browser.id));
+    if (this.live.posterAddress === null) this.live.setPoster(shotAddress(browser.id, Date.now()));
     // The owner's hands only while the owner holds it: otherwise its agent drives.
     this.live.setInteractive(browser.held);
   }

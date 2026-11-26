@@ -4,6 +4,7 @@ is the fake RFB server, not a real browser."""
 
 from __future__ import annotations
 
+import re
 import socket
 import sys
 
@@ -43,7 +44,7 @@ def test_no_screen_says_so_and_shows_the_last_screenshot(console, server, screen
     expect(page.locator("#view-tag")).to_have_text("Not live")
     poster = page.locator("#view-poster")
     expect(poster).to_be_visible()
-    expect(poster).to_have_attribute("src", f"/v1/browsers/{browser}/shot")
+    expect(poster).to_have_attribute("src", re.compile(rf"^/v1/browsers/{browser}/shot\?at=\d+$"))
     page.wait_for_function("document.getElementById('view-poster').naturalWidth === 640")
     console.assert_fits()
 

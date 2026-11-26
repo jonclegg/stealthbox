@@ -158,40 +158,62 @@ def test_the_newest_shows_first_and_a_new_one_joins_the_strip(console, server):
     expect(console.preview(shop).locator(".site")).to_have_text("New browser")
 
 
-def test_a_browser_that_closes_leaves_the_strip_and_the_next_one_shows(console, server, screen):
+def test_a_browser_that_closes_says_so_and_never_shows_another_in_its_place(console, server, screen):
+    """The owner may be about to sign in, or pay: another bot's browser must not take its place."""
     shop, bank = two_browsers(server)
     page = console.sign_in(bank)
     expect(page.locator("#view")).to_have_attribute("data-mode", "live")
     server.close_browser(bank)
     expect(console.preview(bank)).to_have_count(0)
-    expect(page.locator("#browser-title")).to_have_text("shop.example")
-    expect(console.preview(shop)).to_have_attribute("aria-current", "page")
-    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
-    assert ("viewer", shop) in server.pool.calls
-    server.close_browser(shop)
-    expect(page.get_by_role("heading", name="No browsers open")).to_be_visible()
-    expect(page.locator("#strip")).to_be_hidden()
+    expect(page.get_by_role("heading", name="This browser has closed")).to_be_visible()
     expect(page.locator("#browser-screen")).to_be_hidden()
-    expect(page).to_have_title("Stealthbox console")
+    expect(console.preview(shop)).to_be_visible()
+    expect(console.preview(shop)).not_to_have_attribute("aria-current", "page")
     console.assert_fits()
-    # One opens again: the console shows it.
+    # Picking one from the strip shows it.
+    console.tap(console.preview(shop))
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    server.close_browser(shop)
+    expect(page.get_by_role("heading", name="This browser has closed")).to_be_visible()
+    expect(page.locator("#strip")).to_be_hidden()
+    expect(page).to_have_title("Stealthbox console")
+    # With no browser asked for, the newest shows, and none at all says so.
+    page.goto("/console")
+    expect(page.get_by_role("heading", name="No browsers open")).to_be_visible()
     again = server.open_browser("https://shop.example/", "Shop")
     expect(page.locator("#browser-title")).to_have_text("shop.example")
     expect(console.preview(again)).to_be_visible()
 
 
-def test_an_unknown_browser_in_the_address_shows_the_newest_or_the_empty_screen(console, server):
+def test_an_unknown_browser_in_the_address_says_it_has_closed(console, server):
     page = console.sign_in("b_" + "0" * 22)
-    expect(page.get_by_role("heading", name="No browsers open")).to_be_visible()
-    expect(page.locator("#empty-screen")).to_contain_text("stealthbox open")
+    expect(page.get_by_role("heading", name="This browser has closed")).to_be_visible()
     console.assert_fits()
     shop, bank = two_browsers(server)
-    expect(page.locator("#browser-title")).to_have_text("bank.example")
-    page.goto("/console#b_" + "1" * 22)
-    expect(page.locator("#browser-title")).to_have_text("bank.example")
+    expect(page.get_by_role("heading", name="This browser has closed")).to_be_visible()
+    expect(page.locator("#browser-screen")).to_be_hidden()
     # The address asks for a browser it has: that one shows.
     console.pick(shop)
     expect(page.locator("#browser-title")).to_have_text("shop.example")
+    page.goto("/console")
+    expect(page.locator("#browser-title")).to_have_text("bank.example")
+
+
+def test_a_console_out_of_sight_lets_go_of_the_live_view(console, server, screen):
+    shop, _bank = two_browsers(server)
+    page = console.sign_in(shop)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'hidden'});
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""", isolated_context=False)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "none")
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'visible'});
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""", isolated_context=False)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
 
 
 def test_stealthbox_helping_shows_on_the_preview_and_the_browser(console, server):

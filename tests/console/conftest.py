@@ -104,8 +104,10 @@ class Console:
         return page
 
     def wait_until_loaded(self) -> None:
-        """The console has its script and its first answer: a browser, or the empty screen."""
-        expect(self.page.locator("#browser-screen:not([hidden]), #empty-screen:not([hidden])")).to_have_count(1)
+        """The console has its script and its first answer: a browser, the empty screen, or the
+        screen that says the browser asked for has closed."""
+        expect(self.page.locator("#browser-screen:not([hidden]), #empty-screen:not([hidden]), "
+                                 "#gone-screen:not([hidden])")).to_have_count(1)
 
     def pick(self, browser: str) -> None:
         """Show `browser` large, as the address does."""

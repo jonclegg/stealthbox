@@ -18,7 +18,8 @@ first from two devices, one table of task states) went with them.
 | An error without the API's `error` field is "Stealthbox did not answer (HTTP n)" | That answer came from the tunnel, not Stealthbox (a 502 through HTTP/2 has no status text) | `explanation` in `api.js` (no test can make Cloudflare answer) |
 | A 401 goes to `/console?signed-out#<browser>`, and the sign-in page says why | Stealthbox 1 reloaded into the sign-in page with no word of why | `test_signed_out_told_why_and_back_where_you_were`, `test_changing_the_password_signs_the_other_devices_out` |
 | A preview's next picture replaces the old one only once it has loaded | Swapping `src` blanked the strip on every refresh | `test_previews_load_and_refresh` |
-| An address naming no open browser shows the newest one, or the empty screen | A bot's browser closes under a link the owner was sent | `test_an_unknown_browser_in_the_address_shows_the_newest_or_the_empty_screen`, `test_a_browser_that_closes_leaves_the_strip_and_the_next_one_shows` |
+| An address naming a browser that is not open says it has closed, and never shows another in its place; only `/console` with no browser shows the newest | The owner follows a link to sign in or pay: another bot's browser in its place gets the sign-in or the payment | `test_an_unknown_browser_in_the_address_says_it_has_closed`, `test_a_browser_that_closes_says_so_and_never_shows_another_in_its_place` |
+| A console out of sight lets go of its live view, and previews are fetched only while shown | A background tab counted as a watcher and kept the newest browser open and awake for ever | `test_a_console_out_of_sight_lets_go_of_the_live_view` |
 
 ## The live view
 
