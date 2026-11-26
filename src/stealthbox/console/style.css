@@ -190,9 +190,11 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 /* Full screen: the browser's own (:fullscreen), or the view over the whole window where an
    element cannot have it (iPhone Safari). The header goes under the screen. */
 .browser:fullscreen { background: var(--ground); padding: 8px; gap: 8px; }
-.browser:fullscreen .browser-head, body.expanded .browser .browser-head { order: 2; }
-.browser:fullscreen .helping, body.expanded .browser .helping,
-.browser:fullscreen > .error, body.expanded .browser > .error { order: 3; }
+/* Each kind in rules of its own: a browser that does not know :fullscreen drops the whole rule. */
+.browser:fullscreen .browser-head { order: 2; }
+.browser:fullscreen .helping, .browser:fullscreen > .error { order: 3; }
+body.expanded .browser .browser-head { order: 2; }
+body.expanded .browser .helping, body.expanded .browser > .error { order: 3; }
 body.expanded .browser { position: fixed; inset: 0; z-index: 40; background: var(--ground);
                          padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
                                   max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }

@@ -32,9 +32,8 @@ async function leave() {
 
 function show() {
   const button = byId('full-screen');
-  const on = fullScreenOn();
-  button.textContent = on ? 'Exit full screen' : 'Full screen';
-  button.setAttribute('aria-pressed', String(on));
+  // The label says what the button does now; a pressed state on top would say it twice.
+  button.textContent = fullScreenOn() ? 'Exit full screen' : 'Full screen';
 }
 
 export async function leaveFullScreen() {
@@ -62,6 +61,8 @@ export function wireFullScreen() {
   document.addEventListener('fullscreenchange', show);
   document.addEventListener('webkitfullscreenchange', show);
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && document.body.classList.contains('expanded')) leaveFullScreen();
+    // An Escape typed into the remote browser (the phone's typing field sends it there) is not for the console.
+    if (event.key !== 'Escape' || event.defaultPrevented || event.target.id === 'view-keys') return;
+    if (document.body.classList.contains('expanded')) leaveFullScreen();
   });
 }

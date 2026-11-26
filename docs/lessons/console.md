@@ -39,6 +39,7 @@ first from two devices, one table of task states) went with them.
 | F6 leaves the view | noVNC sends Tab to the remote page, so the keyboard could never leave it | `test_the_main_flow_works_with_the_keyboard_alone` |
 | Full screen is the browser's own where an element can have it, and the view over the whole window where it cannot; the header goes under the screen | iPhone Safari has no element full screen; on a Mac the menu bar drops over the top of a full screen and takes the clicks there | `test_full_screen_fills_the_screen_with_the_header_under_it`, `test_without_element_full_screen_the_view_covers_the_window` |
 | Leaving the browser's screen ends full screen | A browser that closed left its empty view over the whole window | `test_leaving_the_browser_ends_full_screen` |
+| Full screen stays through a hidden page, ends when another browser takes the screen, and ignores an Escape typed into the remote page | Switching Spaces dropped it; a newer browser took the screen unseen behind it; Escape meant for the remote page collapsed it | `test_full_screen_survives_a_hidden_page_and_ends_when_another_browser_takes_the_screen` |
 
 ## The page
 

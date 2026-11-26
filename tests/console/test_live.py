@@ -195,7 +195,6 @@ def test_full_screen_fills_the_screen_with_the_header_under_it(console, server, 
     console.tap(button)
     page.wait_for_function("document.fullscreenElement && document.fullscreenElement.id === 'browser-screen'")
     expect(button).to_have_text("Exit full screen")
-    expect(button).to_have_attribute("aria-pressed", "true")
     assert header_under_screen(page)
     # Taking over works from full screen.
     console.tap(page.get_by_role("button", name="Take over"))
@@ -205,7 +204,6 @@ def test_full_screen_fills_the_screen_with_the_header_under_it(console, server, 
     console.tap(button)
     page.wait_for_function("document.fullscreenElement === null")
     expect(button).to_have_text("Full screen")
-    expect(button).to_have_attribute("aria-pressed", "false")
     assert not header_under_screen(page)
 
 
@@ -240,6 +238,34 @@ def test_without_element_full_screen_the_view_covers_the_window(console, server,
     page.keyboard.press("Escape")
     expect(page.locator("body")).not_to_have_class(re.compile(r"\bexpanded\b"))
     expect(button).to_have_text("Full screen")
+
+
+def test_full_screen_survives_a_hidden_page_and_ends_when_another_browser_takes_the_screen(console, server, screen):
+    console.context.add_init_script("delete Element.prototype.requestFullscreen; "
+                                    "delete Element.prototype.webkitRequestFullscreen;")
+    a_browser(server)
+    page = console.sign_in()
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    console.tap(page.locator("#full-screen"))
+    expanded = re.compile(r"\bexpanded\b")
+    expect(page.locator("body")).to_have_class(expanded)
+    for state in ("hidden", "visible"):
+        page.evaluate("""(state) => {
+            Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => state});
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""", state, isolated_context=False)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    expect(page.locator("body")).to_have_class(expanded)
+    # An Escape the typing field sent to the remote page is not the console's.
+    page.evaluate("""() => {
+        const event = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true});
+        document.getElementById('view-keys').dispatchEvent(event);
+    }""", isolated_context=False)
+    expect(page.locator("body")).to_have_class(expanded)
+    # A newer browser takes the screen at /console: not unseen, behind full screen.
+    server.open_browser("https://bank.example/", "Bank")
+    expect(page.locator("#browser-title")).to_have_text("bank.example")
+    expect(page.locator("body")).not_to_have_class(expanded)
 
 
 def test_leaving_the_browser_ends_full_screen(console, server, screen):

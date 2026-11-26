@@ -154,13 +154,17 @@ export class Browsers {
     if (browser === null) {
       if (this.shown !== null) {
         this.live.close();
-        leaveFullScreen();
+        // Out of sight (another Space, a locked phone) the view lets go but full screen stays for the return.
+        if (document.visibilityState === 'visible') leaveFullScreen();
       }
       this.shown = null;
       document.title = 'Stealthbox console';
       return;
     }
     if (browser.id !== this.shown) {
+      // Another browser taking the screen (a newer one opened) must not do it unseen: in full
+      // screen the strip that would show the change is covered.
+      if (this.shown !== null) leaveFullScreen();
       this.shown = browser.id;
       byId('actions-error').replaceChildren();
       this.live.open(browser.id);
