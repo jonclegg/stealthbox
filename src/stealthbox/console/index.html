@@ -8,10 +8,10 @@
 <script type="module" src="/console/app.js"></script>
 </head>
 <body class="console">
-<div class="app" id="app" data-screen="browser">
+<div class="app" id="app">
   <header class="topbar">
     <a class="brand" href="#"><img src="/console/brand/favicon.png" alt="" width="28" height="28">Stealthbox</a>
-    <nav aria-label="Console"><a href="#/settings" id="settings-link">Settings</a></nav>
+    <nav aria-label="Console"><button type="button" id="settings-link" aria-haspopup="dialog">Settings</button></nav>
   </header>
   <p class="connection" id="connection" role="status" hidden>Reconnecting…</p>
 
@@ -60,80 +60,82 @@
       <h1>No browsers open</h1>
       <p>A browser shows here while an agent has one open (<code>stealthbox open</code>).</p>
     </section>
-
-    <section class="settings" id="settings-screen" aria-labelledby="settings-title" hidden>
-        <div class="settings-inner">
-          <div>
-            <a class="back" href="#">‹ Browsers</a>
-            <h1 id="settings-title" tabindex="-1">Settings</h1>
-          </div>
-
-          <section class="card" aria-labelledby="password-title">
-            <h2 id="password-title">Console password</h2>
-            <p>Changing it signs out every other device.</p>
-            <form class="form" id="password-form">
-              <input type="text" name="username" value="stealthbox" autocomplete="username" hidden>
-              <label for="current-password">Current password</label>
-              <input id="current-password" type="password" autocomplete="current-password" required>
-              <label for="new-password">New password</label>
-              <p class="hint" id="new-password-hint">At least 8 characters. Your password manager can save it.</p>
-              <div class="field">
-                <input id="new-password" type="password" autocomplete="new-password"
-                       aria-describedby="new-password-hint new-password-verdict new-password-advice" required>
-                <button class="show" type="button" id="show-passwords" aria-controls="new-password again-password"
-                        aria-pressed="false">Show</button>
-              </div>
-              <div class="strength"><div class="segments" id="new-password-segments" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-                <span class="verdict" id="new-password-verdict" aria-live="polite"></span></div>
-              <p class="hint" id="new-password-advice"></p>
-              <label for="again-password">Confirm password</label>
-              <div class="field">
-                <input id="again-password" type="password" autocomplete="new-password" aria-describedby="again-password-error" required>
-                <span class="tick" id="again-password-tick" aria-hidden="true">✓</span>
-              </div>
-              <p class="hint bad" id="again-password-error" aria-live="polite"></p>
-              <button class="button primary" type="submit" id="change-password">Change password</button>
-              <p class="error" id="password-error" role="alert"></p>
-              <p class="done-note" id="password-note" role="status"></p>
-            </form>
-          </section>
-
-          <section class="card" aria-labelledby="devices-title">
-            <h2 id="devices-title">Signed-in devices</h2>
-            <ul class="items" id="devices"></ul>
-            <p class="done-note" id="devices-note" role="status"></p>
-            <div class="card-actions">
-              <button class="button danger" type="button" id="sign-out-all">Sign out everywhere</button>
-            </div>
-            <div class="confirm" id="sign-out-all-confirm" hidden>
-              <p>Sign out every device, this one too?</p>
-              <button class="button danger filled" type="button" id="sign-out-all-yes">Sign out everywhere</button>
-              <button class="button" type="button" id="sign-out-all-no">Cancel</button>
-              <p class="error" id="sign-out-all-error" role="alert"></p>
-            </div>
-          </section>
-
-          <section class="card" aria-labelledby="setup-title">
-            <h2 id="setup-title">This Stealthbox</h2>
-            <ul class="items" id="setup"></ul>
-          </section>
-
-          <section class="card" aria-labelledby="share-title">
-            <h2 id="share-title">Share link</h2>
-            <div id="share-remote" hidden>
-              <p class="hint">Open this address on another device to use the console there.</p>
-              <div class="share-address"><code id="share-address"></code>
-                <button class="button" type="button" id="copy-address">Copy</button></div>
-              <p class="error" id="copy-error" role="alert"></p>
-              <p class="done-note" id="copy-note" role="status"></p>
-            </div>
-            <p class="hint" id="share-local" hidden>Only this computer can open this address. For a link that works on
-              your phone, run <code>stealthbox share</code> on this computer: it prints one.</p>
-          </section>
-        </div>
-      </section>
-
   </main>
+
+  <dialog class="settings" id="settings" aria-labelledby="settings-title">
+    <div class="settings-head">
+      <h2 id="settings-title">Settings</h2>
+      <button class="close" type="button" id="settings-close" aria-label="Close">×</button>
+    </div>
+
+    <p class="alert" id="key-alert" hidden>The model key is not set. Run <code>stealthbox key</code> on the computer
+      running Stealthbox for a link to set it.</p>
+    <div id="settings-error"></div>
+
+    <section class="group" aria-labelledby="password-title">
+      <div class="group-row">
+        <div class="words"><h3 id="password-title">Console password</h3>
+          <p class="detail" id="password-note" role="status">Signs you in to this console.</p></div>
+        <button class="button small" type="button" id="password-open" aria-expanded="false" aria-controls="password-form">Change…</button>
+      </div>
+      <form class="form" id="password-form" hidden>
+        <input type="text" name="username" value="stealthbox" autocomplete="username" hidden>
+        <label for="current-password">Current password</label>
+        <input id="current-password" type="password" autocomplete="current-password" required>
+        <label for="new-password">New password</label>
+        <p class="hint" id="new-password-hint">At least 8 characters. Your password manager can save it.</p>
+        <div class="field">
+          <input id="new-password" type="password" autocomplete="new-password"
+                 aria-describedby="new-password-hint new-password-verdict new-password-advice" required>
+          <button class="show" type="button" id="show-passwords" aria-controls="new-password again-password"
+                  aria-pressed="false">Show</button>
+        </div>
+        <div class="strength"><div class="segments" id="new-password-segments" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <span class="verdict" id="new-password-verdict" aria-live="polite"></span></div>
+        <p class="hint" id="new-password-advice"></p>
+        <label for="again-password">Confirm password</label>
+        <div class="field">
+          <input id="again-password" type="password" autocomplete="new-password" aria-describedby="again-password-error" required>
+          <span class="tick" id="again-password-tick" aria-hidden="true">✓</span>
+        </div>
+        <p class="hint bad" id="again-password-error" aria-live="polite"></p>
+        <p class="hint">Changing it signs out every other device.</p>
+        <p class="error" id="password-error" role="alert"></p>
+        <div class="form-actions">
+          <button class="button small" type="button" id="password-cancel">Cancel</button>
+          <button class="button small primary" type="submit" id="change-password">Change password</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="group" aria-labelledby="devices-title">
+      <h3 id="devices-title">Signed-in devices</h3>
+      <ul class="items" id="devices"></ul>
+      <p class="done-note" id="devices-note" role="status"></p>
+      <button class="link danger" type="button" id="sign-out-all">Sign out everywhere</button>
+      <div class="confirm" id="sign-out-all-confirm" hidden>
+        <p>Sign out every device, this one too?</p>
+        <button class="button small danger filled" type="button" id="sign-out-all-yes">Sign out everywhere</button>
+        <button class="button small" type="button" id="sign-out-all-no">Cancel</button>
+        <p class="error" id="sign-out-all-error" role="alert"></p>
+      </div>
+    </section>
+
+    <section class="group" aria-labelledby="share-title">
+      <h3 id="share-title">On your phone</h3>
+      <div id="share-remote" hidden>
+        <p class="detail">Open this address on another device to use the console there.</p>
+        <div class="share-address"><code id="share-address"></code>
+          <button class="button small" type="button" id="copy-address">Copy</button></div>
+        <p class="error" id="copy-error" role="alert"></p>
+        <p class="done-note" id="copy-note" role="status"></p>
+      </div>
+      <p class="detail" id="share-local" hidden>Only this computer can open the console. For a link that works on your
+        phone, run <code>stealthbox share</code> on this computer.</p>
+    </section>
+
+    <p class="settings-foot" id="version"></p>
+  </dialog>
 
   <nav class="strip" id="strip" aria-label="Open browsers" hidden></nav>
   <p class="visually-hidden" id="announce" aria-live="polite"></p>

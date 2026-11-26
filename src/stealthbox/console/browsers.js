@@ -35,7 +35,6 @@ export class Browsers {
     this.list = null;               // the browsers as last read, newest first
     this.picked = null;             // the id the address asks for, or null for the newest
     this.shown = null;              // the id on screen
-    this.visible = false;
     this.counter = 0;
     this.previews = new Map();      // id -> its button in the strip
     this.poll = new LongPoll('browsers', (signal, fresh) => this.turn(signal, fresh));
@@ -66,25 +65,13 @@ export class Browsers {
 
   pick(id, moved) {
     this.picked = id;
-    this.visible = true;
     this.render();
     if (moved && this.shown !== null) byId('browser-title').focus();
-  }
-
-  hide() {
-    leaveFullScreen();
-    this.visible = false;
-    byId('browser-screen').hidden = true;
-    byId('empty-screen').hidden = true;
-    byId('gone-screen').hidden = true;
-    byId('strip').hidden = true;
-    this.show(null);
   }
 
   render() {
     if (this.list === null) return;
     this.renderStrip();
-    if (!this.visible) return;
     const browser = this.picked === null ? this.list[0] || null
       : this.list.find((each) => each.id === this.picked) || null;
     const gone = this.picked !== null && browser === null;
@@ -133,7 +120,7 @@ export class Browsers {
   }
 
   refreshPreviews() {
-    if (document.visibilityState !== 'visible' || !this.visible || this.list === null) return;
+    if (document.visibilityState !== 'visible' || this.list === null) return;
     const now = Date.now();
     // The picture under the live view too: what shows if the view drops is the screen now.
     if (this.shown !== null) this.live.setPoster(shotAddress(this.shown, now));

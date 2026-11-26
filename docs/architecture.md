@@ -510,7 +510,8 @@ One page application with no build step, plus the sign-in page and the one-time 
 all on one stylesheet. It shows the open browsers and nothing else: a strip of previews
 along the bottom (`GET /v1/browsers/{id}/shot`), the picked one live and large (the
 WebSocket `/viewer/{id}`), **Take over** and **Hand back** (`POST /v1/browsers/{id}/take`,
-`/give`), and Settings (password, devices, what is set up, the address for other devices).
+`/give`), and Settings, a dialog over the console (the password behind a Change button, devices,
+the address for other devices, the version, and the model key only when it is missing).
 The console never asks anyone anything: a step only the owner can do reaches them through
 their bot, with a link to the console at that browser (`/console#<browser id>`).
 

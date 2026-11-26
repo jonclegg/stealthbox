@@ -1,5 +1,6 @@
-"""Settings: the signed-in devices, signing one out or all of them, what is set up, the
-address to share, and a new password signing the other devices out."""
+"""Settings, a dialog over the console: opening and closing it, the signed-in devices, signing
+one out or all of them, the address for a phone, the model key said only when it is missing,
+and a new password (behind its Change button) signing the other devices out."""
 
 from __future__ import annotations
 
@@ -17,10 +18,72 @@ NEW_PASSWORD = "Blue-Kettle-Morning-42"
 
 def open_settings(console):
     page = console.page
-    page.goto("/console#/settings")
-    expect(page.get_by_role("heading", name="Settings")).to_be_visible()
-    expect(page).to_have_title("Settings · Stealthbox console")
+    console.tap(page.get_by_role("button", name="Settings"))
+    expect(page.get_by_role("dialog", name="Settings")).to_be_visible()
     return page
+
+
+def test_settings_opens_over_the_console_and_closes_three_ways(console, server, screen):
+    browser = server.open_browser("https://shop.example/", "Shop")
+    console.sign_in(browser)
+    page = open_settings(console)
+    dialog = page.get_by_role("dialog", name="Settings")
+    # The console stays as it was behind it: the same browser, still live, its address kept.
+    expect(page).to_have_url(re.compile(f"#{browser}$"))
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    expect(page.locator("#strip")).to_be_visible()
+    # Nothing to fill in until it is asked for.
+    expect(page.locator("#password-form")).to_be_hidden()
+    expect(dialog.locator("#version")).to_have_text(re.compile(r"^Stealthbox \S+$"))
+    console.assert_fits()
+    console.tap(dialog.get_by_role("button", name="Close"))
+    expect(dialog).to_be_hidden()
+    open_settings(console)
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    open_settings(console)
+    page.mouse.click(5, page.viewport_size["height"] - 5)
+    expect(dialog).to_be_hidden()
+    # A press that begins in the dialog and ends outside (selecting text) does not close it.
+    open_settings(console)
+    console.tap(dialog.get_by_role("button", name="Change…"))
+    field = page.get_by_label("Current password")
+    field.fill("typed, then dragged over")
+    box = field.bounding_box()
+    page.mouse.move(box["x"] + box["width"] - 10, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(5, page.viewport_size["height"] - 5)
+    page.mouse.up()
+    expect(dialog).to_be_visible()
+    expect(field).to_have_value("typed, then dragged over")
+    # Closed, it keeps nothing half done: shown passwords are hidden again, a question is put away.
+    console.tap(page.get_by_role("button", name="Show"))
+    console.tap(dialog.get_by_role("button", name="Sign out everywhere"))
+    expect(page.locator("#sign-out-all-confirm")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    open_settings(console)
+    expect(page.locator("#sign-out-all-confirm")).to_be_hidden()
+    expect(page.locator("#password-form")).to_be_hidden()
+    console.tap(dialog.get_by_role("button", name="Change…"))
+    expect(field).to_have_value("")
+    expect(page.get_by_label("New password")).to_have_attribute("type", "password")
+    expect(page.get_by_role("button", name="Show")).to_have_attribute("aria-pressed", "false")
+    # It ends above the window's edge, whatever it holds.
+    edges = dialog.bounding_box()
+    assert edges["y"] + edges["height"] <= page.viewport_size["height"]
+    page.keyboard.press("Escape")
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
+
+
+def test_the_settings_address_opens_the_dialog_over_the_newest_browser(console, server):
+    server.open_browser("https://shop.example/", "Shop")
+    console.sign_in()
+    page = console.page
+    page.goto("/console#/settings")
+    expect(page.get_by_role("dialog", name="Settings")).to_be_visible()
+    expect(page).to_have_url(re.compile(r"/console$"))
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
 
 
 def test_settings_lists_devices_and_signs_one_out_after_asking(devices, server):
@@ -59,21 +122,20 @@ def test_sign_out_everywhere_asks_then_signs_this_device_out_too(console, server
     assert server.context.devices.listing(None) == []
 
 
-def test_settings_says_what_is_set_up_and_gives_the_share_address(console, server):
+def test_settings_says_what_is_missing_and_gives_the_share_address(console, server):
     console.sign_in()
     page = open_settings(console)
-    setup = page.locator("#setup")
-    expect(setup.locator(".item")).to_have_count(4)
-    expect(setup.locator(".item").filter(has_text="Browser")).to_contain_text("Ready")
-    expect(setup.locator(".item").filter(has_text="Model key")).to_contain_text("Set")
-    expect(setup.locator(".item").filter(has_text="Share link")).to_contain_text("Off")
-    expect(setup.locator(".item").filter(has_text="Version")).to_be_visible()
+    # What is set up is not listed; only what is missing is said.
+    expect(page.locator("#key-alert")).to_be_hidden()
+    expect(page.get_by_role("dialog")).not_to_contain_text("Browser")
     # Opened on this computer, with no share, there is no address another device can open.
     expect(page.locator("#share-local")).to_be_visible()
     expect(page.locator("#share-remote")).to_be_hidden()
     address = server.share()
-    page.reload()
-    expect(setup.locator(".item").filter(has_text="Share link")).to_contain_text("On")
+    server.data.model_key.unlink()
+    page.keyboard.press("Escape")
+    open_settings(console)
+    expect(page.locator("#key-alert")).to_contain_text("The model key is not set. Run stealthbox key")
     expect(page.locator("#share-local")).to_be_hidden()
     expect(page.locator("#share-address")).to_have_text(f"{address}/console")
     console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
@@ -97,7 +159,21 @@ def test_changing_the_password_signs_the_other_devices_out(devices, server):
     mine.sign_in()
     other.sign_in()
     page = open_settings(mine)
+    form = page.locator("#password-form")
+    opener = page.get_by_role("button", name="Change…")
     button = page.get_by_role("button", name="Change password")
+    expect(form).to_be_hidden()
+    mine.tap(opener)
+    expect(form).to_be_visible()
+    expect(opener).to_be_hidden()
+    expect(page.get_by_label("Current password")).to_be_focused()
+    # Cancel puts it away and forgets what was typed.
+    page.get_by_label("Current password").fill("typed and dropped")
+    mine.tap(page.locator("#password-cancel"))
+    expect(form).to_be_hidden()
+    expect(opener).to_be_focused()
+    mine.tap(opener)
+    expect(page.get_by_label("Current password")).to_have_value("")
     expect(button).to_be_disabled()
     page.get_by_label("Current password").fill(PASSWORD)
     page.get_by_label("New password").fill("short")
@@ -113,6 +189,8 @@ def test_changing_the_password_signs_the_other_devices_out(devices, server):
     expect(button).to_be_enabled()
     mine.tap(button)
     expect(page.locator("#password-note")).to_have_text("Password changed. Every other device is signed out.")
+    expect(form).to_be_hidden()
+    expect(opener).to_be_visible()
     expect(page.locator("#devices .item")).to_have_count(1)
     expect(page.locator("#devices .item")).to_contain_text("This device")
 

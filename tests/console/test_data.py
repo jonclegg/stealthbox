@@ -66,12 +66,12 @@ def test_the_address_follows_the_picked_browser_and_back_and_reload_work(console
     page.reload()
     expect(page.locator("#browser-title")).to_have_text("shop.example")
     expect(page.locator("#view")).to_have_attribute("data-mode", "live")
-    console.tap(page.get_by_role("link", name="Settings"))
-    expect(page).to_have_url(re.compile(r"#/settings$"))
-    expect(page.get_by_role("heading", name="Settings")).to_be_visible()
-    expect(page.locator("#strip")).to_be_hidden()
-    expect(page.locator("#browser-screen")).to_be_hidden()
-    page.go_back()
+    # Settings is a dialog over it: the address and the browser stay.
+    console.tap(page.get_by_role("button", name="Settings"))
+    expect(page.get_by_role("dialog", name="Settings")).to_be_visible()
+    expect(page).to_have_url(re.compile(f"#{shop}$"))
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog", name="Settings")).to_be_hidden()
     expect(page.locator("#browser-title")).to_have_text("shop.example")
     expect(page.locator("#strip")).to_be_visible()
     # The brand goes to the newest.

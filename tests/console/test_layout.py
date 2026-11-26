@@ -82,9 +82,11 @@ def test_every_tap_target_is_at_least_44px_on_a_phone(console, server):
     page.goto("/console")
     expect(page.get_by_role("heading", name="No browsers open")).to_be_visible()
     measure("empty")
-    page.goto("/console#/settings")
+    console.tap(page.get_by_role("button", name="Settings"))
     expect(page.locator("#devices .item")).to_have_count(1)
     measure("settings")
+    console.tap(page.get_by_role("button", name="Change…"))
+    measure("settings, changing the password")
     assert small == [], small
 
 
