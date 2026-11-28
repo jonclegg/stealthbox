@@ -490,8 +490,7 @@ container_state() {
   docker inspect -f '{{.State.Status}}' "$CONTAINER" 2>/dev/null
 }
 
-# What the box says of itself, as the client prints it (exit status 4 while the model key
-# is unset is still an answer).
+# What the box says of itself, as the client prints it.
 box_status() {
   run_limited "$COMMAND_SECONDS" "$HOME_DIR/status.json" docker exec "$CONTAINER" stealthbox-client status --json
   cat "$HOME_DIR/status.json"
@@ -555,16 +554,12 @@ report_ready() {
   missing_names=
   missing_json=
   next=
-  next_text="stealthbox chat \"<what to do>\""
-  if [ "$(json_flag "$1" model_key_set)" = false ]; then
-    missing_names="the model key"
-    missing_json='"model_key"'
-    next="stealthbox key"
-  fi
+  next_text="stealthbox open"
+  # The model key is optional (only stealthbox chat needs it), so it is never missing here.
   if [ "$(json_flag "$1" console_password_set)" = false ]; then
-    missing_names="${missing_names:+$missing_names and }the console password"
-    missing_json="${missing_json:+$missing_json, }\"console_password\""
-    next=${next:-stealthbox password}
+    missing_names="the console password"
+    missing_json='"console_password"'
+    next="stealthbox password"
   fi
   text="Stealthbox is ready. Console: $console_url"
   if [ -n "$next" ]; then

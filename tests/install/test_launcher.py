@@ -231,7 +231,7 @@ def test_start_brings_the_box_up_and_says_it_is_ready(installed):
     outcome, body = start_json(installed)
     assert outcome.code == 0
     assert body == {"ok": True, "state": "ready", "console_url": "http://127.0.0.1:8423/console",
-                    "missing": [], "next": 'stealthbox chat "<what to do>"'}
+                    "missing": [], "next": "stealthbox open"}
     up = docker_calls(installed, "compose", "up")[0]
     assert up["argv"] == ["compose", "up", "-d"]
     assert up["cwd"] == str(installed.app / "box")
@@ -245,20 +245,28 @@ def test_start_in_text_says_what_is_ready_and_what_to_run_next(installed):
     outcome = installed.launcher("start")
     assert outcome.code == 0
     assert "Stealthbox is ready. Console: http://127.0.0.1:8423/console" in outcome.stdout
-    assert 'Next: stealthbox chat "<what to do>"' in outcome.stdout
+    assert "Next: stealthbox open" in outcome.stdout
     assert_no_colour(outcome)
 
 
 def test_start_says_what_is_missing_and_the_exact_next_command(installed):
     has_image(installed)
     installed.script(docker={"exec stealthbox2 stealthbox-client status": {
-        "exit": 4, "stdout": json.dumps(ready_status(ok=False, model_key_set=False, console_password_set=False))}})
+        "stdout": json.dumps(ready_status(model_key_set=False, console_password_set=False))}})
     outcome, body = start_json(installed)
     assert outcome.code == 0
-    assert body["missing"] == ["model_key", "console_password"] and body["next"] == "stealthbox key"
+    assert body["missing"] == ["console_password"] and body["next"] == "stealthbox password"
     text = installed.launcher("start")
-    assert "Still missing: the model key and the console password." in text.stdout
-    assert "Next: stealthbox key" in text.stdout
+    assert "Still missing: the console password." in text.stdout
+    assert "Next: stealthbox password" in text.stdout
+
+
+def test_start_without_a_model_key_is_ready_with_nothing_missing(installed):
+    has_image(installed)
+    installed.script(docker={"exec stealthbox2 stealthbox-client status": {
+        "stdout": json.dumps(ready_status(model_key_set=False))}})
+    _, body = start_json(installed)
+    assert body["missing"] == [] and body["next"] == "stealthbox open"
 
 
 def test_start_with_only_the_password_missing_points_at_it(installed):

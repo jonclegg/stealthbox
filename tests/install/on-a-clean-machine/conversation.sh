@@ -70,12 +70,12 @@ while [ "$state" != ready ]; do
 done
 command -v stealthbox > /dev/null || fail "stealthbox is not on the PATH"
 
-echo "--- step 1 again: status says it is up but has no model key"
+echo "--- step 1 again: status says it is up, with no model key (optional)"
 run status stealthbox status --json
-[ "$code" = 4 ] || fail "status exited $code, wanted 4 (no model key)"
+[ "$code" = 0 ] || fail "status exited $code, wanted 0 (the model key is optional)"
 [ "$(json "$work/status.out" 'data["ready"]')" = True ] || fail "status said not ready"
 [ "$(json "$work/status.out" 'data["model_key_set"]')" = False ] || fail "the key was already set"
-[ "$(json "$work/status.out" 'data["next"]')" = "stealthbox key" ] || fail "status did not say to run stealthbox key"
+json "$work/status.out" 'data["next"]' | grep -qF "stealthbox key" || fail "status did not say how to add the key"
 
 echo "--- awkward arguments reach the client exactly"
 # shellcheck disable=SC2016  # the dollar sign is part of the argument on purpose
