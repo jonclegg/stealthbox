@@ -16,7 +16,7 @@ Tell your coding agent (Claude Code, Codex, Cursor and so on):
 Install Stealthbox from https://github.com/jonclegg/stealthbox
 ```
 
-Your agent reads [AGENTS.md](AGENTS.md) and does the rest. It installs Stealthbox on your Mac, Linux or Windows computer, asks you before it installs a container engine (Docker) if you have none, gives you a page on your own computer to paste your OpenRouter key into (Stealthbox's agent uses it; you get one at [openrouter.ai/keys](https://openrouter.ai/keys); it never goes through the chat), and then shows you it working on two or three sites you use.
+Your agent reads [AGENTS.md](AGENTS.md) and does the rest. It installs Stealthbox on your Mac, Linux or Windows computer, asks you before it installs a container engine (Docker) if you have none, offers you a page on your own computer to paste an OpenRouter key into (optional: only Stealthbox's agent, which gets your agent unstuck, uses it; you get one at [openrouter.ai/keys](https://openrouter.ai/keys); it never goes through the chat), and then shows you it working on two or three sites you use.
 
 Or install it yourself. On macOS and Linux:
 
@@ -33,7 +33,7 @@ irm https://raw.githubusercontent.com/jonclegg/stealthbox/main/install.ps1 | iex
 Then:
 
 ```bash
-stealthbox key        # a page to paste your OpenRouter key into
+stealthbox key        # optional: a page to paste an OpenRouter key into (only stealthbox chat needs it)
 stealthbox password   # a page to choose the console password
 stealthbox open       # a browser of your own: prints its id and its CDP address
 stealthbox chat --browser <id> "Find a 12-cup coffee maker under \$50 with good reviews and put the best one in my cart."

@@ -135,7 +135,7 @@ def test_settings_says_what_is_missing_and_gives_the_share_address(console, serv
     server.data.model_key.unlink()
     page.keyboard.press("Escape")
     open_settings(console)
-    expect(page.locator("#key-alert")).to_contain_text("The model key is not set. Run stealthbox key")
+    expect(page.locator("#key-alert")).to_contain_text("No model key is set. It is optional")
     expect(page.locator("#share-local")).to_be_hidden()
     expect(page.locator("#share-address")).to_have_text(f"{address}/console")
     console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
