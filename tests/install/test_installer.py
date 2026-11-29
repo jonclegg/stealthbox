@@ -179,12 +179,13 @@ def test_without_an_engine_and_without_consent_it_changes_nothing_and_exits_3(pu
     assert outcome.code == 3 and outcome.needs_line() == "docker"
     body = outcome.json()
     assert body["needs"] == "docker" and "Docker Engine" in body["next"]
-    assert f"STEALTHBOX_INSTALL_DOCKER=yes sh {REPOSITORY / 'install.sh'}" in body["next"]
+    # The command to run with consent keeps --json, as the agent ran it.
+    assert f"STEALTHBOX_INSTALL_DOCKER=yes sh {REPOSITORY / 'install.sh'} --json  " in body["next"]
     assert "Nothing has been installed or changed" in body["next"]
     assert published.snapshot() == before == []
     assert not downloads(published) and not published.calls("sudo")
     text = published.installer()
-    assert text.code == 3 and "Next: " + body["next"] in text.stderr
+    assert text.code == 3 and "Next: " + body["next"].replace(" --json  ", "  ") in text.stderr
     assert_no_colour(text)
 
 
