@@ -81,8 +81,12 @@ function Get-SecondsLeft {
 
 function Test-Consent { return ($env:STEALTHBOX_INSTALL_DOCKER -eq "yes") }
 
-# The line that asks the owner's agent to run this installer again with consent.
-function Get-ConsentCommand { return "`$env:STEALTHBOX_INSTALL_DOCKER = `"yes`"; $InstallerCommand" }
+# The line that asks the owner's agent to run this installer again with consent, with --json
+# when this run had it (an agent copies the line as given).
+function Get-ConsentCommand {
+    $json = if ($script:Json) { " --json" } else { "" }
+    return "`$env:STEALTHBOX_INSTALL_DOCKER = `"yes`"; $InstallerCommand$json"
+}
 
 # Runs a native command with its output captured. Code is its exit code, or 124 when the
 # time ran out (it is killed).
@@ -179,13 +183,15 @@ function Install-Wsl {
 }
 
 function Install-DockerDesktop {
+    # Without winget (Windows Server, an older or trimmed Windows) there is nothing to consent
+    # to: only the owner can install Docker Desktop.
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        Stop-NeedsDocker "this computer has no container engine, Stealthbox runs in one, and winget is not here to install it" `
+            "Ask the owner to install Docker Desktop from https://docs.docker.com/desktop/setup/install/windows-install/ (it sets up WSL 2 and may ask for a restart), open it once and finish its first-run setup, then run the installer again. Nothing has been installed or changed."
+    }
     if (-not (Test-Consent)) {
         Stop-NeedsDocker "this computer has no container engine, and Stealthbox runs in one" `
             "Ask the owner: Stealthbox would install Docker Desktop with winget (winget install -e --id Docker.DockerDesktop --source winget; Windows asks for administrator approval). If they agree run: $(Get-ConsentCommand)  Nothing has been installed or changed."
-    }
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-        Stop-NeedsUser "winget is not available here" `
-            "Ask the owner to install Docker Desktop from https://docs.docker.com/desktop/setup/install/windows-install/, open it once, then run the installer again."
     }
     Install-Wsl
     Invoke-Job "docker-desktop" "Installing Docker Desktop with winget (the owner must approve the administrator prompt)" `

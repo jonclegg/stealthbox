@@ -429,7 +429,9 @@ check_log_for_owner_problems() {
       needs_user "there is no disk space left for Stealthbox's image" \
         "Ask the owner to free some disk space (the image is about 2 GB, and the box needs a few more while it runs), then run stealthbox start." ;;
     *"port is already allocated"*|*"address already in use"*|*"ports are not available"*)
-      port_in_use "$(setting STEALTHBOX_CDP_PORT) or $(setting STEALTHBOX_API_PORT)" ;;
+      cdp_port=$(setting STEALTHBOX_CDP_PORT)
+      api_port=$(setting STEALTHBOX_API_PORT)
+      port_in_use "${cdp_port:-9222} or ${api_port:-8423}" ;;
   esac
 }
 
@@ -455,7 +457,9 @@ port_listened_on() {
 # the box starts; a running box holds its own ports.
 ensure_ports_free() {
   [ "$(container_state)" = running ] && return 0
-  for port in "$(setting STEALTHBOX_CDP_PORT)" "$(setting STEALTHBOX_API_PORT)"; do
+  cdp_port=$(setting STEALTHBOX_CDP_PORT)
+  api_port=$(setting STEALTHBOX_API_PORT)
+  for port in "${cdp_port:-9222}" "${api_port:-8423}"; do
     if port_listened_on "$port"; then
       port_in_use "$port"
     fi
