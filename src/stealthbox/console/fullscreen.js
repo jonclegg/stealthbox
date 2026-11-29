@@ -1,7 +1,8 @@
-// Full screen for the browser view: its header (Take over, Hand back) and its screen.
+// Full screen for the browser view: the console's bar, cut to the picked browser's address
+// and controls (Take over, Hand back), and its screen. The tabs and Settings step aside.
 // The browser's own full screen where it has one for an element; iPhone Safari has none,
-// so there the view covers the window instead, and Escape or the button brings it back.
-// In full screen the header goes under the screen: on a Mac the menu bar drops over the
+// so there the console just drops the tabs, and Escape or the button brings them back.
+// In full screen the bar goes under the screen: on a Mac the menu bar drops over the
 // top edge of the screen when the pointer nears it, and takes the clicks there.
 
 import { byId } from './dom.js';
@@ -33,7 +34,10 @@ async function leave() {
 function show() {
   const button = byId('full-screen');
   // The label says what the button does now; a pressed state on top would say it twice.
-  button.textContent = fullScreenOn() ? 'Exit full screen' : 'Full screen';
+  const label = fullScreenOn() ? 'Exit full screen' : 'Full screen';
+  button.setAttribute('aria-label', label);
+  button.title = label;
+  button.dataset.on = fullScreenOn() ? 'true' : 'false';
 }
 
 export async function leaveFullScreen() {
@@ -43,7 +47,7 @@ export async function leaveFullScreen() {
 }
 
 export function wireFullScreen() {
-  const view = byId('browser-screen');
+  const view = byId('app');
   byId('full-screen').addEventListener('click', async () => {
     if (fullScreenOn()) {
       await leaveFullScreen();

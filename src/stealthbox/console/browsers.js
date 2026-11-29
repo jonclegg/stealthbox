@@ -1,5 +1,5 @@
-// The open browsers: the one picked shown live and large, every one as a preview in the
-// strip along the bottom. The owner takes one over to sign in, and hands it back. The list
+// The open browsers: the one picked shown live and large, every one as a tab (a small
+// preview and its site) in the strip, the console's one bar along the top. The owner takes one over to sign in, and hands it back. The list
 // is GET /v1/browsers, read again whenever GET /v1/changes moves; the previews are
 // GET /v1/browsers/{id}/shot, fetched again every PREVIEW_SECONDS while they are seen.
 //
@@ -35,6 +35,7 @@ export class Browsers {
     this.list = null;               // the browsers as last read, newest first
     this.picked = null;             // the id the address asks for, or null for the newest
     this.shown = null;              // the id on screen
+    this.watched = null;            // the id last on screen, kept while the page is out of sight
     this.counter = 0;
     this.previews = new Map();      // id -> its button in the strip
     this.poll = new LongPoll('browsers', (signal, fresh) => this.turn(signal, fresh));
@@ -79,6 +80,7 @@ export class Browsers {
     byId('gone-screen').hidden = !gone;
     byId('empty-screen').hidden = gone || browser !== null;
     byId('browser-screen').hidden = browser === null;
+    byId('browser-head').hidden = browser === null;
     this.show(document.visibilityState === 'visible' ? browser : null);
   }
 
@@ -139,10 +141,13 @@ export class Browsers {
       else preview.removeAttribute('aria-current');
     }
     if (browser === null) {
-      if (this.shown !== null) {
-        this.live.close();
-        // Out of sight (another Space, a locked phone) the view lets go but full screen stays for the return.
-        if (document.visibilityState === 'visible') leaveFullScreen();
+      if (this.shown !== null) this.live.close();
+      // Out of sight (another Space, a locked phone) the view lets go but full screen stays for
+      // the return. In sight with no browser to show (it closed, even while out of sight), full
+      // screen ends: it hides the tabs and Settings, and the full screen button went with the browser.
+      if (document.visibilityState === 'visible') {
+        this.watched = null;
+        leaveFullScreen();
       }
       this.shown = null;
       document.title = 'Stealthbox console';
@@ -150,9 +155,10 @@ export class Browsers {
     }
     if (browser.id !== this.shown) {
       // Another browser taking the screen (a newer one opened) must not do it unseen: in full
-      // screen the strip that would show the change is covered.
-      if (this.shown !== null) leaveFullScreen();
+      // screen the strip that would show the change is hidden.
+      if (this.watched !== null && this.watched !== browser.id) leaveFullScreen();
       this.shown = browser.id;
+      this.watched = browser.id;
       byId('actions-error').replaceChildren();
       this.live.open(browser.id);
     }

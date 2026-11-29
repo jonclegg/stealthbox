@@ -108,6 +108,51 @@ def test_dark_mode_has_its_own_colours(devices, server):
     assert colours["light"][0] != colours["dark"][0]
 
 
+@pytest.mark.parametrize("size", ["desktop"])
+def test_the_live_screen_gets_most_of_the_window(console, server):
+    """One bar for the tabs and the controls, and the screen edge to edge under it: before, the
+    bar, a heading row, the frame's margins and a strip of large previews took about a third."""
+    server.open_browser("https://shop.example/", "Shop")
+    page = console.sign_in(server.open_browser("https://bank.example/", "Bank"))
+    view = page.locator("#view").bounding_box()
+    size = page.viewport_size
+    assert view["x"] <= 0.5 and view["width"] >= size["width"] - 1, view
+    assert view["y"] + view["height"] >= size["height"] - 1, view
+    assert view["y"] <= 64, view
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_many_tabs_keep_the_bar_to_one_row(console, server):
+    """On a wide window the bar is one row however many browsers are open: the tabs scroll."""
+    newest_first = crowd(server)[:12]
+    page = console.sign_in(newest_first[0])
+    bar = page.locator(".topbar").bounding_box()
+    assert bar["height"] <= 70, bar
+    strip = page.locator("#strip").bounding_box()
+    head = page.locator("#browser-head").bounding_box()
+    assert abs(strip["y"] - head["y"]) < 20 and head["x"] > strip["x"], (strip, head)
+
+
+@pytest.mark.parametrize("size", ["phone"])
+def test_a_phone_on_its_side_keeps_the_bar_to_one_short_row(console, server, screen):
+    """Height is what a phone on its side lacks: one row of tabs and controls, the screen the rest."""
+    server.open_browser("https://bank.example/", "Bank")
+    shop = server.open_browser("https://shop.example/", "Shop")
+    console.page.set_viewport_size({"width": 812, "height": 375})
+    page = console.sign_in(shop)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    bar = page.locator(".topbar").bounding_box()
+    assert bar["height"] <= 56, bar
+    strip = page.locator("#strip").bounding_box()
+    head = page.locator("#browser-head").bounding_box()
+    assert abs(strip["y"] - head["y"]) < 12, (strip, head)
+    take_over = page.get_by_role("button", name="Take over").bounding_box()
+    assert take_over["height"] >= 44 and take_over["x"] + take_over["width"] <= 812, take_over
+    view = page.locator("#view").bounding_box()
+    assert view["y"] + view["height"] >= 375 - 1, view
+    console.assert_fits()
+
+
 def test_sign_in_and_one_time_pages_fit(console, server):
     page = console.page
     page.goto("/console")

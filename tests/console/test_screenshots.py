@@ -17,7 +17,7 @@ from patchright.sync_api import expect
 from PIL import Image
 
 from stealthbox.api.links import PASSWORD
-from tests.console.conftest import Console
+from tests.console.conftest import SIZES, Console
 from tests.support.console_server import ConsoleServer, jpeg
 from tests.support.fake_rfb import FakeScreen
 
@@ -104,6 +104,11 @@ def test_every_main_screen_fits_and_is_photographed(browser, photographed, size,
     expect(page.locator("#view-tag")).to_have_text("You have control")
     page.get_by_role("button", name="Hand back").blur()
     photograph("taken-over")
+    if console.phone:
+        # The same phone on its side.
+        page.set_viewport_size({"width": 812, "height": 375})
+        photograph("taken-over-landscape")
+        page.set_viewport_size(SIZES["phone"]["viewport"])
     console.tap(page.get_by_role("button", name="Hand back"))
     expect(page.locator("#view-tag")).to_have_text("Live")
     console.tap(page.get_by_role("button", name="Full screen"))

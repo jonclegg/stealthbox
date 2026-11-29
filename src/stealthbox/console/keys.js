@@ -136,7 +136,7 @@ export function wireKeyboard(live) {
 
   // noVNC sends every key to the remote browser, Tab included, so a keyboard alone could
   // never leave the view: F6 (the browser's own "next pane" key) leaves it, for the task's
-  // controls above (Hand back, when the owner took over).
+  // controls in the bar (Hand back, when the owner took over).
   view.addEventListener('keydown', (event) => {
     if (event.key !== 'F6' || event.target.tagName !== 'CANVAS') return;
     event.preventDefault();
@@ -149,6 +149,9 @@ export function wireKeyboard(live) {
       allowed = on;
       keyboardButton.hidden = !on || !touch.matches;
       pasteButton.hidden = !on;
+      // The bar goes with its buttons, set here rather than by a :has() rule, so the screen's
+      // size is settled in the same moment the tag says the owner has control.
+      pasteButton.parentElement.hidden = !on;
       if (!on) {
         if (document.activeElement === field) field.blur();
         note.textContent = '';

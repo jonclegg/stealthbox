@@ -191,11 +191,14 @@ def test_full_screen_fills_the_screen_with_the_header_under_it(console, server, 
     page = console.sign_in(browser)
     expect(page.locator("#view")).to_have_attribute("data-mode", "live")
     button = page.locator("#full-screen")
-    expect(button).to_have_text("Full screen")
+    expect(button).to_have_accessible_name("Full screen")
     console.tap(button)
-    page.wait_for_function("document.fullscreenElement && document.fullscreenElement.id === 'browser-screen'")
-    expect(button).to_have_text("Exit full screen")
+    page.wait_for_function("document.fullscreenElement && document.fullscreenElement.id === 'app'")
+    expect(button).to_have_accessible_name("Exit full screen")
     assert header_under_screen(page)
+    # The bar keeps only the picked browser's controls: the tabs and Settings step aside.
+    expect(page.locator("#strip")).to_be_hidden()
+    expect(page.get_by_role("button", name="Settings")).to_be_hidden()
     # Taking over works from full screen.
     console.tap(page.get_by_role("button", name="Take over"))
     expect(page.locator("#view-tag")).to_have_text("You have control")
@@ -203,13 +206,14 @@ def test_full_screen_fills_the_screen_with_the_header_under_it(console, server, 
     expect(page.locator("#view-tag")).to_have_text("Live")
     console.tap(button)
     page.wait_for_function("document.fullscreenElement === null")
-    expect(button).to_have_text("Full screen")
+    expect(button).to_have_accessible_name("Full screen")
     assert not header_under_screen(page)
+    expect(page.locator("#strip")).to_be_visible()
 
 
 def test_without_element_full_screen_the_view_covers_the_window(console, server, screen):
-    """iPhone Safari cannot make an element full screen: the view covers the window, and
-    Escape or the button brings it back."""
+    """iPhone Safari cannot make an element full screen: the tabs and Settings step aside, the
+    bar goes under the screen, and Escape or the button brings them back."""
     console.context.add_init_script("delete Element.prototype.requestFullscreen; "
                                     "delete Element.prototype.webkitRequestFullscreen;")
     browser = a_browser(server)
@@ -218,26 +222,23 @@ def test_without_element_full_screen_the_view_covers_the_window(console, server,
     button = page.locator("#full-screen")
     console.tap(button)
     expect(page.locator("body")).to_have_class(re.compile(r"\bexpanded\b"))
-    expect(button).to_have_text("Exit full screen")
+    expect(button).to_have_accessible_name("Exit full screen")
+    # The screen starts at the window's top left and runs its full width; the bar is under it.
     view = page.locator("#browser-screen").bounding_box()
     size = page.viewport_size
     assert view["x"] <= 0.5 and view["y"] <= 0.5
-    assert view["width"] >= size["width"] - 1 and view["height"] >= size["height"] - 1
+    assert view["width"] >= size["width"] - 1
     assert header_under_screen(page)
-    # The strip is under it: what is at the strip's place is the view.
-    covered = page.evaluate("""() => {
-        const strip = document.getElementById('strip').getBoundingClientRect();
-        const top = document.elementFromPoint(strip.left + strip.width / 2, strip.top + strip.height / 2);
-        return Boolean(top && top.closest('#browser-screen'));
-    }""", isolated_context=False)
-    assert covered
+    expect(page.locator("#strip")).to_be_hidden()
+    expect(page.get_by_role("button", name="Settings")).to_be_hidden()
     console.tap(button)
     expect(page.locator("body")).not_to_have_class(re.compile(r"\bexpanded\b"))
     console.tap(button)
     expect(page.locator("body")).to_have_class(re.compile(r"\bexpanded\b"))
     page.keyboard.press("Escape")
     expect(page.locator("body")).not_to_have_class(re.compile(r"\bexpanded\b"))
-    expect(button).to_have_text("Full screen")
+    expect(button).to_have_accessible_name("Full screen")
+    expect(page.locator("#strip")).to_be_visible()
 
 
 def test_full_screen_survives_a_hidden_page_and_ends_when_another_browser_takes_the_screen(console, server, screen):
@@ -278,3 +279,28 @@ def test_leaving_the_browser_ends_full_screen(console, server, screen):
     server.close_browser(browser)
     expect(page.get_by_role("heading", name="This browser has closed")).to_be_visible()
     expect(page.locator("body")).not_to_have_class(re.compile(r"\bexpanded\b"))
+
+
+def test_a_browser_that_closes_out_of_sight_ends_full_screen_on_return(console, server, screen):
+    """Full screen hides the tabs and Settings, and its button goes with the browser: a browser
+    that closed while the phone was locked must not leave a bar with nothing in it."""
+    console.context.add_init_script("delete Element.prototype.requestFullscreen; "
+                                    "delete Element.prototype.webkitRequestFullscreen;")
+    browser = a_browser(server)
+    page = console.sign_in(browser)
+    console.tap(page.locator("#full-screen"))
+    expanded = re.compile(r"\bexpanded\b")
+    expect(page.locator("body")).to_have_class(expanded)
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'hidden'});
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""", isolated_context=False)
+    server.close_browser(browser)
+    page.wait_for_timeout(500)
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'visible'});
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""", isolated_context=False)
+    expect(page.get_by_role("heading", name="This browser has closed")).to_be_visible()
+    expect(page.locator("body")).not_to_have_class(expanded)
+    expect(page.get_by_role("button", name="Settings")).to_be_visible()

@@ -19,8 +19,9 @@ every caller drives" and "a help run in the caller's tab".
   in that browser.
 - Stealthbox's agent ("help run", `stealthbox chat`) works only in a browser a bot names.
   There is no task with a browser of its own any more.
-- The console shows the open browsers and nothing else: a strip of previews along the
-  bottom, the picked one live and large, **Take over** / **Hand back**, and Settings.
+- The console shows the open browsers and nothing else: one bar along the top with every
+  open browser as a tab (a small preview and its site), the picked one's address, **Take
+  over** / **Hand back**, full screen and Settings; the picked one live under it, edge to edge.
 
 ## The API (port 8423, `Authorization: Bearer <API token>` unless noted)
 
