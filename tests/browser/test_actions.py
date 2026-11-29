@@ -120,14 +120,6 @@ def test_search_uses_bing_and_leaves_the_results(harness):
     assert harness.page.locator("#consent").count() == 0
 
 
-def test_search_clears_bings_one_last_step_with_one_click(harness):
-    harness.sites.cleared = False
-    page = harness.open("/shop/")
-    harness.run({"action": "search", "text": "kettle"}, reply(), search_url=f"{harness.sites.base}/bing/?challenge")
-    assert harness.did()[0].endswith("cleared Bing's \"One last step\" check with one click")
-    assert page.locator("#b_results li.b_algo").count() == 2
-
-
 def test_open_loads_the_front_page_then_the_page_asked_for(harness):
     harness.open("/shop/")
     job = harness.job({"action": "open", "text": f"{harness.sites.base}/shop/item.html?id=2"}, reply())

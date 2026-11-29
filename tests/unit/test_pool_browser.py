@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import pytest
+import stealthbox_botcheck
 
 from stealthbox import data as data_module
 from stealthbox.agent.notebook import Notebook
@@ -29,6 +30,7 @@ from stealthbox.tasks.log import (
 from stealthbox.tasks.store import TaskStore
 
 ROOT = Path(__file__).resolve().parents[2]
+CLOSED = str(Path(stealthbox_botcheck.__file__).resolve().parents[1])  # where this run imports the module from
 WHYS = (REPORTED, STUCK, STEP_CAP, COST_CAP, MODEL, BROWSER, INTERRUPTED, ERROR)
 BOTS = "b_" + "Kq7" * 7 + "Z"
 TARGET = "4F1C0A2B9D8E7F6A5B4C3D2E1F0A9B8C"
@@ -312,7 +314,7 @@ WORKER_THAT_DIES = textwrap.dedent("""
 
 def test_a_worker_that_dies_takes_the_whole_process_down(tmp_path):
     # A box once queued runs for a day and ran none: the API answered, its worker was gone.
-    script = WORKER_THAT_DIES.format(closed=str(ROOT / "closed"), root=str(ROOT), data=str(tmp_path / "data"))
+    script = WORKER_THAT_DIES.format(closed=CLOSED, root=str(ROOT), data=str(tmp_path / "data"))
     process = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
     assert process.returncode == 1
     assert "worker died; exiting so the supervisor starts the API again" in process.stderr
@@ -342,7 +344,7 @@ HOUSEKEEPING_THAT_DIES = textwrap.dedent("""
 
 
 def test_the_pools_housekeeping_dying_takes_the_whole_process_down(tmp_path):
-    script = HOUSEKEEPING_THAT_DIES.format(closed=str(ROOT / "closed"), root=str(ROOT), data=str(tmp_path / "data"))
+    script = HOUSEKEEPING_THAT_DIES.format(closed=CLOSED, root=str(ROOT), data=str(tmp_path / "data"))
     process = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
     assert process.returncode == 1 and "housekeeping died" in process.stderr
 

@@ -80,15 +80,15 @@ async def test_get_egress_describes_one_site_or_the_table(tmp_path):
 
 
 @pytest.mark.parametrize("cookie, matches", [
-    ({"name": "a vendor", "domain": ".shop.example"}, True),
-    ({"name": "a vendor", "domain": "www.shop.example"}, True),
-    ({"name": "a vendor", "domain": "notugg.com"}, False),
-    ({"name": "incap_ses_123_456", "domain": "shop.example"}, True),
+    ({"name": "vendor_id", "domain": ".shop.example"}, True),
+    ({"name": "vendor_id", "domain": "www.shop.example"}, True),
+    ({"name": "vendor_id", "domain": "notshop.example"}, False),
+    ({"name": "vendor_ses_123_456", "domain": "shop.example"}, True),
     ({"name": "vendor_ses", "domain": "shop.example"}, False),
     ({"name": "session", "domain": "shop.example"}, False),
 ])
 def test_a_vendors_cookies_are_known_by_name_or_prefix(cookie, matches):
-    assert cookie_matches(cookie, "shop.example", ["a vendor", "incap_ses_"]) is matches
+    assert cookie_matches(cookie, "shop.example", ["vendor_id", "vendor_ses_"]) is matches
 
 
 def test_only_the_boxs_api_token_may_report(tmp_path):

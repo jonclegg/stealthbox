@@ -98,7 +98,7 @@ def test_the_hint_for_a_press_and_hold_button_in_a_frame_is_the_button_not_its_w
     page.goto(sites.base + "/checks/hold.html")
     page.wait_for_load_state("load")
     hints = scan(page, config).hints
-    assert [hint["label"] for hint in hints if hint["label"] == "vendor-captcha"] == []
+    assert [hint["label"] for hint in hints if hint["label"] == "hold-captcha"] == []
     [button] = [hint for hint in hints if hint["text"] == "Press & Hold"]
     box = page.locator("#frame").bounding_box()
     assert abs(button["y"] - (box["y"] + 26)) <= 3

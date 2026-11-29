@@ -19,6 +19,11 @@ jobs:
           python-version: "3.12"
       - name: Install Stealthbox with its test dependencies
         run: pip install -e ".[test,box]"
+      - name: Install the compiled bot-check module
+        # Its source is private; the tests import the release file the image installs.
+        run: scripts/install-botcheck.sh python
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Run the fast tests
         # The configured test paths: tests/unit, tests/api and tests/cli.
         run: python -m pytest
@@ -35,6 +40,11 @@ jobs:
           python-version: "3.12"
       - name: Install Stealthbox with its test dependencies
         run: pip install -e ".[test,box]"
+      - name: Install the compiled bot-check module
+        # Its source is private; the tests import the release file the image installs.
+        run: scripts/install-botcheck.sh python
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Install Patchright's Chromium
         run: python -m patchright install --with-deps chromium
       - name: Apply Stealthbox's Patchright fixes, as the image does
@@ -49,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: ShellCheck the launcher, the installer and the clean-machine scripts
-        run: shellcheck -s sh bin/stealthbox install.sh tests/install/on-a-clean-machine/*.sh tests/install/on-a-clean-machine/machine/entrypoint.sh
+        run: shellcheck -s sh bin/stealthbox install.sh scripts/install-botcheck.sh tests/install/on-a-clean-machine/*.sh tests/install/on-a-clean-machine/machine/entrypoint.sh
       - name: Run them under dash and BusyBox ash as well as bash
         run: |
           sudo apt-get install -y -qq dash busybox >/dev/null

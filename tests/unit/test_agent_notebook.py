@@ -54,9 +54,10 @@ def test_the_context_has_each_part_in_order(notebook):
 
 
 def test_shipped_guidance_for_a_site_and_its_subdomains(notebook):
-    assert botcheck.site_guidance("shop.example")
-    assert notebook.guidance_for("www2.shop.example") == botcheck.site_guidance("shop.example")
-    assert "Guidance for shop.example:" in notebook.context_for("shop.example")
+    site = botcheck.guided_sites()[0]
+    assert botcheck.site_guidance(site)
+    assert notebook.guidance_for(f"www2.{site}") == botcheck.site_guidance(site)
+    assert f"Guidance for {site}:" in notebook.context_for(site)
     assert notebook.guidance_for("unknown.example") == ""
 
 

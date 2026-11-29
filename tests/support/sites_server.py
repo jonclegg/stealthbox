@@ -1,10 +1,8 @@
 """The local test sites: the pages under tests/support/sites, and a few answers made per request.
 
 One server on 127.0.0.1, reached under several names so the browser treats them as
-different sites: http://localhost:<port> is the sites' own address, http://127.0.0.1:<port>
-another site (a cross-origin frame), and http://challenge.example.localhost:<port>
-Cloudflare's challenge frame, which Chromium resolves to this machine and, being another
-site, runs out of process as it runs Cloudflare's own. "{{PORT}}" in a page is the port.
+different sites: http://localhost:<port> is the sites' own address, and http://127.0.0.1:<port>
+another site (a cross-origin frame). "{{PORT}}" in a page is the port.
 
 `Sites(tls=True)` serves the same pages over HTTPS with a certificate of its own, for a
 browser started with `--ignore-certificate-errors` and `host_rules()`: then any
@@ -32,7 +30,8 @@ from PIL import Image
 PAGES = Path(__file__).resolve().parent / "sites"
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css"}
 
-# A page for each kind of bot check the bot-check module recognises: its wording, or its widget.
+# A page for each kind of bot check the bot-check module recognises by its wording. (The vendor
+# widgets are tested in the module's own repository.)
 CHECK_KINDS = {
     "press_and_hold": "<p>Press &amp; Hold to confirm you are a human (and not a bot).</p>",
     "image_captcha": "<p>Select all images with traffic lights</p>",
@@ -45,14 +44,6 @@ CHECK_KINDS = {
     "too_many_requests": '<pre>{"message": "Too Many Requests", "ip": "203.0.113.9"}</pre>',
     "error_page": "<p>Something went wrong on our end</p>",
     "interstitial": "<title>Just a moment...</title><p>Checking your browser</p>",
-    "cloudflare_challenge": '<div id="challenge-widget" style="width:300px; height:65px; background:#eee"></div>',
-    "cloudflare_turnstile": '<div class="vendor-widget" style="width:300px; height:65px; background:#eee"></div>',
-    "a captcha": '<div class="vendor-widget" style="width:304px; height:78px; background:#eee"></div>',
-    "a captcha": '<div class="vendor-widget" style="width:304px; height:78px; background:#eee"></div>',
-    "a vendor": '<div id="vendor-captcha" style="width:300px; height:100px; background:#eee"></div>',
-    "a captcha": '<div class="vendor-widget" style="width:300px; height:100px; background:#eee"></div>',
-    "a vendor": '<div id="datadome-captcha" style="width:300px; height:100px; background:#eee"></div>',
-    "aws_waf": '<awswaf-captcha style="display:block; width:300px; height:100px; background:#eee"></awswaf-captcha>',
 }
 RESULTS = [("Kettle reviews 2026", "https://localhost/reviews"), ("Buy a kettle", "https://localhost/shop/")]
 
@@ -114,16 +105,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if path == "/bing/search":
             words = query.get("q", [""])[0]
-            if query.get("challenge") and not self.server.cleared:
-                self._html((PAGES / "bing" / "challenge.html").read_text().replace("{{QUERY}}", words))
-                return
             items = "".join(f'<li class="b_algo"><h2><a href="{href}">{title}</a></h2><cite>{href}</cite></li>'
                             for title, href in RESULTS)
             self._html(f"<title>{words} - Search</title><ol id='b_results'>{items}</ol>")
-            return
-        if path == "/bing/cleared":
-            self.server.cleared = True
-            self._send(204, b"", "text/plain")
             return
         file = (PAGES / path.lstrip("/")).resolve()
         if file.is_dir():
@@ -148,7 +132,6 @@ class Sites(http.server.ThreadingHTTPServer):
         self.stopping = threading.Event()
         self.requests: list[str] = []
         self.request_headers: list[tuple[str, dict]] = []    # (path and query, headers) of each GET
-        self.cleared = False
         threading.Thread(target=self.serve_forever, name="sites", daemon=True).start()
 
     @property

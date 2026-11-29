@@ -508,9 +508,6 @@ async def test_egress_without_a_site_is_the_table_and_the_exit_ips(aiohttp_clien
     assert (choice["site"], choice["egress"], choice["exit_ip"]) == ("shop.example", "proxy", PROXY_IP)
 
 
-BANNED = "https://geo.vendor-captcha.com/captcha/?initialCid=x&cid=y&t=bv&referer=https%3A%2F%2Fwww.shop.example"
-
-
 @pytest.mark.parametrize("token_file, authorization", [("box-token", None), ("box-token", "Bearer guess"),
                                                        (None, "Bearer ")])
 async def test_an_egress_report_needs_the_api_token(box, token_file, authorization):
@@ -520,26 +517,6 @@ async def test_an_egress_report_needs_the_api_token(box, token_file, authorizati
     answer = await box.client.post("/egress/report", json={"site": "shop.example", "egress": "direct",
                                                            "observation": {"title": "", "text": ""}}, headers=headers)
     assert answer.status == 401
-
-
-async def test_a_settled_report_moves_the_site_and_drops_the_vendors_cookies(aiohttp_client, box_config,
-                                                                             fake_displays):
-    box = await make_box(aiohttp_client, box_config, proxy="http://proxy.example:8080")
-    (box_config.data_dir / "api-token").write_text("box-token\n")
-    box.main_chrome.answers["Storage.getCookies"] = {"cookies": [
-        {"name": "a vendor", "value": "v", "domain": ".shop.example", "path": "/", "secure": True, "httpOnly": False},
-        {"name": "session", "value": "s", "domain": "www.shop.example", "path": "/"},
-        {"name": "a vendor", "value": "w", "domain": ".other.com", "path": "/"}]}
-    answer = await box.client.post("/egress/report", headers={"Authorization": "Bearer box-token"}, json={
-        "site": "shop.example", "egress": "direct", "observation": {"title": "shop.example", "text": "", "frames": [BANNED]}})
-    result = await answer.json()
-    assert answer.status == 200 and result["verdict"]["ban"] is True
-    # A named ban on direct moves a a vendor site to the proxy at once.
-    assert (result["egress"], result["moved"], result["cookies_dropped"]) == ("proxy", True, ["a vendor"])
-    set_cookies = next(message for message in box.main_chrome.received
-                       if isinstance(message, dict) and message["method"] == "Storage.setCookies")
-    assert set_cookies["params"]["cookies"] == [{"name": "a vendor", "value": "v", "domain": ".shop.example", "path": "/",
-                                                 "secure": True, "httpOnly": False, "expires": 1}]
 
 
 async def test_a_report_it_cannot_read_is_refused(box):

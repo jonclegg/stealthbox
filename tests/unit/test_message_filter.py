@@ -18,7 +18,6 @@ CAUTIONS = [
     "Do not click the 'verify you are human' box.",
     "If a site asks 'are you a robot', stop.",
     "Don't try a press-and-hold check.",
-    "If a vendor blocks the page, report back.",
 ]
 
 KEPT = [
