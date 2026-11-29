@@ -9,24 +9,31 @@
 </head>
 <body class="console">
 <div class="app" id="app">
+  <!-- One bar: the open browsers as tabs, then the picked one's address and controls. -->
   <header class="topbar">
-    <a class="brand" href="#"><img src="/console/brand/favicon.png" alt="" width="28" height="28">Stealthbox</a>
-    <nav aria-label="Console"><button type="button" id="settings-link" aria-haspopup="dialog">Settings</button></nav>
+    <a class="brand" href="#"><img src="/console/brand/favicon.png" alt="" width="28" height="28"><span class="visually-hidden">Stealthbox</span></a>
+    <nav class="strip" id="strip" aria-label="Open browsers" hidden></nav>
+    <div class="browser-head" id="browser-head" hidden>
+      <h1 class="visually-hidden" id="browser-title" tabindex="-1"></h1>
+      <p class="address" id="browser-address"></p>
+      <p class="view-tag" id="view-tag"></p>
+      <div class="actions" id="browser-actions">
+        <button class="button small primary" type="button" id="take-over">Take over</button>
+        <button class="button small primary" type="button" id="hand-back" hidden>Hand back</button>
+        <button class="icon-button" type="button" id="full-screen" aria-label="Full screen" title="Full screen">
+          <svg class="enter" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          <svg class="leave" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+        </button>
+      </div>
+    </div>
+    <button class="icon-button settings-button" type="button" id="settings-link" aria-haspopup="dialog" aria-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
   </header>
   <p class="connection" id="connection" role="status" hidden>Reconnecting…</p>
 
   <main class="main" id="main">
     <section class="browser" id="browser-screen" aria-labelledby="browser-title" hidden>
-      <div class="browser-head">
-        <h1 id="browser-title" tabindex="-1"></h1>
-        <p class="view-tag" id="view-tag"></p>
-        <p class="address" id="browser-address"></p>
-        <div class="actions" id="browser-actions">
-          <button class="button primary" type="button" id="take-over">Take over</button>
-          <button class="button primary" type="button" id="hand-back" hidden>Hand back</button>
-          <button class="button" type="button" id="full-screen">Full screen</button>
-        </div>
-      </div>
       <p class="helping" id="browser-helping" hidden></p>
       <p class="error" id="actions-error" role="alert"></p>
 
@@ -137,7 +144,6 @@
     <p class="settings-foot" id="version"></p>
   </dialog>
 
-  <nav class="strip" id="strip" aria-label="Open browsers" hidden></nav>
   <p class="visually-hidden" id="announce" aria-live="polite"></p>
 </div>
 </body></html>

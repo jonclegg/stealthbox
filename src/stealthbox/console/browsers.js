@@ -1,5 +1,5 @@
-// The open browsers: the one picked shown live and large, every one as a preview in the
-// strip along the bottom. The owner takes one over to sign in, and hands it back. The list
+// The open browsers: the one picked shown live and large, every one as a tab (a small
+// preview and its site) in the strip, the console's one bar along the top. The owner takes one over to sign in, and hands it back. The list
 // is GET /v1/browsers, read again whenever GET /v1/changes moves; the previews are
 // GET /v1/browsers/{id}/shot, fetched again every PREVIEW_SECONDS while they are seen.
 //
@@ -79,6 +79,7 @@ export class Browsers {
     byId('gone-screen').hidden = !gone;
     byId('empty-screen').hidden = gone || browser !== null;
     byId('browser-screen').hidden = browser === null;
+    byId('browser-head').hidden = browser === null;
     this.show(document.visibilityState === 'visible' ? browser : null);
   }
 
@@ -150,7 +151,7 @@ export class Browsers {
     }
     if (browser.id !== this.shown) {
       // Another browser taking the screen (a newer one opened) must not do it unseen: in full
-      // screen the strip that would show the change is covered.
+      // screen the strip that would show the change is hidden.
       if (this.shown !== null) leaveFullScreen();
       this.shown = browser.id;
       byId('actions-error').replaceChildren();

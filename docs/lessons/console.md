@@ -4,7 +4,9 @@ Each rule says why it exists and which test guards it. Tests are in `tests/conso
 in Chromium against the real API (`pytest -m browser tests/console`).
 
 Since 2026-11-26 the console shows the bots' open browsers and nothing else: the picked one
-live and large, a strip of previews, Take over and Hand back, and Settings. The rules that
+live and large, a strip of previews, Take over and Hand back, and Settings. Since 2026-11-29
+the strip is a row of tabs in the console's one bar along the top, with the picked browser's
+address and controls, and the live screen fills the rest edge to edge. The rules that
 were only about tasks (the task list, the conversation, banners, Done, carry on, answering
 first from two devices, one table of task states) went with them.
 
@@ -37,7 +39,7 @@ first from two devices, one table of task states) went with them.
 | Keyboard and Paste sit on one row under the screen | A font wider than the Mac's pushed Paste onto a row of its own: 52 px less view with the keyboard up | `test_a_wide_font_keeps_keyboard_and_paste_on_one_row` |
 | Chromium on Linux fires a real paste event for Control+V, carrying the real clipboard; on a Mac only Command does | The test put the text on the clipboard and sent the event itself only on a Mac; before, an earlier test's clipboard text arrived first | `test_ctrl_v_on_the_view_pastes_what_this_computer_copied` |
 | F6 leaves the view | noVNC sends Tab to the remote page, so the keyboard could never leave it | `test_the_main_flow_works_with_the_keyboard_alone` |
-| Full screen is the browser's own where an element can have it, and the view over the whole window where it cannot; the header goes under the screen | iPhone Safari has no element full screen; on a Mac the menu bar drops over the top of a full screen and takes the clicks there | `test_full_screen_fills_the_screen_with_the_header_under_it`, `test_without_element_full_screen_the_view_covers_the_window` |
+| Full screen is the browser's own where an element can have it, and the console as it is where it cannot; either way the tabs and Settings step aside and the bar goes under the screen | iPhone Safari has no element full screen; on a Mac the menu bar drops over the top of a full screen and takes the clicks there | `test_full_screen_fills_the_screen_with_the_header_under_it`, `test_without_element_full_screen_the_view_covers_the_window` |
 | Leaving the browser's screen ends full screen | A browser that closed left its empty view over the whole window | `test_leaving_the_browser_ends_full_screen` |
 | Full screen stays through a hidden page, ends when another browser takes the screen, and ignores an Escape typed into the remote page | Switching Spaces dropped it; a newer browser took the screen unseen behind it; Escape meant for the remote page collapsed it | `test_full_screen_survives_a_hidden_page_and_ends_when_another_browser_takes_the_screen` |
 
@@ -46,6 +48,7 @@ first from two devices, one table of task states) went with them.
 | Rule | Why | Test |
 |---|---|---|
 | The console asks the owner nothing: no banners, no Done, carry on | The bot tells its person what to do; the console duplicating it confused who was in charge | `test_take_over_type_and_paste_then_hand_back` |
+| The console's controls share one bar with the tabs, and the live screen runs edge to edge | A bar, a heading row, a frame with margins and a strip of large previews left the browser about a third of a 1000x560 window | `test_the_live_screen_gets_most_of_the_window` |
 | Only the strip scrolls sideways | A hundred browsers or a long address must not push the page wider than the screen | `test_a_hundred_browsers_and_long_addresses_fit` |
 | Confirms are in the page | `confirm()` blocks a phone and looks like an error | `test_settings_lists_devices_and_signs_one_out_after_asking` |
 | The settings meter uses the server's rules and limits | A meter that says "Fair" for a password the server refuses | `test_the_settings_meter_scores_passwords_exactly_as_the_server_does` |

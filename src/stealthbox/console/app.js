@@ -1,5 +1,5 @@
 // The console: which browser the address asks for.
-//   /console               the open browsers: the newest one large, every one in the strip
+//   /console               the open browsers: the newest one large, every one as a tab in the bar
 //   /console#<browser id>  that browser large
 //   /console#/settings     the console with Settings open (a browser id never holds a "/")
 // Settings is a dialog over the console, opened by its button; it has no screen of its own.

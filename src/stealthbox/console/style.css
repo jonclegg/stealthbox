@@ -103,21 +103,26 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
 
-/* ---------- the console: one screen. The picked browser fills it; the strip of previews
-   sits along the bottom. Nothing scrolls but the strip, sideways, and the settings dialog. ---------- */
+/* ---------- the console: one screen. One bar along the top holds the open browsers as tabs
+   and the picked one's address and controls; its live screen fills the rest, edge to edge.
+   Nothing scrolls but the tabs, sideways, and the settings dialog. ---------- */
 .console { height: var(--app-height); overflow: hidden; }
-.app { height: 100%; display: flex; flex-direction: column; }
-.topbar { flex: none; display: flex; align-items: center; gap: 12px; min-height: 56px;
-          padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
+.app { height: 100%; display: flex; flex-direction: column; background: var(--ground); }
+.topbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-height: 58px;
+          padding: 8px max(18px, env(safe-area-inset-right)) 8px max(18px, env(safe-area-inset-left));
           background: var(--panel); border-bottom: 1px solid var(--line); }
-.brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; color: var(--ink);
-         font-weight: 700; font-size: 18px; text-decoration: none; }
+.brand { flex: none; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px;
+         margin: 0 -8px; color: var(--ink); text-decoration: none; }
 .brand img { width: 28px; height: 28px; border-radius: 6px; }
-.topbar nav { margin-left: auto; display: flex; gap: 4px; }
-.topbar nav button { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: var(--radius);
-                     border: 0; background: none; cursor: pointer;
-                color: var(--ink); font-weight: 600; text-decoration: none; }
-.topbar nav button:hover { background: var(--raised); }
+.icon-button { flex: none; display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0;
+               border: 0; border-radius: var(--radius); background: none; color: var(--soft); cursor: pointer; }
+.icon-button:hover { background: var(--raised); color: var(--ink); }
+.icon-button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2;
+                   stroke-linecap: round; stroke-linejoin: round; }
+@media (pointer: coarse) { .icon-button { width: 44px; height: 44px; } }
+#full-screen .leave, #full-screen[data-on="true"] .enter { display: none; }
+#full-screen[data-on="true"] .leave { display: block; }
+.settings-button { margin-left: auto; }
 
 /* Shown only while a long poll is failing; the page keeps what it last showed. */
 .connection { position: fixed; z-index: 20; left: 50%; transform: translateX(-50%);
@@ -136,33 +141,60 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
          gap: 8px; padding: 32px; color: var(--muted); }
 .empty h1 { color: var(--ink); }
 
-/* ---------- the picked browser ---------- */
-.browser { display: flex; flex-direction: column; gap: 10px;
-           padding: 14px max(18px, env(safe-area-inset-right)) 12px max(18px, env(safe-area-inset-left)); }
-.browser-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-height: 44px; }
-.browser-head h1 { font-size: 20px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+/* ---------- the strip: every open browser as a tab, a small preview and its site ---------- */
+.strip { flex: 0 1 auto; min-width: 0; display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain;
+         scrollbar-width: none; }
+.strip::-webkit-scrollbar { display: none; }
+.preview { flex: none; width: 184px; min-height: 42px; display: flex; align-items: center; gap: 10px; padding: 4px 10px 4px 5px;
+           border-radius: var(--radius); border: 1px solid transparent; color: var(--muted); text-decoration: none; }
+.preview:hover { background: var(--raised); color: var(--ink); }
+.preview[aria-current="page"] { background: var(--raised); border-color: var(--line); color: var(--ink); }
+.picture { flex: none; position: relative; display: block; width: 48px; height: 30px; border-radius: 5px; overflow: hidden;
+           border: 1px solid var(--line); background: var(--screen); }
+.picture img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+.preview[aria-current="page"] .picture { border-color: var(--accent); }
+.caption { display: grid; min-width: 0; font-size: 14px; line-height: 1.25; }
+.caption .site { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.caption .state { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.caption .state.mine { color: var(--accent-ink); }
+.caption .state.helping { color: var(--muted); }
+@media (pointer: coarse) { .preview { min-height: 44px; } }
+
+/* ---------- the picked browser: its address and controls in the bar, its screen below ---------- */
+.browser-head { flex: 1 1 380px; min-width: 0; display: flex; align-items: center; gap: 14px;
+                padding-left: 14px; border-left: 1px solid var(--line); }
 .view-tag { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600;
-            color: var(--muted); }
+            color: var(--muted); white-space: nowrap; }
 .view-tag:empty { display: none; }
 .view-tag::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
 .view-tag.live { color: var(--recording); }
 .view-tag.live::before { animation: pulse 1.6s ease-in-out infinite; }
 .view-tag.control { color: var(--accent-ink); }
-.address { flex: 1 1 240px; min-width: 0; font: 14px var(--mono); color: var(--soft); background: var(--panel);
-           border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; overflow: hidden;
+.address { flex: 1 1 200px; min-width: 0; font: 14px var(--mono); color: var(--soft); background: var(--field);
+           border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 12px; overflow: hidden;
            text-overflow: ellipsis; white-space: nowrap; }
-.address:empty { display: none; }
-.actions { display: flex; gap: 8px; margin-left: auto; }
-.helping { flex: none; font-size: 14.5px; color: var(--accent-ink); display: flex; align-items: center; gap: 8px; }
-.helping::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none;
-                   animation: pulse 1.2s ease-in-out infinite; }
-@media (max-width: 599px) { .address { display: none; } .actions { margin-left: 0; } }
+.address:empty { visibility: hidden; }
+.actions { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; }
+/* Too narrow for one row: the tabs keep the first, the picked browser takes a row of its own. */
+@media (max-width: 899px) {
+  .strip { flex: 1 1 0; }
+  .browser-head { order: 3; flex-basis: 100%; padding-left: 0; border-left: 0; }
+}
+@media (max-width: 599px) { .address { display: none; } }
 
-/* The live screen. Blue while the owner has it. A wider edge is a shadow, not a border, so
-   the screen inside keeps its size and the pointer lands where it is pointed. */
-.frame { flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
-         border: 1px solid var(--line); background: var(--screen); }
-.frame[data-mine="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.browser { display: flex; flex-direction: column; }
+.browser > .helping { flex: none; font-size: 14.5px; color: var(--accent-ink); display: flex; align-items: center; gap: 8px;
+           padding: 8px max(18px, env(safe-area-inset-right)) 8px max(18px, env(safe-area-inset-left));
+           background: var(--accent-wash); border-bottom: 1px solid var(--accent-line); }
+.browser > .helping::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none;
+                   animation: pulse 1.2s ease-in-out infinite; }
+.browser > .error, .browser > .done-note { flex: none; padding: 0 max(18px, env(safe-area-inset-right)) 0 max(18px, env(safe-area-inset-left)); }
+.browser > .error:not(:empty), .browser > .done-note:not(:empty) { padding-block: 8px; }
+
+/* The live screen, edge to edge. Blue round its edge while the owner has it: an outline drawn
+   inside, over the screen, so the screen keeps its size and the pointer lands where it is pointed. */
+.frame { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--screen); }
+.frame[data-mine="true"] { outline: 3px solid var(--accent); outline-offset: -3px; }
 .view { position: relative; flex: 1; min-height: 160px; overflow: hidden; background: var(--screen); }
 .view-poster, .view-frame { position: absolute; inset: 0; width: 100%; height: 100%; }
 .view-poster { object-fit: contain; }
@@ -179,43 +211,23 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 .view-keys { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0;
              opacity: 0; font-size: 16px; }
 /* Under the screen, by the thumb: shown only while the owner has the browser. */
-.keys-bar { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 6px 8px; background: var(--raised);
-            border-top: 1px solid var(--line); }
+.keys-bar { flex: none; display: flex; justify-content: flex-end; gap: 8px;
+            padding: 6px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) 8px;
+            background: var(--raised); border-top: 1px solid var(--line); }
 .keys-bar:not(:has(.button:not([hidden]))) { display: none; }
-.browser > .error, .browser > .done-note { flex: none; }
-/* While the owner types on a phone, the screen gets the room. */
-.app[data-typing] .browser-head, .app[data-typing] .helping, .app[data-typing] .strip { display: none; }
-/* Full screen: the browser's own (:fullscreen), or the view over the whole window where an
-   element cannot have it (iPhone Safari). The header goes under the screen. */
-.browser:fullscreen { background: var(--ground); padding: 8px; gap: 8px; }
+/* While the owner types on a phone, the screen gets the room: the whole bar steps aside. */
+.app[data-typing] .topbar, .app[data-typing] .browser > .helping { display: none; }
+/* Full screen: the browser's own (:fullscreen), or, where an element cannot have it (iPhone
+   Safari), the console as it is, which already fills the window. Either way the tabs, the
+   brand and Settings step aside and the bar goes under the screen. */
 /* Each kind in rules of its own: a browser that does not know :fullscreen drops the whole rule. */
-.browser:fullscreen .browser-head { order: 2; }
-.browser:fullscreen .helping, .browser:fullscreen > .error { order: 3; }
-body.expanded .browser .browser-head { order: 2; }
-body.expanded .browser .helping, body.expanded .browser > .error { order: 3; }
-body.expanded .browser { position: fixed; inset: 0; z-index: 40; background: var(--ground);
-                         padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
-                                  max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
-
-/* ---------- the strip: a preview of every open browser ---------- */
-.strip { flex: none; display: flex; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain;
-         padding: 12px max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
-         background: var(--panel); border-top: 1px solid var(--line); }
-.preview { flex: none; width: 176px; display: grid; gap: 6px; color: var(--ink); text-decoration: none; }
-.picture { position: relative; display: block; width: 176px; height: 110px; border-radius: 8px; overflow: hidden;
-           border: 1px solid var(--line); background: var(--raised); }
-.picture img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
-.preview:hover .picture { border-color: var(--line-strong); }
-.preview[aria-current="page"] .picture { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
-.caption { display: grid; min-width: 0; font-size: 13.5px; line-height: 1.35; }
-.caption .site { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.caption .state { font-size: 13px; font-weight: 600; }
-.caption .state.mine { color: var(--accent-ink); }
-.caption .state.helping { color: var(--muted); }
-@media (max-width: 599px) {
-  .preview, .picture { width: 136px; }
-  .picture { height: 85px; }
-}
+.app:fullscreen .topbar { order: 2; border-bottom: 0; border-top: 1px solid var(--line); }
+.app:fullscreen .strip, .app:fullscreen .brand, .app:fullscreen .settings-button { display: none; }
+.app:fullscreen .browser-head { order: 0; flex-basis: auto; padding-left: 0; border-left: 0; }
+body.expanded .topbar { order: 2; border-bottom: 0; border-top: 1px solid var(--line);
+                        padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+body.expanded .strip, body.expanded .brand, body.expanded .settings-button { display: none; }
+body.expanded .browser-head { order: 0; flex-basis: auto; padding-left: 0; border-left: 0; }
 
 /* ---------- settings: a dialog over the console ---------- */
 /* Its height leaves its top margin and as much again below, so its last line is never under the window's edge. */
