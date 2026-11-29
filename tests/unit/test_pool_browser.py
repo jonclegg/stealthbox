@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import pytest
+import stealthbox_botcheck
 
 from stealthbox import data as data_module
 from stealthbox.agent.notebook import Notebook
@@ -29,6 +30,7 @@ from stealthbox.tasks.log import (
 from stealthbox.tasks.store import TaskStore
 
 ROOT = Path(__file__).resolve().parents[2]
+CLOSED = str(Path(stealthbox_botcheck.__file__).resolve().parents[1])  # where this run imports the module from
 WHYS = (REPORTED, STUCK, STEP_CAP, COST_CAP, MODEL, BROWSER, INTERRUPTED, ERROR)
 BOTS = "b_" + "Kq7" * 7 + "Z"
 TARGET = "4F1C0A2B9D8E7F6A5B4C3D2E1F0A9B8C"
@@ -154,14 +156,14 @@ def test_a_run_is_given_the_message_who_sent_it_and_the_conversation_before_it(b
 
 def test_a_run_starts_on_the_site_its_message_names_and_each_step_wakes_the_tasks_waiters(browser, store, monkeypatch):
     def two_steps(job):
-        assert store.state("task-one").site == "shop.example"
+        assert store.state("task-one").site == "bootshop.com"
         for _ in range(2):
             job.on_step(None)
         return Outcome(kind=DONE, text="Found them.")
     plays(monkeypatch, browser, two_steps)
-    store.create("task-one", "Find boots on https://www.shop.example/women", CALLER, browser=BOTS)
+    store.create("task-one", "Find boots on https://www.bootshop.com/women", CALLER, browser=BOTS)
     browser._run("task-one", 2)
-    assert entries(store, "started")[0]["site"] == "shop.example" and store.steps_of("task-one") == 2
+    assert entries(store, "started")[0]["site"] == "bootshop.com" and store.steps_of("task-one") == 2
 
 
 def test_what_the_model_remembered_is_given_to_every_later_message(browser, store, monkeypatch):
@@ -275,8 +277,8 @@ def test_a_run_cut_off_by_a_clean_stop_is_left_for_the_restart_to_end(browser, s
 
 
 def test_the_site_a_message_names_is_found_for_its_run():
-    assert site_in_message("Open shop.example and find boots") == "shop.example"
-    assert site_in_message("Look at https://www.shop.example/us/en/ please") == "shop.example"
+    assert site_in_message("Open bootshop.com and find boots") == "bootshop.com"
+    assert site_in_message("Look at https://www.shirtshop.com/us/en/ please") == "shirtshop.com"
     assert site_in_message("Email amy@example.com the report.pdf") is None
     assert site_in_message("Find a kettle") is None
 
@@ -312,7 +314,7 @@ WORKER_THAT_DIES = textwrap.dedent("""
 
 def test_a_worker_that_dies_takes_the_whole_process_down(tmp_path):
     # A box once queued runs for a day and ran none: the API answered, its worker was gone.
-    script = WORKER_THAT_DIES.format(closed=str(ROOT / "closed"), root=str(ROOT), data=str(tmp_path / "data"))
+    script = WORKER_THAT_DIES.format(closed=CLOSED, root=str(ROOT), data=str(tmp_path / "data"))
     process = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
     assert process.returncode == 1
     assert "worker died; exiting so the supervisor starts the API again" in process.stderr
@@ -342,7 +344,7 @@ HOUSEKEEPING_THAT_DIES = textwrap.dedent("""
 
 
 def test_the_pools_housekeeping_dying_takes_the_whole_process_down(tmp_path):
-    script = HOUSEKEEPING_THAT_DIES.format(closed=str(ROOT / "closed"), root=str(ROOT), data=str(tmp_path / "data"))
+    script = HOUSEKEEPING_THAT_DIES.format(closed=CLOSED, root=str(ROOT), data=str(tmp_path / "data"))
     process = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
     assert process.returncode == 1 and "housekeeping died" in process.stderr
 

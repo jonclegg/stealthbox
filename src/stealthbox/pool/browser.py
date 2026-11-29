@@ -57,7 +57,7 @@ CONNECT_STALLED = ("it could not connect to your browser within {seconds:g} s. T
 FILES_NOT_HANDED_OVER = ("This task's files could not be handed to the owner of the data folder, so on the computer "
                          "running Stealthbox only an administrator may be able to open them")
 # A domain written in a message: labels, a dot, letters for the top level; with a scheme
-# and path or without ("Open shop.example and ...", "https://www.shop.example/us/en/").
+# and path or without ("Open bootshop.com and ...", "https://www.shirtshop.com/us/en/").
 MESSAGE_DOMAIN = re.compile(r"(?<![@\w.-])(?:https?://)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24})\b",
                             re.IGNORECASE)
 # Words with a dot in them that are files, not sites.

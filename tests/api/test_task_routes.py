@@ -356,11 +356,11 @@ async def test_close_gives_up_the_browser_and_leaves_the_list(api, bearer, devic
 
 
 async def test_the_site_a_message_names_is_the_tasks_as_soon_as_its_run_starts(api, bearer, device, pool):
-    await put(api, bearer, message="Find the price of boots on shop.example")
+    await put(api, bearer, message="Find the price of boots on bootshop.com")
     assert (await (await api.get("/v1/tasks/task-one", headers=device)).json())["site"] is None
-    pool.started("task-one", site="shop.example")
+    pool.started("task-one", site="bootshop.com")
     task = await (await api.get("/v1/tasks/task-one?after=2", headers=device)).json()
-    assert task["site"] == "shop.example" and task["entries"][0]["site"] == "shop.example"
+    assert task["site"] == "bootshop.com" and task["entries"][0]["site"] == "bootshop.com"
 
 
 async def test_closing_a_working_task_is_409_and_leaves_its_browser(api, bearer, device, pool):

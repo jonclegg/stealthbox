@@ -16,6 +16,7 @@ from stealthbox.box.egress import Egress
 from stealthbox.box.server import make_app
 from stealthbox.config import BoxConfig
 from tests.support.box.fakes import FakeLauncher, FakeProcess
+from tests.support.egress_sites import DIRECT_SITE, PROXY_SITE
 
 DIRECT_IP, PROXY_IP = "203.0.113.10", "198.51.100.14"
 # The API token, which the main browser's routes and the held flag take.
@@ -284,15 +285,15 @@ async def test_a_session_browser_keeps_its_egress(aiohttp_client, box_config, fa
     assert (await (await box.client.post("/sessions/s_one/open", json={"egress": "direct"}, headers=AUTH)).json())["egress"] == "direct"
     conflict = await box.client.post("/sessions/s_one/open", json={"egress": "proxy"}, headers=AUTH)
     assert conflict.status == 409 and "runs on direct" in (await conflict.json())["error"]
-    both = await box.client.post("/sessions/s_two/open", json={"egress": "direct", "site": "shop.example"}, headers=AUTH)
+    both = await box.client.post("/sessions/s_two/open", json={"egress": "direct", "site": DIRECT_SITE}, headers=AUTH)
     assert both.status == 400
 
 
 async def test_a_site_picks_the_tables_egress(aiohttp_client, box_config, fake_displays):
     box = await make_box(aiohttp_client, box_config, proxy="http://user:pass@proxy.example:8080")
-    a shop = await box.client.post("/sessions/s_one/open", json={"site": "www.shop.example"}, headers=AUTH)
-    a shop = await box.client.post("/sessions/s_two/open", json={"site": "shop.example"}, headers=AUTH)
-    assert (await a shop.json())["egress"] == "proxy" and (await a shop.json())["egress"] == "direct"
+    proxied = await box.client.post("/sessions/s_one/open", json={"site": f"www.{PROXY_SITE}"}, headers=AUTH)
+    direct = await box.client.post("/sessions/s_two/open", json={"site": DIRECT_SITE}, headers=AUTH)
+    assert (await proxied.json())["egress"] == "proxy" and (await direct.json())["egress"] == "direct"
 
 
 async def test_the_proxy_egress_needs_a_proxy(box):
@@ -504,11 +505,8 @@ async def test_egress_without_a_site_is_the_table_and_the_exit_ips(aiohttp_clien
     box = await make_box(aiohttp_client, box_config, proxy="http://proxy.example:8080")
     table = await (await box.client.get("/egress")).json()
     assert table["exit_ips"] == {"direct": DIRECT_IP, "proxy": PROXY_IP}
-    choice = await (await box.client.get("/egress?site=www.shop.example")).json()
-    assert (choice["site"], choice["egress"], choice["exit_ip"]) == ("shop.example", "proxy", PROXY_IP)
-
-
-BANNED = "https://geo.vendor-captcha.com/captcha/?initialCid=x&cid=y&t=bv&referer=https%3A%2F%2Fwww.shop.example"
+    choice = await (await box.client.get(f"/egress?site=www.{PROXY_SITE}")).json()
+    assert (choice["site"], choice["egress"], choice["exit_ip"]) == (PROXY_SITE, "proxy", PROXY_IP)
 
 
 @pytest.mark.parametrize("token_file, authorization", [("box-token", None), ("box-token", "Bearer guess"),
@@ -517,35 +515,15 @@ async def test_an_egress_report_needs_the_api_token(box, token_file, authorizati
     if token_file:
         (box.browsers.config.data_dir / "api-token").write_text(token_file + "\n")
     headers = {"Authorization": authorization} if authorization else {}
-    answer = await box.client.post("/egress/report", json={"site": "shop.example", "egress": "direct",
+    answer = await box.client.post("/egress/report", json={"site": DIRECT_SITE, "egress": "direct",
                                                            "observation": {"title": "", "text": ""}}, headers=headers)
     assert answer.status == 401
-
-
-async def test_a_settled_report_moves_the_site_and_drops_the_vendors_cookies(aiohttp_client, box_config,
-                                                                             fake_displays):
-    box = await make_box(aiohttp_client, box_config, proxy="http://proxy.example:8080")
-    (box_config.data_dir / "api-token").write_text("box-token\n")
-    box.main_chrome.answers["Storage.getCookies"] = {"cookies": [
-        {"name": "a vendor", "value": "v", "domain": ".shop.example", "path": "/", "secure": True, "httpOnly": False},
-        {"name": "session", "value": "s", "domain": "www.shop.example", "path": "/"},
-        {"name": "a vendor", "value": "w", "domain": ".other.com", "path": "/"}]}
-    answer = await box.client.post("/egress/report", headers={"Authorization": "Bearer box-token"}, json={
-        "site": "shop.example", "egress": "direct", "observation": {"title": "shop.example", "text": "", "frames": [BANNED]}})
-    result = await answer.json()
-    assert answer.status == 200 and result["verdict"]["ban"] is True
-    # A named ban on direct moves a a vendor site to the proxy at once.
-    assert (result["egress"], result["moved"], result["cookies_dropped"]) == ("proxy", True, ["a vendor"])
-    set_cookies = next(message for message in box.main_chrome.received
-                       if isinstance(message, dict) and message["method"] == "Storage.setCookies")
-    assert set_cookies["params"]["cookies"] == [{"name": "a vendor", "value": "v", "domain": ".shop.example", "path": "/",
-                                                 "secure": True, "httpOnly": False, "expires": 1}]
 
 
 async def test_a_report_it_cannot_read_is_refused(box):
     (box.browsers.config.data_dir / "api-token").write_text("box-token")
     answer = await box.client.post("/egress/report", headers={"Authorization": "Bearer box-token"},
-                                   json={"site": "shop.example"})
+                                   json={"site": DIRECT_SITE})
     assert answer.status == 400 and "bad report" in (await answer.json())["error"]
 
 

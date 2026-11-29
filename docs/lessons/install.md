@@ -56,7 +56,7 @@ The launcher (`bin/stealthbox`, `bin/stealthbox.ps1`), the installers (`install.
 
 `tests/install/on-a-clean-machine/run.sh` installs the last commit, as a release tarball, on a
 fresh Debian 13 machine (a privileged container with its own Docker engine). First run
-2026-11-21 on the a cloud host test host, `--without-key`, the box image from a `docker save`: the whole
+2026-11-21 on the cloud test host, `--without-key`, the box image from a `docker save`: the whole
 conversation passed (installer 85 s to a running box, then status, awkward arguments, the
 password link, smoke with the screenshot opened as the tester, share and unshare through a real
 tunnel, update keeping `box/.env`, stop and start; 7 min 50 s with building the machine).

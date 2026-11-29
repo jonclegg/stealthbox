@@ -65,11 +65,11 @@ def test_a_bots_browser_is_opened_for_the_site_it_names(server, box):
     server.answers[f"/sessions/{BOTS}/open"] = (200, {"session": BOTS, "display": ":100",
                                                       "rfb_socket": "/run/stealthbox/screens/100",
                                                       "egress": "proxy", "opened": 1_700_000_000.0})
-    assert box.open(BOTS, "shop.example") == Opened(display=":100", rfb_socket="/run/stealthbox/screens/100",
+    assert box.open(BOTS, "bootshop.com") == Opened(display=":100", rfb_socket="/run/stealthbox/screens/100",
                                                egress="proxy", opened=1_700_000_000.0)
     box.open(BOTS, None)
     box.open(BOTS, None, "proxy")
-    assert [request["body"] for request in server.requests] == [{"site": "shop.example"}, {}, {"egress": "proxy"}]
+    assert [request["body"] for request in server.requests] == [{"site": "bootshop.com"}, {}, {"egress": "proxy"}]
     assert box.cdp_url(BOTS) == f"{box.url}/sessions/{BOTS}"
 
 
