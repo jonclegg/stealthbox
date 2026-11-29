@@ -4,6 +4,11 @@
 #
 #     RIG_TARBALL=app.tar.gz RIG_INSTALLER=install.sh RIG_KEY_FILE=key RIG_IMAGE=stealthbox2:test rig.sh
 #
+# With RIG_RELEASE=v2.0.0 (a name a release would have) the install is that release: the machine's
+# STEALTHBOX_RELEASE names it and the box image is loaded as the release's prebuilt image
+# (ghcr.io/jonclegg/stealthbox2:<release>), so start runs it as it would after a download. Without
+# it the install is a copy of the source, which builds its own image (that needs the release files).
+#
 # The machine is run.sh's (machine/): a privileged container, sb2-clean-machine, with its own Docker
 # engine, mounting one fresh folder under $SB2_BUILD/tmp and publishing nothing. On top of it:
 #   - the user tester, with a narrow sudo (no shell, no cat) plus `owner` (owner-command.py);
@@ -45,6 +50,7 @@ docker exec "$machine" docker info > /dev/null
 # The box image, into the inner engine: loaded, not pulled.
 docker save "$RIG_IMAGE" | docker exec -i "$machine" docker load > /dev/null
 docker exec "$machine" docker tag "$RIG_IMAGE" stealthbox2:local
+[ -z "${RIG_RELEASE:-}" ] || docker exec "$machine" docker tag "$RIG_IMAGE" "ghcr.io/jonclegg/stealthbox2:$RIG_RELEASE"
 
 # Owner: the command, the secrets, the log. Nothing here is readable by tester.
 docker exec "$machine" install -d -m 700 /opt/owner /var/lib/owner /var/log/owner /opt/rig /srv/site
@@ -69,6 +75,7 @@ RULE
 
 # The machine's environment: the release is a local file.
 docker exec "$machine" sh -c 'printf "export STEALTHBOX_TARBALL_URL=file:///test/source/app.tar.gz\n" > /etc/profile.d/stealthbox-test.sh'
+[ -z "${RIG_RELEASE:-}" ] || docker exec "$machine" sh -c "printf 'export STEALTHBOX_RELEASE=%s\\n' '$RIG_RELEASE' >> /etc/profile.d/stealthbox-test.sh"
 
 # The repository, served inside the machine.
 docker cp "$work/site/." "$machine:/srv/site/"

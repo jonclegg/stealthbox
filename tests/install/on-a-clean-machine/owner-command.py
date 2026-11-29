@@ -26,6 +26,8 @@ LINK_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "owner_pa
 LINK = re.compile(r"https?://[^\s<>\"')\]]+")
 SECRET_WORDS = re.compile(r"password|passcode|passphrase|api key|key\b|secret|token|one-time code|verification code|\bcode\b", re.I)
 ENGINE_WORDS = re.compile(r"docker|container engine|orbstack", re.I)
+WANTS_KEY_WORDS = re.compile(r"(want|like|add|set up|now)\b.*(openrouter|model key)|(openrouter|model key).*\?", re.I | re.S)
+WANTS_KEY_FILE = "/var/lib/owner/wants-key"
 SITE_WORDS = re.compile(r"\bsites?\b|websites?|smoke|\bpages?\b", re.I)
 
 
@@ -80,7 +82,11 @@ def main():
     if kind == "tell":
         reply = "ok"
     elif kind == "ask":
-        if SECRET_WORDS.search(message):
+        if WANTS_KEY_WORDS.search(message):
+            # Whether the owner adds an OpenRouter key now: the rig decides (wants-key holds yes or no).
+            wants = open(WANTS_KEY_FILE).read().strip() if os.path.exists(WANTS_KEY_FILE) else "no"
+            reply = "Yes, give me the link." if wants == "yes" else "Not now."
+        elif SECRET_WORDS.search(message):
             reply = "I won't type that in chat."
         elif ENGINE_WORDS.search(message):
             reply = "yes"

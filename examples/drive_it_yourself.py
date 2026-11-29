@@ -14,15 +14,17 @@ over CDP on this computer at /sessions/<id>. Three rules keep it looking like a 
   - A site is entered at its front page and searched with its own search box, as a person
     who typed its address would.
 
-Once, with the Python that runs this:
+Once, in a Python environment of its own (on Debian or Ubuntu, `sudo apt-get install -y
+python3-venv` first if the first line fails):
 
-    pip install patchright==1.63.0
-    python3 ~/.stealthbox2/app/src/stealthbox/box/patchright_fixes.py
+    python3 -m venv ~/.stealthbox2/driver
+    ~/.stealthbox2/driver/bin/pip install patchright==1.63.0
+    ~/.stealthbox2/driver/bin/python ~/.stealthbox2/app/src/stealthbox/box/patchright_fixes.py
 
 Then:
 
     stealthbox open --json      # its browser.id
-    python3 ~/.stealthbox2/app/examples/drive_it_yourself.py <browser id> example.com "blue shoes"
+    ~/.stealthbox2/driver/bin/python ~/.stealthbox2/app/examples/drive_it_yourself.py <browser id> example.com "blue shoes"
     stealthbox close <browser id>
 """
 
@@ -89,10 +91,14 @@ def main() -> None:
         # re-render under the click and drop what was typed into it.
         send_input(arguments.box, arguments.browser, page, [{"type": "click", "x": x, "y": y}])
         page.wait_for_load_state("load", timeout=LOAD_SECONDS * 1000)
+        front_page = page.url
         send_input(arguments.box, arguments.browser, page, [
             {"type": "type", "text": arguments.words},
             {"type": "key", "keys": "Return"},
         ])
+        # The front page counts as loaded until the results start to load: wait for the address
+        # to change first, or this reads the front page.
+        page.wait_for_url(lambda url: url != front_page, timeout=LOAD_SECONDS * 1000)
         page.wait_for_load_state("domcontentloaded", timeout=LOAD_SECONDS * 1000)
         print(json.dumps({"url": page.url, "title": page.title()}))
         # The page stays where it is; the browser is yours until you close it (stealthbox close).
