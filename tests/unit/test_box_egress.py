@@ -10,6 +10,7 @@ import time
 import pytest
 
 from stealthbox.box.egress import Egress, EgressError, cookie_matches, has_api_token
+from tests.support.egress_sites import DIRECT_SITE, PROXY_SITE
 
 PROXY = "http://user:pass@proxy.example:8080"
 
@@ -56,12 +57,12 @@ async def test_an_exit_ip_that_cannot_be_found_is_a_502(tmp_path):
 
 async def test_a_site_picks_the_tables_egress(tmp_path):
     made, _ = egress(tmp_path)
-    assert await made.requested(None, "www.shop.example") == "proxy"
-    assert await made.requested(None, "shop.example") == "direct"
+    assert await made.requested(None, f"www.{PROXY_SITE}") == "proxy"
+    assert await made.requested(None, DIRECT_SITE) == "direct"
     assert await made.requested("direct", None) == "direct"
     assert await made.requested(None, None) == "proxy"
     with pytest.raises(EgressError):
-        await made.requested("direct", "shop.example")
+        await made.requested("direct", DIRECT_SITE)
 
 
 async def test_a_launch_moves_the_exit_ip_the_evidence_goes_by(tmp_path):
@@ -73,7 +74,7 @@ async def test_a_launch_moves_the_exit_ip_the_evidence_goes_by(tmp_path):
 
 async def test_get_egress_describes_one_site_or_the_table(tmp_path):
     made, _ = egress(tmp_path)
-    choice = await made.describe("www.shop.example")
+    choice = await made.describe(f"www.{PROXY_SITE}")
     assert (choice["egress"], choice["exit_ip"]) == ("proxy", "198.51.100.14")
     table = await made.describe(None)
     assert table["exit_ips"] == {"direct": "203.0.113.10", "proxy": "198.51.100.14"}
@@ -117,8 +118,8 @@ async def test_a_report_waiting_on_the_tables_lock_leaves_the_event_loop_free(tm
     holder = threading.Thread(target=hold)
     holder.start()
     holding.wait()
-    report = asyncio.create_task(made.record({"site": "shop.example", "egress": "direct",
-                                              "observation": {"title": "a shop", "text": "Boots", "frames": []}}))
+    report = asyncio.create_task(made.record({"site": DIRECT_SITE, "egress": "direct",
+                                              "observation": {"title": "A shop", "text": "Boots", "frames": []}}))
     started = time.monotonic()
     await asyncio.sleep(0.05)
     assert time.monotonic() - started < 0.3, "the event loop waited on the egress table's lock"

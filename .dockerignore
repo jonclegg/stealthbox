@@ -5,7 +5,6 @@
 .env
 box/.env
 box/compose.override.yml
-closed
 docs
 tests
 **/__pycache__

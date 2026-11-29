@@ -574,6 +574,7 @@ private repository (`jonclegg/stealthbox-closed`). With `STEALTHBOX_CLOSED` set 
 of it, the tests import its source; otherwise they need the compiled release file installed:
 `scripts/install-botcheck.sh` (Linux, Python 3.12, `gh`), which CI runs. The tests that name the
 vendors and widgets the module knows live in that repository and run against a checkout of this one.
+
 The local test sites (`tests/support/sites`) are small pages that reproduce what real
 sites do: a shop with search, filters and a cart; forms with native and custom dropdowns;
 a sign-in; a new tab; a download; dialogs; frames and shadow roots; lookalikes of each

@@ -54,7 +54,7 @@ def test_an_address_that_is_not_plainly_a_host_and_port_is_refused(url):
 
 
 @pytest.mark.parametrize("url", [
-    "https://example.com/", "http://www.shop.example/us/en/", "https://93.184.215.14/", "https://0x.example/",
+    "https://example.com/", "http://www.shirtshop.com/us/en/", "https://93.184.215.14/", "https://0x.example/",
     "https://1password.com/", "HTTPS://Example.COM:8443/a/b?q=100%25&to=a@b.com#top", "https://example.com",
     "https://example.com?q=1", "https://example.com#top", "https://shop.example.com./cart",
 ])

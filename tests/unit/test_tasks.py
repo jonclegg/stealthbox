@@ -391,15 +391,15 @@ def test_the_steps_on_disk_are_counted_at_a_restart(tmp_path):
 
 
 def test_a_tasks_site_is_known_when_its_run_starts_on_one(store):
-    store.create("task-one", "Open shop.example and find boots", CALLER, browser=browser_for("task-one"))
-    store.started("task-one", 2, "shop.example")
-    assert store.entries("task-one")[-1]["site"] == "shop.example" and store.state("task-one").site == "shop.example"
+    store.create("task-one", "Open bootshop.com and find boots", CALLER, browser=browser_for("task-one"))
+    store.started("task-one", 2, "bootshop.com")
+    assert store.entries("task-one")[-1]["site"] == "bootshop.com" and store.state("task-one").site == "bootshop.com"
     # Where the run ended wins.
-    store.result("task-one", 2, DONE, None, "Done.", [], 0.0, "www.shop.example")
-    assert store.state("task-one").site == "www.shop.example"
+    store.result("task-one", 2, DONE, None, "Done.", [], 0.0, "www.bootshop.com")
+    assert store.state("task-one").site == "www.bootshop.com"
     store.message("task-one", "message-2", "And the socks", CALLER)
     store.started("task-one", 5, None)
-    assert store.state("task-one").site == "www.shop.example"
+    assert store.state("task-one").site == "www.bootshop.com"
 
 
 def test_the_change_counter_moves_with_every_entry(store):

@@ -156,14 +156,14 @@ def test_a_run_is_given_the_message_who_sent_it_and_the_conversation_before_it(b
 
 def test_a_run_starts_on_the_site_its_message_names_and_each_step_wakes_the_tasks_waiters(browser, store, monkeypatch):
     def two_steps(job):
-        assert store.state("task-one").site == "shop.example"
+        assert store.state("task-one").site == "bootshop.com"
         for _ in range(2):
             job.on_step(None)
         return Outcome(kind=DONE, text="Found them.")
     plays(monkeypatch, browser, two_steps)
-    store.create("task-one", "Find boots on https://www.shop.example/women", CALLER, browser=BOTS)
+    store.create("task-one", "Find boots on https://www.bootshop.com/women", CALLER, browser=BOTS)
     browser._run("task-one", 2)
-    assert entries(store, "started")[0]["site"] == "shop.example" and store.steps_of("task-one") == 2
+    assert entries(store, "started")[0]["site"] == "bootshop.com" and store.steps_of("task-one") == 2
 
 
 def test_what_the_model_remembered_is_given_to_every_later_message(browser, store, monkeypatch):
@@ -277,8 +277,8 @@ def test_a_run_cut_off_by_a_clean_stop_is_left_for_the_restart_to_end(browser, s
 
 
 def test_the_site_a_message_names_is_found_for_its_run():
-    assert site_in_message("Open shop.example and find boots") == "shop.example"
-    assert site_in_message("Look at https://www.shop.example/us/en/ please") == "shop.example"
+    assert site_in_message("Open bootshop.com and find boots") == "bootshop.com"
+    assert site_in_message("Look at https://www.shirtshop.com/us/en/ please") == "shirtshop.com"
     assert site_in_message("Email amy@example.com the report.pdf") is None
     assert site_in_message("Find a kettle") is None
 

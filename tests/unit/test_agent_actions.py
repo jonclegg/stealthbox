@@ -101,9 +101,9 @@ def test_remember_or_note_given_as_the_action_is_kept_aside():
 
 
 @pytest.mark.parametrize(("text", "expected"), [
-    ("shop.example", ("shop.example", "https://shop.example/", None)),
-    ("www.shop.example", ("shop.example", "https://www.shop.example/", None)),
-    ("https://www.shop.example/us/en/", ("shop.example", "https://www.shop.example/", "https://www.shop.example/us/en/")),
+    ("bootshop.com", ("bootshop.com", "https://bootshop.com/", None)),
+    ("www.shirtshop.com", ("shirtshop.com", "https://www.shirtshop.com/", None)),
+    ("https://www.shirtshop.com/us/en/", ("shirtshop.com", "https://www.shirtshop.com/", "https://www.shirtshop.com/us/en/")),
     ("http://localhost:8080/shop?q=1", ("localhost", "http://localhost:8080/", "http://localhost:8080/shop?q=1")),
     ("  example.com/  ", ("example.com", "https://example.com/", None)),
 ])
