@@ -109,7 +109,7 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 .console { height: var(--app-height); overflow: hidden; }
 .app { height: 100%; display: flex; flex-direction: column; background: var(--ground); }
 .topbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-height: 58px;
-          padding: 8px max(18px, env(safe-area-inset-right)) 8px max(18px, env(safe-area-inset-left));
+          padding: max(8px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) 8px max(18px, env(safe-area-inset-left));
           background: var(--panel); border-bottom: 1px solid var(--line); }
 .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; color: var(--ink);
          font-weight: 700; font-size: 18px; text-decoration: none; }
@@ -184,7 +184,27 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
   .strip { flex: 1 1 0; }
   .browser-head { order: 3; flex-basis: 100%; padding-left: 0; border-left: 0; }
 }
-@media (max-width: 599px) { .address { display: none; } }
+/* A phone upright: the tabs and Settings take one row, the picked browser's controls the next. */
+@media (max-width: 599px) {
+  .address { display: none; }
+  .topbar { gap: 8px 10px; padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  .preview { width: 156px; }
+}
+/* A phone on its side (or any short window): height is what is short, so the bar is one row of
+   tabs and controls whatever the width, with no brand or address. */
+@media (max-height: 520px) and (min-width: 600px) {
+  .topbar { flex-wrap: nowrap; min-height: 0; gap: 10px;
+            padding-top: max(4px, env(safe-area-inset-top)); padding-bottom: 4px; }
+  .topbar .brand, .address { display: none; }
+  .strip { flex: 1 1 0; }
+  .preview { width: 156px; }
+  .browser-head { order: 0; flex: none; padding-left: 10px; }
+  /* Keyboard and Paste beside the screen, not a row under it: the screen is held by the height
+     here, so the width they take was black either side of it. */
+  .browser .frame { flex-direction: row; }
+  .frame .keys-bar { flex-direction: column; justify-content: flex-end; border-top: 0; border-left: 1px solid var(--line);
+              padding: 8px; }
+}
 
 .browser { display: flex; flex-direction: column; }
 .browser > .helping { flex: none; font-size: 14.5px; color: var(--accent-ink); display: flex; align-items: center; gap: 8px;
@@ -195,12 +215,15 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 .browser > .error, .browser > .done-note { flex: none; padding: 0 max(18px, env(safe-area-inset-right)) 0 max(18px, env(safe-area-inset-left)); }
 .browser > .error:not(:empty), .browser > .done-note:not(:empty) { padding-block: 8px; }
 
-/* The live screen, edge to edge. Blue round its edge while the owner has it: an outline drawn
-   inside, over the screen, so the screen keeps its size and the pointer lands where it is pointed. */
+/* The live screen, edge to edge. Blue round its edge while the owner has it: a frame drawn
+   over the screen that takes no pointer, so the screen keeps its size and the pointer lands
+   where it is pointed. (An outline was drawn under noVNC's canvas.) */
 .frame { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--screen);
          padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 /* The padding keeps the screen clear of a phone's notch and rounded corners in landscape: a tap there would land on the remote page. */
-.frame[data-mine="true"] { outline: 3px solid var(--accent); outline-offset: -3px; }
+.frame { position: relative; }
+.frame[data-mine="true"]::after { content: ""; position: absolute; inset: 0; z-index: 5; pointer-events: none;
+                                  border: 3px solid var(--accent); }
 .view { position: relative; flex: 1; min-height: 160px; overflow: hidden; background: var(--screen); }
 .view-poster, .view-frame { position: absolute; inset: 0; width: 100%; height: 100%; }
 .view-poster { object-fit: contain; }
@@ -220,7 +243,6 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 .keys-bar { flex: none; display: flex; justify-content: flex-end; gap: 8px;
             padding: 6px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) 8px;
             background: var(--raised); border-top: 1px solid var(--line); }
-.keys-bar:not(:has(.button:not([hidden]))) { display: none; }
 /* While the owner types on a phone, the screen gets the room: the whole bar steps aside. */
 .app[data-typing] .topbar, .app[data-typing] .browser > .helping { display: none; }
 /* Full screen: the browser's own (:fullscreen), or, where an element cannot have it (iPhone

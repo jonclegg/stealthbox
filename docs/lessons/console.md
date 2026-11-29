@@ -49,6 +49,10 @@ first from two devices, one table of task states) went with them.
 |---|---|---|
 | The console asks the owner nothing: no banners, no Done, carry on | The bot tells its person what to do; the console duplicating it confused who was in charge | `test_take_over_type_and_paste_then_hand_back` |
 | The console's controls share one bar with the tabs, and the live screen runs edge to edge | A bar, a heading row, a frame with margins and a strip of large previews left the browser about a third of a 1000x560 window | `test_the_live_screen_gets_most_of_the_window` |
+| On a short window (a phone on its side) the bar is one row with no brand or address, and Keyboard and Paste stand beside the screen | Height is what is short there: two rows of bar and a row of keys left the screen a third of a 375px-high phone | `test_a_phone_on_its_side_keeps_the_bar_to_one_short_row` |
+| The blue edge while the owner holds the browser is drawn over the screen and takes no pointer | An outline was drawn under noVNC's canvas, so the edge showed only round the keys | screenshots `taken-over-*` |
+| The keys bar is shown and hidden by the code that shows its buttons, not by a `:has()` rule | In CI the bar appeared a moment after the tag said "You have control", so the screen shrank under a click | `test_pinch_zoom_and_scaling_keep_pointer_positions` |
+| On a phone the screen stays centred in the view, as noVNC places it | Moved to the top with a margin, a tap while pinched in reached the remote screen as a move without a press | `test_pinch_zoom_and_scaling_keep_pointer_positions` |
 | Only the strip scrolls sideways | A hundred browsers or a long address must not push the page wider than the screen | `test_a_hundred_browsers_and_long_addresses_fit` |
 | Confirms are in the page | `confirm()` blocks a phone and looks like an error | `test_settings_lists_devices_and_signs_one_out_after_asking` |
 | The settings meter uses the server's rules and limits | A meter that says "Fair" for a password the server refuses | `test_the_settings_meter_scores_passwords_exactly_as_the_server_does` |

@@ -149,6 +149,9 @@ export function wireKeyboard(live) {
       allowed = on;
       keyboardButton.hidden = !on || !touch.matches;
       pasteButton.hidden = !on;
+      // The bar goes with its buttons, set here rather than by a :has() rule, so the screen's
+      // size is settled in the same moment the tag says the owner has control.
+      pasteButton.parentElement.hidden = !on;
       if (!on) {
         if (document.activeElement === field) field.blur();
         note.textContent = '';
