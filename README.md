@@ -2,6 +2,8 @@
 
 A browser for the sites that block your agent.
 
+[![Watch the Stealthbox film (48 seconds)](docs/images/film-poster.jpg)](https://wooten-labs.com/stealthbox/media/stealthbox-promo.mp4)
+
 Stealthbox is a browser with its own agent, running in a box on your computer. Stores, hotels and listing sites treat it like a person's browser, so the task gets finished instead of ending at "Access denied." It is free, and its agent and console are open source.
 
 **This is Stealthbox 2, a rewrite in progress.** It has no release yet, and nothing here is measured for this version. Until a release exists the install below has nothing to download.
