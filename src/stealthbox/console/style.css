@@ -111,9 +111,10 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 .topbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-height: 58px;
           padding: 8px max(18px, env(safe-area-inset-right)) 8px max(18px, env(safe-area-inset-left));
           background: var(--panel); border-bottom: 1px solid var(--line); }
-.brand { flex: none; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px;
-         margin: 0 -8px; color: var(--ink); text-decoration: none; }
+.brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; color: var(--ink);
+         font-weight: 700; font-size: 18px; text-decoration: none; }
 .brand img { width: 28px; height: 28px; border-radius: 6px; }
+.topbar .brand { flex: none; justify-content: center; min-width: 44px; margin: 0 -8px; }
 .icon-button { flex: none; display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0;
                border: 0; border-radius: var(--radius); background: none; color: var(--soft); cursor: pointer; }
 .icon-button:hover { background: var(--raised); color: var(--ink); }
@@ -175,6 +176,9 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
            text-overflow: ellipsis; white-space: nowrap; }
 .address:empty { visibility: hidden; }
 .actions { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; }
+/* Wide: one row whatever the number of tabs; they scroll sideways. A wrapping row would place
+   the tabs by their whole width and push the controls onto a row of their own. */
+@media (min-width: 900px) { .topbar { flex-wrap: nowrap; } .browser-head { flex-shrink: 0; } }
 /* Too narrow for one row: the tabs keep the first, the picked browser takes a row of its own. */
 @media (max-width: 899px) {
   .strip { flex: 1 1 0; }
@@ -193,7 +197,9 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 
 /* The live screen, edge to edge. Blue round its edge while the owner has it: an outline drawn
    inside, over the screen, so the screen keeps its size and the pointer lands where it is pointed. */
-.frame { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--screen); }
+.frame { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--screen);
+         padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+/* The padding keeps the screen clear of a phone's notch and rounded corners in landscape: a tap there would land on the remote page. */
 .frame[data-mine="true"] { outline: 3px solid var(--accent); outline-offset: -3px; }
 .view { position: relative; flex: 1; min-height: 160px; overflow: hidden; background: var(--screen); }
 .view-poster, .view-frame { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -221,12 +227,15 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
    Safari), the console as it is, which already fills the window. Either way the tabs, the
    brand and Settings step aside and the bar goes under the screen. */
 /* Each kind in rules of its own: a browser that does not know :fullscreen drops the whole rule. */
-.app:fullscreen .topbar { order: 2; border-bottom: 0; border-top: 1px solid var(--line); }
+.app:fullscreen .topbar { order: 2; border-bottom: 0; border-top: 1px solid var(--line);
+                           padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+.app:fullscreen .keys-bar { padding-bottom: 6px; }
 .app:fullscreen .strip, .app:fullscreen .brand, .app:fullscreen .settings-button { display: none; }
 .app:fullscreen .browser-head { order: 0; flex-basis: auto; padding-left: 0; border-left: 0; }
 body.expanded .topbar { order: 2; border-bottom: 0; border-top: 1px solid var(--line);
                         padding-bottom: max(8px, env(safe-area-inset-bottom)); }
 body.expanded .strip, body.expanded .brand, body.expanded .settings-button { display: none; }
+body.expanded .keys-bar { padding-bottom: 6px; }
 body.expanded .browser-head { order: 0; flex-basis: auto; padding-left: 0; border-left: 0; }
 
 /* ---------- settings: a dialog over the console ---------- */

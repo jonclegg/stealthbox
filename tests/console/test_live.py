@@ -279,3 +279,28 @@ def test_leaving_the_browser_ends_full_screen(console, server, screen):
     server.close_browser(browser)
     expect(page.get_by_role("heading", name="This browser has closed")).to_be_visible()
     expect(page.locator("body")).not_to_have_class(re.compile(r"\bexpanded\b"))
+
+
+def test_a_browser_that_closes_out_of_sight_ends_full_screen_on_return(console, server, screen):
+    """Full screen hides the tabs and Settings, and its button goes with the browser: a browser
+    that closed while the phone was locked must not leave a bar with nothing in it."""
+    console.context.add_init_script("delete Element.prototype.requestFullscreen; "
+                                    "delete Element.prototype.webkitRequestFullscreen;")
+    browser = a_browser(server)
+    page = console.sign_in(browser)
+    console.tap(page.locator("#full-screen"))
+    expanded = re.compile(r"\bexpanded\b")
+    expect(page.locator("body")).to_have_class(expanded)
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'hidden'});
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""", isolated_context=False)
+    server.close_browser(browser)
+    page.wait_for_timeout(500)
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'visible'});
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""", isolated_context=False)
+    expect(page.get_by_role("heading", name="This browser has closed")).to_be_visible()
+    expect(page.locator("body")).not_to_have_class(expanded)
+    expect(page.get_by_role("button", name="Settings")).to_be_visible()

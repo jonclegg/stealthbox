@@ -121,6 +121,18 @@ def test_the_live_screen_gets_most_of_the_window(console, server):
     assert view["y"] <= 64, view
 
 
+@pytest.mark.parametrize("size", ["desktop"])
+def test_many_tabs_keep_the_bar_to_one_row(console, server):
+    """On a wide window the bar is one row however many browsers are open: the tabs scroll."""
+    newest_first = crowd(server)[:12]
+    page = console.sign_in(newest_first[0])
+    bar = page.locator(".topbar").bounding_box()
+    assert bar["height"] <= 70, bar
+    strip = page.locator("#strip").bounding_box()
+    head = page.locator("#browser-head").bounding_box()
+    assert abs(strip["y"] - head["y"]) < 20 and head["x"] > strip["x"], (strip, head)
+
+
 def test_sign_in_and_one_time_pages_fit(console, server):
     page = console.page
     page.goto("/console")
