@@ -33,11 +33,16 @@ def test_the_example_searches_a_front_page_with_real_input_through_the_box(tmp_p
                                   capture_output=True, text=True, timeout=120)
         assert finished.returncode == 0, finished.stderr
         assert json.loads(finished.stdout) == {"url": "https://shop.test/", "title": "shop.test"}
-        # One request to /input for the browser's own page, naming its browser: a click in the search box, the words, Enter.
-        [sent] = box.inputs
-        assert sent["browser"] == browser and re.fullmatch(r"[0-9A-F]{32}", sent["target"])
-        click, typed, enter = sent["actions"]
+        # Two requests to /input for the browser's own page, naming its browser: a click in the search box, then
+        # (once the page has settled, so a re-rendered box keeps the words; Grok Bot on a shop, 2026-11-28) the
+        # words and Enter.
+        clicked, sent = box.inputs
+        for request in (clicked, sent):
+            assert request["browser"] == browser and re.fullmatch(r"[0-9A-F]{32}", request["target"])
+        assert clicked["target"] == sent["target"]
+        [click] = clicked["actions"]
         assert click["type"] == "click" and 8 <= click["x"] <= 250 and click["y"] > 60
+        typed, enter = sent["actions"]
         assert typed == {"type": "type", "text": "blue kettle"}
         assert enter == {"type": "key", "keys": "Return"}
         # It worked in the bot's browser and left it open, in the page it opened with: no page of its own.

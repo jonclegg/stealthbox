@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from stealthbox.client import guidance, render
 from stealthbox.client.api import Api
-from stealthbox.client.result import EXIT_FAILED, EXIT_OK, EXIT_OWNER, ClientError, Result, UsageError
+from stealthbox.client.result import EXIT_FAILED, EXIT_OK, ClientError, Result, UsageError
 from stealthbox.config import Config
 
 NOT_FOUND = 404
@@ -159,6 +159,13 @@ def close(context: Context, arguments: argparse.Namespace) -> Result:
     return Result(EXIT_OK, {"browser_id": arguments.browser, "closed": True}, f"Closed browser {arguments.browser}.")
 
 
+# The model key is optional: without it a bot opens and drives browsers as usual, and only
+# Stealthbox's own agent (`stealthbox chat`) cannot work.
+NO_MODEL_KEY = ("There is no model key, which is fine: open and drive browsers as usual. Only `stealthbox chat` "
+                "(Stealthbox's agent getting you unstuck) needs one; when you need it, ask the owner whether they "
+                "want to add an OpenRouter key and, if so, run `stealthbox key`.")
+
+
 def status(context: Context, arguments: argparse.Namespace) -> Result:
     current = context.api.get("/v1/status")
     if not current["ready"]:
@@ -166,16 +173,16 @@ def status(context: Context, arguments: argparse.Namespace) -> Result:
                      "`stealthbox start`.")
         return Result(EXIT_FAILED, {"error": "Stealthbox is not ready", "next": next_step, **current},
                       render.render_status(current, next_step))
-    if not current["model_key_set"]:
-        next_step = "stealthbox key"
-        return Result(EXIT_OWNER, {"error": "the model key is not set", "next": next_step, **current},
-                      render.render_status(current, next_step))
-    next_step = None
+    model_key_set = current["model_key_set"]
+    steps = []
     if not current["console_password_set"]:
-        next_step = ("The owner has no console password yet, and the console cannot be opened without one, even on "
+        steps.append("The owner has no console password yet, and the console cannot be opened without one, even on "
                      "this computer; every hand-off to the owner happens there. Get one set before you need it: run "
                      "`stealthbox password` for a link to choose one; if the owner is away from this computer run "
                      "`stealthbox share`, which gives a link through the share to choose it.")
+    if not model_key_set:
+        steps.append(NO_MODEL_KEY)
+    next_step = " ".join(steps) or None
     return Result(EXIT_OK, {**current, "next": next_step}, render.render_status(current, next_step))
 
 

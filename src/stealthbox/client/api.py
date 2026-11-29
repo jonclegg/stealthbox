@@ -10,7 +10,7 @@ from pathlib import Path
 
 from stealthbox.client.result import EXIT_OWNER, ClientError
 
-# The API's one status for "the owner has to do something first" (no model key, no console password).
+# The API's one status for "the owner has to do something first" (no model key for a task).
 PRECONDITION_FAILED = 412
 UNAUTHORIZED = 401
 

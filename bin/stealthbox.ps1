@@ -358,17 +358,17 @@ function Write-Ready($status) {
     $missing = @()
     $names = @()
     $next = $null
-    if ($status.model_key_set -eq $false) { $missing += "model_key"; $names += "the model key"; $next = "stealthbox key" }
+    # The model key is optional (only stealthbox chat needs it), so it is never missing here.
     if ($status.console_password_set -eq $false) {
         $missing += "console_password"
         $names += "the console password"
-        if (-not $next) { $next = "stealthbox password" }
+        $next = "stealthbox password"
     }
     $text = "Stealthbox is ready. Console: $($status.console_url)"
     if ($next) {
         $text += "`nStill missing: $($names -join ' and ').`nNext: $next"
     } else {
-        $next = 'stealthbox chat "<what to do>"'
+        $next = 'stealthbox open'
         $text += "`nNext: $next"
     }
     Stop-Ok $text ([ordered]@{ state = "ready"; console_url = $status.console_url; missing = @($missing); next = $next })

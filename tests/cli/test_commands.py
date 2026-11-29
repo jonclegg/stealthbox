@@ -49,11 +49,14 @@ def test_status_not_ready_exits_1(run, api):
     assert run("status").code == 1
 
 
-def test_status_without_a_model_key_exits_4(run, api):
+def test_status_without_a_model_key_exits_0_and_says_it_is_optional(run, api):
     api.set_model_key(False)
     result = run("status", "--json")
-    assert result.code == 4
-    assert result.json["error"] == "the model key is not set" and result.json["next"] == "stealthbox key"
+    assert result.code == 0
+    body = result.json
+    assert body["ok"] is True and body["model_key_set"] is False
+    assert "stealthbox chat" in body["next"] and "stealthbox key" in body["next"]
+    assert "optional" in run("status").out
 
 
 def test_status_without_a_console_password_still_exits_0_and_says_what_to_do(run, api):

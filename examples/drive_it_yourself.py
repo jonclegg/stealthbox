@@ -82,9 +82,14 @@ def main() -> None:
         # The owner sees, and Stealthbox's agent helps in, whichever page is in front.
         page = profile.pages[0]
         page.goto(f"https://{arguments.site}/", wait_until="domcontentloaded", timeout=LOAD_SECONDS * 1000)
-        x, y = a_point_inside(page, "input[type=search], input[name=q], [role=searchbox]")
+        # Some sites' search boxes are textareas (Google's), not inputs.
+        x, y = a_point_inside(page, "input[type=search], input[name=q], textarea[name=q], "
+                                    "textarea[aria-label*=search i], [role=searchbox]")
+        # Click first and let the page settle before typing: on a page still loading, a box can
+        # re-render under the click and drop what was typed into it.
+        send_input(arguments.box, arguments.browser, page, [{"type": "click", "x": x, "y": y}])
+        page.wait_for_load_state("load", timeout=LOAD_SECONDS * 1000)
         send_input(arguments.box, arguments.browser, page, [
-            {"type": "click", "x": x, "y": y},
             {"type": "type", "text": arguments.words},
             {"type": "key", "keys": "Return"},
         ])

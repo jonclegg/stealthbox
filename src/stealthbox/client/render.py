@@ -138,7 +138,7 @@ def render_status(status: dict, next_step: str | None) -> str:
     lines = [
         f"Stealthbox {status['version']}",
         f"Ready: {yes_no(status['ready'])}",
-        f"Model key: {'set' if status['model_key_set'] else 'not set (run: stealthbox key)'}",
+        f"Model key: {'set' if status['model_key_set'] else 'not set (optional: only stealthbox chat needs it; run: stealthbox key)'}",
         f"Console password: {'set' if status['console_password_set'] else 'not set (run: stealthbox password)'}",
         f"Console: {status['console_url']}",
         f"Share: {status['share_url'] or 'not shared (run: stealthbox share)'}",
