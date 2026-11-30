@@ -333,6 +333,26 @@ function Wait-UntilReady {
     }
 }
 
+# Copies of the box a stopped compose up left behind: a container created and never started, which
+# the next up refused on its name, and the box under a temporary name (<id>_stealthbox2) from a
+# recreate cut short (2026-11-30). Neither holds anything (the profile and data are in volumes and
+# the data folder): they go, and up makes the box again.
+function Remove-StrayContainers {
+    $listed = Invoke-Limited @("ps", "-a", "--filter", "label=com.docker.compose.project=$($script:Container)", "--format", "{{.Names}}") $script:CommandSeconds
+    if ($listed.Code -ne 0) { return }
+    foreach ($name in ($listed.Output -split "\r?\n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+        if ($name -eq $script:Container) {
+            $state = Invoke-Limited @("inspect", "-f", "{{.State.Status}}", $name) $script:CommandSeconds
+            if ($state.Output -ne "created") { continue }
+        }
+        $removed = Invoke-Limited @("rm", "-f", $name) $script:CommandSeconds
+        if ($removed.Code -ne 0) {
+            Stop-Failed "could not remove $name, a copy of the box left by a start that was cut short: $($removed.Output)" `
+                "Run stealthbox start again; if it fails again tell the owner and send them this error."
+        }
+    }
+}
+
 function Start-Box {
     Assert-Engine
     if (-not (Test-Path (Join-Path $script:BoxDirectory "compose.yml"))) {
@@ -348,25 +368,26 @@ function Start-Box {
     New-Item -ItemType Directory -Force -Path $env:STEALTHBOX_DATA_DIR | Out-Null
     Select-Image
     Assert-Image
-    # An up stopped at this command's time limit can leave the container created and never
-    # started, and the next up then fails on its name (2026-11-30). It holds nothing: it goes.
-    $state = Invoke-Limited @("inspect", "-f", "{{.State.Status}}", $script:Container) $script:CommandSeconds
-    if ($state.Code -eq 0 -and $state.Output -eq "created") {
-        $removed = Invoke-Limited @("rm", "-f", $script:Container) $script:CommandSeconds
-        if ($removed.Code -ne 0) {
-            Stop-Failed "could not remove the box's container, left created by a start that ran out of time: $($removed.Output)" `
-                "Run stealthbox start again; if it fails again tell the owner and send them this error."
-        }
+    # compose up runs as a job that carries on past this command's time: stopped halfway (a long image
+    # download had used the time) it left a copy of the box behind (Remove-StrayContainers).
+    if ((Get-DetachedState "up") -ne "running") {
+        Remove-StrayContainers
+        Say "Starting the box (host kind: windows)..."
+        Start-Detached "up" @("compose", "up", "-d")
     }
-    Say "Starting the box (host kind: windows)..."
-    if ((Get-SecondsLeft) -le 0) { Stop-StillGoing "the image is ready and the box is not started yet" "Run stealthbox start again." }
-    $up = Invoke-Limited @("compose", "up", "-d") (Get-SecondsLeft)
-    if ($up.Code -eq 124) { Stop-StillGoing "docker compose up is still working" "Run stealthbox start again to check." }
-    if ($up.Code -ne 0) {
-        Test-LogForOwnerProblems $up.Output
-        Stop-Failed "docker compose could not start the box: $($up.Output)" `
+    Wait-Detached "up"
+    $upState = Get-DetachedState "up"
+    if ($upState -eq "running") { Stop-StillGoing "docker compose up is still working" "Run stealthbox start again to check." }
+    $upStatus = Join-Path $script:JobsDirectory "up.status"
+    $upPid = Join-Path $script:JobsDirectory "up.pid"
+    if ($upState -eq "failed") {
+        $tail = Get-DetachedLogTail "up"
+        Remove-Item -Force -ErrorAction SilentlyContinue $upStatus, $upPid
+        Test-LogForOwnerProblems $tail
+        Stop-Failed "docker compose could not start the box: $tail" `
             "Fix what the error says and run stealthbox start again; if it is unclear tell the owner and send them this error."
     }
+    Remove-Item -Force -ErrorAction SilentlyContinue $upStatus, $upPid
     $status = Wait-UntilReady
     if (-not $status) {
         Stop-StillGoing "the box is up and its browser is not ready yet" "Run stealthbox start again to check; it returns as soon as the box is ready."

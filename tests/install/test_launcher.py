@@ -19,7 +19,7 @@ NOT_READY = {"ok": False, "ready": False, "error": "Stealthbox is not ready", "n
 
 def ready_status(**changes) -> dict:
     status = {"ok": True, "ready": True, "model_key_set": True, "console_password_set": True, "share_url": None,
-              "console_url": "http://127.0.0.1:8423/console", "version": "2.0.1", "next": None}
+              "console_url": "http://127.0.0.1:8423/console", "version": "2.0.2", "next": None}
     status.update(changes)
     return status
 
@@ -748,17 +748,42 @@ def test_a_running_or_restarting_box_holds_its_own_ports(installed):
         assert outcome.code == 0 and body["state"] == "ready", state
 
 
+PROJECT_CONTAINERS = "ps -a --filter label=com.docker.compose.project=stealthbox2 --format {{.Names}}"
+
+
 def test_a_container_left_created_by_a_start_that_ran_out_of_time_is_removed_first(installed):
     # The first install of v2.0.0 (2026-11-30): the image download took most of the installer's time,
     # compose up was stopped after it created the container, and the next up failed on its name.
     has_image(installed)
-    installed.script(docker={"inspect -f {{.State.Status}}": {"stdout": "created"}})
+    installed.script(docker={"inspect -f {{.State.Status}}": {"stdout": "created"},
+                             PROJECT_CONTAINERS: {"stdout": "stealthbox2\n"}})
     start_json(installed)
     removed = docker_calls(installed, "rm", "-f", "stealthbox2")
     up = docker_calls(installed, "compose", "up")
     assert removed and up
     calls = [call["argv"] for call in installed.calls("docker")]
     assert calls.index(removed[0]["argv"]) < calls.index(up[0]["argv"])
+
+
+def test_the_box_left_under_a_temporary_name_by_a_recreate_cut_short_is_removed(installed):
+    # The update to v2.0.1 (2026-11-30): compose up was stopped while it recreated the box, and
+    # compose then ran it as ed958d2df719_stealthbox2 while every command looked for stealthbox2.
+    has_image(installed)
+    installed.script(docker={"inspect -f {{.State.Status}}": {"exit": 1, "stderr": "No such container"},
+                             PROJECT_CONTAINERS: {"stdout": "ed958d2df719_stealthbox2\n"}})
+    start_json(installed)
+    assert docker_calls(installed, "rm", "-f", "ed958d2df719_stealthbox2")
+    assert docker_calls(installed, "compose", "up")
+
+
+def test_compose_up_carries_on_past_the_command_and_is_not_started_twice(installed):
+    has_image(installed)
+    installed.script(docker={"compose up": {"sleep": 3}})
+    outcome, body = start_json(installed, extra_environment={"STEALTHBOX_START_SECONDS": "1"})
+    assert outcome.code == 0 and body["state"] == "starting" and body["detail"] == "docker compose up is still working"
+    outcome, body = start_json(installed, extra_environment={"STEALTHBOX_START_SECONDS": "1"})
+    assert len(docker_calls(installed, "compose", "up")) == 1
+    assert not docker_calls(installed, "rm")
 
 
 def test_a_stopped_box_is_started_as_it_is(installed):

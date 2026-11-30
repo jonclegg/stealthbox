@@ -4,6 +4,11 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox2:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
+## v2.0.2 (2026-11-30)
+
+**For users.**
+- `stealthbox start`, `stealthbox update` and the installers no longer stop `docker compose up` halfway (PR #PR). When an image download used most of a command's time, compose was stopped partway through, and left a copy of the box behind. A copy that was created and never started was handled in v2.0.1. A box left under a temporary name (`<id>_stealthbox2`) by a recreate cut short was not: compose ran it under that name, and every command then said Stealthbox was not running (found updating v2.0.0 to v2.0.1 on a fresh Debian machine). `compose up` now carries on in the background like the image download, the command says the box is still starting, and the next `stealthbox start` picks it up. A copy of the box left under another name by an earlier version is removed first; the profile, data and settings are kept. macOS, Linux and Windows. Operators: if a box says "not running" after updating to v2.0.1, run `stealthbox start` once on v2.0.2. No cost.
+
 ## v2.0.1 (2026-11-30)
 
 **For users.**
