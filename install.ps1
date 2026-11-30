@@ -436,7 +436,7 @@ function Assert-NoEarlierInstall {
     $app = Join-Path $script:HomeDirectory "app"
     if ((Test-Path $app) -and -not (Test-Path (Join-Path $app "box\compose.yml"))) {
         Stop-NeedsUser "an older Stealthbox (version 1) is installed in $($script:HomeDirectory)" `
-            "Ask the owner to stop it (in $app: docker compose down) and move $($script:HomeDirectory) out of the way, then run the installer again."
+            "Ask the owner to stop it (in $($app): docker compose down) and move $($script:HomeDirectory) out of the way, then run the installer again."
     }
 }
 
