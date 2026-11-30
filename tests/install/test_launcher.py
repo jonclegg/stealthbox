@@ -710,3 +710,39 @@ def test_there_is_no_uninstall(installed):
     installed.script(docker={"exec stealthbox2 stealthbox-client uninstall": {"exit": 2}})
     assert installed.launcher("uninstall").code == 2
     assert "uninstall" not in installed.launcher("--help").stdout
+
+
+# Another program on the box's ports, seen before the box starts (OrbStack publishes them anyway).
+SS_LISTENING = "LISTEN 0 4096 {address}:{port} 0.0.0.0:*\n"
+
+
+def listening(sandbox, address, port):
+    sandbox.install_fake("ss")
+    sandbox.script(ss={"": {"stdout": SS_LISTENING.format(address=address, port=port)}})
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "0.0.0.0", "*", "[::]"])
+def test_another_program_on_the_boxs_port_stops_the_start(installed, address):
+    has_image(installed)
+    listening(installed, address, 9222)
+    outcome, body = start_json(installed)
+    assert outcome.code == 4 and body["needs"] == "user"
+    assert body["error"] == "port 9222 is already in use by another program on this computer"
+    assert "STEALTHBOX_CDP_PORT=9333" in body["next"]
+    assert not docker_calls(installed, "compose", "up")
+
+
+def test_a_program_on_another_address_is_no_clash(installed):
+    has_image(installed)
+    listening(installed, "10.0.0.5", 9222)
+    outcome, body = start_json(installed)
+    assert outcome.code == 0 and body["state"] == "ready"
+
+
+def test_a_running_or_restarting_box_holds_its_own_ports(installed):
+    has_image(installed)
+    listening(installed, "127.0.0.1", 8423)
+    for state in ("running", "restarting"):
+        installed.script(docker={"inspect -f {{.State.Status}}": {"stdout": state}})
+        outcome, body = start_json(installed)
+        assert outcome.code == 0 and body["state"] == "ready", state

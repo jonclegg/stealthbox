@@ -197,7 +197,7 @@ installer_invocation() {
   json_argument=
   [ "$JSON" = no ] || json_argument=' --json'
   case "$0" in
-    */install.sh) if [ -f "$0" ]; then printf '%ssh %s%s' "$1" "$0" "$json_argument"; return 0; fi ;;
+    install.sh|*/install.sh) if [ -f "$0" ]; then printf '%ssh %s%s' "$1" "$0" "$json_argument"; return 0; fi ;;
   esac
   [ "$JSON" = no ] || json_argument=' -s -- --json'
   printf 'curl -fsSL %s | %ssh%s' "$INSTALLER_URL" "$1" "$json_argument"

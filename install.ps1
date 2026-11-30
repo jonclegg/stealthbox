@@ -185,9 +185,24 @@ function Test-Wsl { return ((Get-WslStatus).Code -eq 0) }
 # there but out of date (Windows Server 2022's own: "The WSL 2 kernel file is not found ...
 # run wsl.exe --update") needs an update, not another install: installing again only asked
 # for one more restart, every time (2026-11-29).
+# Runs wsl.exe elevated: Windows asks the owner. A declined or unseen prompt is the owner's step.
+function Invoke-ElevatedWsl([string[]]$arguments) {
+    try { Start-Process wsl.exe -ArgumentList $arguments -Verb RunAs -Wait -ErrorAction Stop }
+    catch {
+        Stop-NeedsUser "the administrator prompt for wsl $($arguments -join ' ') was declined or could not be shown" `
+            "Ask the owner to approve the administrator prompt when it appears (or to run wsl $($arguments -join ' ') in an administrator terminal), then run the installer again: $(Get-ConsentCommand)"
+    }
+}
+
 function Install-Wsl {
     $status = Get-WslStatus
     if ($status.Code -eq 0) { return }
+    # No wsl.exe at all: a Windows older than Windows 10 2004 or Server 2022, which Docker Desktop
+    # does not run on.
+    if ($status.Code -eq 127) {
+        Stop-NeedsUser "this Windows has no WSL, and Docker Desktop needs WSL 2 (Windows 10 version 2004 or later, Windows 11, or Windows Server 2022)" `
+            "Ask the owner to update Windows, then run the installer again."
+    }
     $outdated = $status.Output -match "wsl(\.exe)? --update"
     if (-not (Test-Consent)) {
         if ($outdated) {
@@ -199,7 +214,7 @@ function Install-Wsl {
     }
     if ($outdated) {
         Say "Updating WSL, which Docker Desktop runs on (the owner must approve the administrator prompt)..."
-        Start-Process wsl.exe -ArgumentList "--update", "--web-download" -Verb RunAs -Wait
+        Invoke-ElevatedWsl @("--update", "--web-download")
         $status = Get-WslStatus
         if ($status.Code -eq 0) { return }
         $lastLine = @($status.Output -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) | Select-Object -Last 1
@@ -207,7 +222,7 @@ function Install-Wsl {
             "Ask the owner to restart Windows, then run the installer again: $(Get-ConsentCommand)"
     }
     Say "Installing WSL 2, which Docker Desktop runs on (the owner must approve the administrator prompt)..."
-    Start-Process wsl.exe -ArgumentList "--install", "--no-distribution" -Verb RunAs -Wait
+    Invoke-ElevatedWsl @("--install", "--no-distribution")
     Stop-NeedsUser "WSL 2 is installed, and Windows needs a restart to finish it" `
         "Ask the owner to restart Windows, then run the installer again with STEALTHBOX_INSTALL_DOCKER=yes: $(Get-ConsentCommand)"
 }

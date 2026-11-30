@@ -36,9 +36,11 @@ import random
 import urllib.request
 
 from patchright.sync_api import Page, sync_playwright
+from patchright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 BOX = "http://127.0.0.1:9222"          # CDP and /input; STEALTHBOX_CDP_PORT in box/.env moves it
 LOAD_SECONDS = 45
+SEARCH_SECONDS = 15                   # for a search to start loading its results
 
 
 def target_id(page: Page) -> str:
@@ -97,10 +99,15 @@ def main() -> None:
             {"type": "key", "keys": "Return"},
         ])
         # The front page counts as loaded until the results start to load: wait for the address
-        # to change first, or this reads the front page.
-        page.wait_for_url(lambda url: url != front_page, timeout=LOAD_SECONDS * 1000)
-        page.wait_for_load_state("domcontentloaded", timeout=LOAD_SECONDS * 1000)
-        print(json.dumps({"url": page.url, "title": page.title()}))
+        # to change first, or this reads the front page. Some sites show results in place, at
+        # the same address: then say so rather than stop.
+        result = {}
+        try:
+            page.wait_for_url(lambda url: url != front_page, timeout=SEARCH_SECONDS * 1000)
+            page.wait_for_load_state("domcontentloaded", timeout=LOAD_SECONDS * 1000)
+        except PlaywrightTimeoutError:
+            result["note"] = "the address did not change after the search; read the page for its results"
+        print(json.dumps({"url": page.url, "title": page.title(), **result}))
         # The page stays where it is; the browser is yours until you close it (stealthbox close).
 
 
