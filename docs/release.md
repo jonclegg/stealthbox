@@ -4,6 +4,11 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox2:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
+## v2.0.1 (2026-11-30)
+
+**For users.**
+- The first install no longer stalls (PR #PR): when the image download took most of the installer's time, `docker compose up` was stopped after it created the box's container, and every later `stealthbox start` then failed with "the container name is already in use". A container left created and never started is now removed before the box starts (macOS, Linux and Windows). Found on the first real install of v2.0.0 on a fresh Debian machine. Nothing to do: `stealthbox update`, or the installer, picks it up. No cost.
+
 ## v2.0.0 (2026-11-30)
 
 Stealthbox 2, the first release: a clean rewrite. It runs beside an older Stealthbox (its container is `stealthbox2`, its folder `~/.stealthbox2`).

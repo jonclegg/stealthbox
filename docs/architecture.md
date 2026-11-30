@@ -256,7 +256,7 @@ Exact bodies, as the code sends them. Times are seconds, UTC.
 ```
 GET /v1/status       {"ready": true, "browser": {"ready": true, "browsers": 0, "waiting": 0, "memory": 0.0},
                       "model_key_set": true, "console_password_set": true, "share_url": null,
-                      "console_url": "http://127.0.0.1:8423/console", "version": "2.0.0"}
+                      "console_url": "http://127.0.0.1:8423/console", "version": "2.0.1"}
                      (`browser` is what the pool reports; `share_url` is the tunnel's address while shared;
                       `console_url` is the link the owner opens: STEALTHBOX_URL's, else the share's, else this computer's)
 POST /v1/links       201 {"url": "http://127.0.0.1:8423/link/<code>", "kind": "key",
