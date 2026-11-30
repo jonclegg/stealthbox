@@ -13,7 +13,7 @@ Newest first. Each entry says what changed for its users and what an operator mu
 - An install of v2.0.0 to v2.0.2 does not update in place: the installer stops (exit 4) and says to remove it first. To move one over and keep its sign-ins:
   1. `~/.stealthbox2/app/bin/stealthbox stop`, then `docker rm -f stealthbox2`.
   2. Copy the browser profile: `docker volume create stealthbox_profile`, then `docker run --rm -v stealthbox2_profile:/from -v stealthbox_profile:/to --entrypoint sh ghcr.io/jonclegg/stealthbox2:v2.0.2 -c "cp -a /from/. /to/"`.
-  3. Move the folder: `mv ~/.stealthbox2 ~/.stealthbox` (it holds the data folder and `box/.env`). Re-create the driver venv in `~/.stealthbox/driver`: a venv does not survive a move.
+  3. Move the folder: `mv ~/.stealthbox2 ~/.stealthbox` (it holds the data folder and `box/.env`). In `~/.stealthbox/app/box/.env`, change `STEALTHBOX_IMAGE=stealthbox2:local` to `STEALTHBOX_IMAGE=stealthbox:local` (`sed -i.bak 's/^STEALTHBOX_IMAGE=stealthbox2:local$/STEALTHBOX_IMAGE=stealthbox:local/' ~/.stealthbox/app/box/.env`). Re-create the driver venv in `~/.stealthbox/driver`: a venv does not survive a move.
   4. Run the installer again.
   On Windows the folder is `$HOME\.stealthbox2`.
 - A Stealthbox 1 install in `~/.stealthbox` stops the installer too, with the steps to move it aside. No cost.
