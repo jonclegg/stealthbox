@@ -32,7 +32,11 @@ def test_the_example_searches_a_front_page_with_real_input_through_the_box(tmp_p
         finished = subprocess.run([sys.executable, str(EXAMPLE), browser, "shop.test", "blue kettle", "--box", box.url],
                                   capture_output=True, text=True, timeout=120)
         assert finished.returncode == 0, finished.stderr
-        assert json.loads(finished.stdout) == {"url": "https://shop.test/", "title": "shop.test"}
+        # The fake box records the input and does not type it, so the search never leaves the front page:
+        # the example says so rather than reading the front page as the results.
+        assert json.loads(finished.stdout) == {
+            "url": "https://shop.test/", "title": "shop.test",
+            "note": "the address did not change after the search; read the page for its results"}
         # Two requests to /input for the browser's own page, naming its browser: a click in the search box, then
         # (once the page has settled, so a re-rendered box keeps the words; Grok Bot on a shop, 2026-11-28) the
         # words and Enter.

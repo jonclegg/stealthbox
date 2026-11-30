@@ -85,7 +85,8 @@ async def test_the_pages_cannot_be_framed_or_cached(api, bearer):
 
 async def test_the_key_page_says_what_is_true_on_every_host_about_where_the_key_is_kept(api, bearer):
     page = await (await api.get(path_of(await make(api, bearer, KEY)))).text()
-    assert "It keeps the key on this computer and does not show it again." in page
+    assert "Stealthbox keeps the key on this computer and does not show it again." in page
+    assert "Optional:" in page and "billed to your OpenRouter account" in page
     assert "only you can read" not in page
 
 

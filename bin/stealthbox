@@ -431,9 +431,40 @@ check_log_for_owner_problems() {
     *"port is already allocated"*|*"address already in use"*|*"ports are not available"*)
       cdp_port=$(setting STEALTHBOX_CDP_PORT)
       api_port=$(setting STEALTHBOX_API_PORT)
-      needs_user "port ${cdp_port:-9222} or ${api_port:-8423} is already in use by another program on this computer" \
-        "Ask the owner to stop that program, or to agree to other ports: set STEALTHBOX_CDP_PORT=9333 and STEALTHBOX_API_PORT=8433 in $BOX_DIR/.env, then run stealthbox start." ;;
+      port_in_use "${cdp_port:-9222} or ${api_port:-8423}" ;;
   esac
+}
+
+port_in_use() {
+  needs_user "port $1 is already in use by another program on this computer" \
+    "Ask the owner to stop that program, or to agree to other ports: set STEALTHBOX_CDP_PORT=9333 and STEALTHBOX_API_PORT=8433 in $BOX_DIR/.env, then run stealthbox start."
+}
+
+# Whether a program on this computer listens on the TCP port where the box's would clash: on
+# 127.0.0.1, where the box publishes it, or on every address. ss on Linux, lsof on a Mac.
+port_listened_on() {
+  if command -v ss >/dev/null 2>&1; then
+    ss -Hltn "sport = :$1" 2>/dev/null | awk '{print $4}' | grep -Eq "^(127\.0\.0\.1|0\.0\.0\.0|\*|\[::\]|\[::ffff:127\.0\.0\.1\]):$1\$"
+  elif command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 {print $9}' | grep -Eq "^(127\.0\.0\.1|\*|\[::\]):$1\$"
+  else
+    return 1
+  fi
+}
+
+# Docker says "port is already allocated" when another program holds the box's ports, but
+# OrbStack publishes them anyway and the other program keeps answering on 127.0.0.1, so the
+# console link opened that program instead (2026-11-29, an ssh tunnel on 8423). Checked before
+# the box starts; a running or restarting box holds its own ports.
+ensure_ports_free() {
+  case "$(container_state)" in running|restarting) return 0 ;; esac
+  cdp_port=$(setting STEALTHBOX_CDP_PORT)
+  api_port=$(setting STEALTHBOX_API_PORT)
+  for port in "${cdp_port:-9222}" "${api_port:-8423}"; do
+    if port_listened_on "$port"; then
+      port_in_use "$port"
+    fi
+  done
 }
 
 still_going() {
@@ -531,6 +562,7 @@ start() {
   mkdir -p "$DATA_DIR"
   choose_image
   ensure_image
+  ensure_ports_free
   progress "Starting the box (host kind: $kind)..."
   [ "$(seconds_left)" -gt 0 ] || still_going "the image is ready and the box is not started yet" "Run stealthbox start again."
   run_limited "$(seconds_left)" "$HOME_DIR/up.log" docker compose up -d

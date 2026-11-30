@@ -89,9 +89,9 @@ def test_the_fixes_run_as_a_file_with_any_python_that_has_patchright(tmp_path):
     bundle = installed_patchright(tmp_path, patchright_fixes.PATCHRIGHT_VERSION, unpatched_driver())
     finished = run_alone(tmp_path)
     assert finished.returncode == 0, finished.stderr
-    assert "7 of 7 fixes applied" in finished.stderr and patchright_fixes.patched(bundle.read_text())[1] == 0
+    assert "7 of 7 fixes applied" in finished.stdout and patchright_fixes.patched(bundle.read_text())[1] == 0
     again = run_alone(tmp_path)
-    assert again.returncode == 0 and "0 of 7 fixes applied" in again.stderr
+    assert again.returncode == 0 and "0 of 7 fixes applied" in again.stdout
 
 
 def test_the_fixes_refuse_another_patchright_version_and_change_nothing(tmp_path):

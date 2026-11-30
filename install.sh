@@ -190,13 +190,17 @@ install_docker_consented() {
   [ "${STEALTHBOX_INSTALL_DOCKER:-}" = yes ]
 }
 
-# The line that runs this installer, from the file when there is one, else downloaded.
+# The line that runs this installer, from the file when there is one, else downloaded, with
+# --json when this run had it (an agent copies the line as given).
 # $1 is an environment prefix such as "STEALTHBOX_INSTALL_DOCKER=yes ".
 installer_invocation() {
+  json_argument=
+  [ "$JSON" = no ] || json_argument=' --json'
   case "$0" in
-    */install.sh) if [ -f "$0" ]; then printf '%ssh %s' "$1" "$0"; return 0; fi ;;
+    install.sh|*/install.sh) if [ -f "$0" ]; then printf '%ssh %s%s' "$1" "$0" "$json_argument"; return 0; fi ;;
   esac
-  printf 'curl -fsSL %s | %ssh' "$INSTALLER_URL" "$1"
+  [ "$JSON" = no ] || json_argument=' -s -- --json'
+  printf 'curl -fsSL %s | %ssh%s' "$INSTALLER_URL" "$1" "$json_argument"
 }
 
 consent_command() {

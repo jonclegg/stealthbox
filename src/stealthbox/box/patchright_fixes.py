@@ -151,7 +151,8 @@ def main():
     except (PatchrightMissing, PatchrightChanged) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
-    print(f"{count} of {len(PATCHES)} fixes applied, the rest already there: {bundle}", file=sys.stderr)
+    # stdout: success is not an error (Windows PowerShell shows anything on stderr as one).
+    print(f"{count} of {len(PATCHES)} fixes applied, the rest already there: {bundle}")
     return 0
 
 

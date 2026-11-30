@@ -334,11 +334,11 @@ def test_chat_without_a_model_key_exits_4_and_says_to_run_key(chat, run, api, fi
     api.set_model_key(False)
     result = chat("finish", "--json")
     assert result.code == 4
-    assert result.json == {"ok": False, "error": "the model key is not set", "next": "stealthbox key"}
+    assert result.json == {"ok": False, "error": "the model key is not set (it is optional: ask the owner whether they want to add an OpenRouter key, billed to their account; if not, hand the step to them in the console)", "next": "stealthbox key"}
     assert api.store.tasks() == []
     text = chat("finish")
     assert (text.code, text.out) == (4, "")
-    assert text.err == "Error: the model key is not set\nNext: stealthbox key\n"
+    assert text.err == "Error: the model key is not set (it is optional: ask the owner whether they want to add an OpenRouter key, billed to their account; if not, hand the step to them in the console)\nNext: stealthbox key\n"
 
 
 def test_a_message_to_a_task_without_a_model_key_exits_4(chat, run, api, fixed_ids):
@@ -346,7 +346,7 @@ def test_a_message_to_a_task_without_a_model_key_exits_4(chat, run, api, fixed_i
     api.set_model_key(False)
     result = chat("--task", TASK_ID, "finish again", "--json")
     assert result.code == 4
-    assert result.json == {"ok": False, "error": "the model key is not set", "next": "stealthbox key"}
+    assert result.json == {"ok": False, "error": "the model key is not set (it is optional: ask the owner whether they want to add an OpenRouter key, billed to their account; if not, hand the step to them in the console)", "next": "stealthbox key"}
     assert [entry["kind"] for entry in api.store.entries(TASK_ID)] == ["created", "message", "started", "result"]
 
 

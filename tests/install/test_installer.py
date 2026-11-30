@@ -2,13 +2,14 @@
 engine installers, in a home folder of its own."""
 
 import json
+import shutil
 import stat
 import subprocess
 import time
 
 import pytest
 
-from tests.install.conftest import REPOSITORY, RELEASE, assert_no_colour
+from tests.install.conftest import REPOSITORY, RELEASE, TEST_SHELL, assert_no_colour
 
 RELEASE_IMAGE = f"ghcr.io/jonclegg/stealthbox2:{RELEASE}"
 GET_DOCKER = "https://get.docker.com"
@@ -179,12 +180,13 @@ def test_without_an_engine_and_without_consent_it_changes_nothing_and_exits_3(pu
     assert outcome.code == 3 and outcome.needs_line() == "docker"
     body = outcome.json()
     assert body["needs"] == "docker" and "Docker Engine" in body["next"]
-    assert f"STEALTHBOX_INSTALL_DOCKER=yes sh {REPOSITORY / 'install.sh'}" in body["next"]
+    # The command to run with consent keeps --json, as the agent ran it.
+    assert f"STEALTHBOX_INSTALL_DOCKER=yes sh {REPOSITORY / 'install.sh'} --json  " in body["next"]
     assert "Nothing has been installed or changed" in body["next"]
     assert published.snapshot() == before == []
     assert not downloads(published) and not published.calls("sudo")
     text = published.installer()
-    assert text.code == 3 and "Next: " + body["next"] in text.stderr
+    assert text.code == 3 and "Next: " + body["next"].replace(" --json  ", "  ") in text.stderr
     assert_no_colour(text)
 
 
@@ -479,3 +481,12 @@ def test_a_start_that_needs_the_owner_passes_its_exit_code_and_stop_on(published
     assert outcome.code == 4 and outcome.needs_line() == "user"
     body = outcome.json()
     assert body["needs"] == "user" and body["release"] == RELEASE and body["command"]
+
+
+def test_run_from_its_own_folder_the_consent_line_runs_that_file_again(published):
+    # `sh install.sh --json` in the folder that holds it: $0 has no folder in it.
+    published.remove_tool("docker")
+    shutil.copy(REPOSITORY / "install.sh", published.root / "install.sh")
+    outcome = published.run([*(TEST_SHELL or ["sh"]), "install.sh", "--json"])
+    assert outcome.code == 3
+    assert "If they agree, run: STEALTHBOX_INSTALL_DOCKER=yes sh install.sh --json  " in outcome.json()["next"]

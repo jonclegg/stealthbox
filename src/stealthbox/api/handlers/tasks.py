@@ -72,7 +72,9 @@ def message_text(request: web.Request, body: dict, name: str) -> tuple[str, list
 def require_model_key(context: Context) -> None:
     """A task needs the model, and only the owner can supply its key: refuse before anything is logged."""
     if not context.data.model_key.exists():
-        raise ApiError(412, "the model key is not set", "stealthbox key")
+        raise ApiError(412, "the model key is not set (it is optional: ask the owner whether they want to add an "
+                           "OpenRouter key, billed to their account; if not, hand the step to them in the console)",
+                       "stealthbox key")
 
 
 def check_id(value: object, what: str) -> str:
