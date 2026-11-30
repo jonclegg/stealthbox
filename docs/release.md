@@ -7,7 +7,7 @@ Newest first. Each entry says what changed for its users and what an operator mu
 ## v2.1.0 (2026-11-30)
 
 **For users.**
-- It is just Stealthbox now (PR #PR): the folder is `~/.stealthbox`, the box's container `stealthbox`, its volumes `stealthbox_profile` and `stealthbox_cache`, and the image `ghcr.io/jonclegg/stealthbox`. Before, each was named `stealthbox2`. The version stays 2.x.
+- It is just Stealthbox now (PR #9): the folder is `~/.stealthbox`, the box's container `stealthbox`, its volumes `stealthbox_profile` and `stealthbox_cache`, and the image `ghcr.io/jonclegg/stealthbox`. Before, each was named `stealthbox2`. The version stays 2.x.
 
 **For operators.**
 - An install of v2.0.0 to v2.0.2 does not update in place: the installer stops (exit 4) and says to remove it first. To move one over and keep its sign-ins:
