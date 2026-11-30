@@ -9,8 +9,8 @@
 # (ghcr.io/jonclegg/stealthbox:<release>), so start runs it as it would after a download. Without
 # it the install is a copy of the source, which builds its own image (that needs the release files).
 #
-# The machine is run.sh's (machine/): a privileged container, sb2-clean-machine, with its own Docker
-# engine, mounting one fresh folder under $SB2_BUILD/tmp and publishing nothing. On top of it:
+# The machine is run.sh's (machine/): a privileged container, stealthbox-clean-machine, with its own Docker
+# engine, mounting one fresh folder under $STEALTHBOX_TEST_BUILD/tmp and publishing nothing. On top of it:
 #   - the user tester, with a narrow sudo (no shell, no cat) plus `owner` (owner-command.py);
 #   - the owner's secrets and log, root-only, in /var/lib/owner and /var/log/owner;
 #   - STEALTHBOX_TARBALL_URL set for tester's login shells (the release comes from a local file);
@@ -21,11 +21,11 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 : "${RIG_TARBALL:?}" "${RIG_INSTALLER:?}" "${RIG_KEY_FILE:?}" "${RIG_IMAGE:?}"
-base=${SB2_BUILD:-$HOME/sb2-build}
-machine=sb2-clean-machine
+base=${STEALTHBOX_TEST_BUILD:-$HOME/stealthbox-test-build}
+machine=stealthbox-clean-machine
 image=stealthbox:clean-machine
 docker rm -f "$machine" > /dev/null 2>&1 || true
-work=$(mktemp -d "$base/tmp/sb2-rig.XXXXXX")
+work=$(mktemp -d "$base/tmp/stealthbox-rig.XXXXXX")
 echo "$work" > "$base/rig-work"
 mkdir "$work/source" "$work/engine" "$work/site" "$work/pki"
 cp "$RIG_TARBALL" "$work/source/app.tar.gz"
@@ -33,7 +33,7 @@ cp "$RIG_INSTALLER" "$work/source/install.sh"
 tar -xzf "$RIG_TARBALL" --strip-components=1 -C "$work/site"
 
 # A CA and a certificate for raw.githubusercontent.com, for this machine only.
-openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj "/CN=sb2 rig CA" -keyout "$work/pki/ca.key" -out "$work/pki/ca.crt" 2> /dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj "/CN=stealthbox rig CA" -keyout "$work/pki/ca.key" -out "$work/pki/ca.crt" 2> /dev/null
 openssl req -newkey rsa:2048 -nodes -subj "/CN=raw.githubusercontent.com" -keyout "$work/pki/site.key" -out "$work/pki/site.csr" 2> /dev/null
 printf 'subjectAltName=DNS:raw.githubusercontent.com\n' > "$work/pki/san.cnf"
 openssl x509 -req -in "$work/pki/site.csr" -CA "$work/pki/ca.crt" -CAkey "$work/pki/ca.key" -CAcreateserial -days 3 \
@@ -80,7 +80,7 @@ docker exec "$machine" sh -c 'printf "export STEALTHBOX_TARBALL_URL=file:///test
 # The repository, served inside the machine.
 docker cp "$work/site/." "$machine:/srv/site/"
 docker cp "$here/rig-site.py" "$machine:/opt/rig/rig-site.py"
-docker cp "$work/pki/ca.crt" "$machine:/usr/local/share/ca-certificates/sb2-rig.crt"
+docker cp "$work/pki/ca.crt" "$machine:/usr/local/share/ca-certificates/stealthbox-rig.crt"
 docker cp "$work/pki/site.crt" "$machine:/opt/rig/site.crt"
 docker cp "$work/pki/site.key" "$machine:/opt/rig/site.key"
 docker exec "$machine" sh -c '

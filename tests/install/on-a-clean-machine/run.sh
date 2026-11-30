@@ -10,7 +10,7 @@
 # release tarball (git archive HEAD), and STEALTHBOX_BOX_IMAGE_TAR may name a `docker save` of
 # the box image so the machine does not build it.
 #
-# It stays apart from whatever else the host runs: the machine and its image are named sb2-*
+# It stays apart from whatever else the host runs: the machine and its image are named stealthbox-*
 # and stealthbox:clean-machine, it publishes no ports, it never sees the host's Docker socket,
 # and it mounts one folder of the host, a fresh one under TMPDIR (default /tmp), which holds
 # the source, the secrets, these scripts and the machine's own image store.
@@ -18,16 +18,16 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repository=$(cd "$here/../../.." && pwd)
 mode=${1:-}
-machine=sb2-clean-machine
+machine=stealthbox-clean-machine
 image=stealthbox:clean-machine
-work=$(mktemp -d "${TMPDIR:-/tmp}/sb2-clean-machine.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/stealthbox-clean-machine.XXXXXX")
 
 # The machine's engine leaves root's files in its image store: removed from inside a
 # container, since this user cannot.
 clean_up() {
   docker rm -f "$machine" > /dev/null 2>&1 || true
   if [ -d "$work/engine" ]; then
-    docker run --rm --name sb2-clean-machine-cleanup -v "$work:/test" --entrypoint rm "$image" -rf /test/engine \
+    docker run --rm --name stealthbox-clean-machine-cleanup -v "$work:/test" --entrypoint rm "$image" -rf /test/engine \
       > /dev/null 2>&1 || true
   fi
   rm -rf "$work"
