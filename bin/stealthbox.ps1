@@ -214,6 +214,10 @@ function Start-DockerDesktop {
             if ((Invoke-Limited @("info") $script:CommandSeconds).Code -eq 0) { return }
             Start-Sleep -Seconds $script:PollSeconds
         }
+        # Its first start takes minutes ("Starting the Docker Engine..."), longer than one command.
+        if (Get-Process "Docker Desktop" -ErrorAction SilentlyContinue) {
+            Stop-StillGoing "Docker Desktop is open and its engine is still starting" "Run stealthbox start again in a minute."
+        }
     }
     Stop-NeedsUser "Docker Desktop is installed but its engine is not running" `
         "Ask the owner to open Docker Desktop from the Start menu and finish its first-run setup (accept the terms; if it asks to install or update WSL, allow it and restart Windows), then run stealthbox start."
@@ -458,6 +462,21 @@ function Invoke-Stealthbox([string[]]$arguments) {
     }
     Set-Up
     Send-ToBox $arguments
+}
+
+# Typed in PowerShell, `stealthbox` is this script run inside that session, where what it writes
+# goes straight to the console and past the pipeline: `$status = stealthbox status --json` got
+# nothing (2026-11-29). Then it runs itself as its own process and passes that output on.
+if (-not (@([Environment]::GetCommandLineArgs()) -contains $PSCommandPath)) {
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = (Get-Process -Id $PID).Path
+    $info.Arguments = Join-WindowsArguments (@("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath) + @($args))
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $child = [System.Diagnostics.Process]::Start($info)
+    while ($null -ne ($line = $child.StandardOutput.ReadLine())) { $line }
+    $child.WaitForExit()
+    exit $child.ExitCode
 }
 
 Invoke-Stealthbox @($args)
