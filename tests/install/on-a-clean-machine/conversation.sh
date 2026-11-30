@@ -51,7 +51,7 @@ if [ -f /test/source/image.tar ]; then
   # Whatever it was saved as, it is the image an install without a release runs.
   loaded=$(docker load -i /test/source/image.tar | sed -n 's/^Loaded image: //p')
   [ -n "$loaded" ] || fail "/test/source/image.tar held no tagged image"
-  docker tag "$loaded" stealthbox2:local
+  docker tag "$loaded" stealthbox:local
 fi
 
 echo "--- step 2: the installer, then start until ready"
@@ -145,11 +145,11 @@ run unshare stealthbox unshare --json
 [ "$code" = 0 ] || fail "unshare exited $code"
 
 echo "--- an update keeps the settings and the data, and the box comes back"
-printf '\nSTEALTHBOX_REST_SECONDS=301\n' >> "$HOME/.stealthbox2/app/box/.env"
+printf '\nSTEALTHBOX_REST_SECONDS=301\n' >> "$HOME/.stealthbox/app/box/.env"
 run update stealthbox update --json
 [ "$code" = 0 ] || fail "update exited $code: $(cat "$work/update.err")"
-[ -d "$HOME/.stealthbox2/app.previous" ] || fail "update kept no previous copy"
-grep -q 'STEALTHBOX_REST_SECONDS=301' "$HOME/.stealthbox2/app/box/.env" || fail "update lost the settings"
+[ -d "$HOME/.stealthbox/app.previous" ] || fail "update kept no previous copy"
+grep -q 'STEALTHBOX_REST_SECONDS=301' "$HOME/.stealthbox/app/box/.env" || fail "update lost the settings"
 while [ "$(json "$work/update.out" 'data["state"]')" != ready ]; do
   sleep 10
   run update stealthbox start --json
@@ -158,7 +158,7 @@ done
 echo "--- stop and start"
 run stop stealthbox stop --json
 [ "$code" = 0 ] || fail "stop exited $code"
-[ -z "$(docker ps -q --filter name=stealthbox2)" ] || fail "the box is still running after stop"
+[ -z "$(docker ps -q --filter name=stealthbox)" ] || fail "the box is still running after stop"
 run start stealthbox start --json
 [ "$code" = 0 ] || fail "start exited $code"
 [ "$(json "$work/start.out" 'data["state"]')" = ready ] || [ "$(json "$work/start.out" 'data["state"]')" = starting ] || fail "start did not report a state"

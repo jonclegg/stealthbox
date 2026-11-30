@@ -1,8 +1,8 @@
 """Tests that run inside the built image, against the running box:
 
-    docker cp tests/box stealthbox2:/tmp/box-tests
-    docker exec stealthbox2 pip install pytest
-    docker exec stealthbox2 python3 -m pytest -p no:cacheprovider -m box /tmp/box-tests
+    docker cp tests/box stealthbox:/tmp/box-tests
+    docker exec stealthbox pip install pytest
+    docker exec stealthbox python3 -m pytest -p no:cacheprovider -m box /tmp/box-tests
 
 Each drives the real browsers through the control server on 127.0.0.1:9222, as the API
 and bots do (a browser of a bot's own, under `box_support.BOTS`), and serves its own pages

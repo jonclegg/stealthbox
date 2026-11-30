@@ -325,7 +325,7 @@ def test_the_drive_it_yourself_lines_are_exact():
     assert f"pip install patchright=={patchright_fixes.PATCHRIGHT_VERSION}" in line
     assert f'"patchright=={patchright_fixes.PATCHRIGHT_VERSION}"' in read("pyproject.toml")
     # The installed app is this repository as released.
-    named = re.findall(r"~/\.stealthbox2/app/([\w./-]+)", line)
+    named = re.findall(r"~/\.stealthbox/app/([\w./-]+)", line)
     assert {"src/stealthbox/box/patchright_fixes.py", "examples/drive_it_yourself.py"} <= set(named)
     for path in named:
         assert (REPOSITORY / path).is_file(), path
@@ -340,10 +340,10 @@ def test_the_drive_it_yourself_lines_are_exact():
     example = read("examples/drive_it_yourself.py")
     for name in ("connect_over_cdp", "contexts[0]", "/input", "/sessions/", "stealthbox open",
                  f"patchright=={patchright_fixes.PATCHRIGHT_VERSION}",
-                 "~/.stealthbox2/app/src/stealthbox/box/patchright_fixes.py"):
+                 "~/.stealthbox/app/src/stealthbox/box/patchright_fixes.py"):
         assert name in example, name
     for name in ("connect_over_cdp", "contexts[0]", "/input", f"patchright=={patchright_fixes.PATCHRIGHT_VERSION}",
-                 "~/.stealthbox2/app/src/stealthbox/box/patchright_fixes.py"):
+                 "~/.stealthbox/app/src/stealthbox/box/patchright_fixes.py"):
         assert name in line, name
 
 

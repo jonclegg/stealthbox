@@ -73,9 +73,9 @@ class Sandbox:
             (self.base_bin / tool).symlink_to(found)
         for tool in FAKED_TOOLS:
             self.install_fake(tool)
-        self.home_dir = self.home / ".stealthbox2"
+        self.home_dir = self.home / ".stealthbox"
         self.app = self.home_dir / "app"
-        self.container = "stealthbox2"
+        self.container = "stealthbox"
         self.environment = {
             "HOME": str(self.home), "PATH": f"{self.fake_bin}:{self.base_bin}", "FAKE_STATE": str(self.state),
             "STEALTHBOX_APPLICATIONS_DIR": str(self.applications), "STEALTHBOX_BIN_DIR": str(self.bin_dir),
@@ -105,7 +105,7 @@ class Sandbox:
     # ------------------------------------------------------------ an installed app
 
     def install_app(self, release: str | None = RELEASE):
-        """What the installer leaves in ~/.stealthbox2/app, made from this repository's files."""
+        """What the installer leaves in ~/.stealthbox/app, made from this repository's files."""
         self.app.mkdir(parents=True)
         self.copy_release_files(self.app)
         if release:

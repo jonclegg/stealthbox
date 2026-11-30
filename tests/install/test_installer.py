@@ -11,7 +11,7 @@ import pytest
 
 from tests.install.conftest import REPOSITORY, RELEASE, TEST_SHELL, assert_no_colour
 
-RELEASE_IMAGE = f"ghcr.io/jonclegg/stealthbox2:{RELEASE}"
+RELEASE_IMAGE = f"ghcr.io/jonclegg/stealthbox:{RELEASE}"
 GET_DOCKER = "https://get.docker.com"
 ORBSTACK_PAGE = "https://orbstack.dev/download"
 
@@ -77,7 +77,7 @@ def test_a_named_release_is_installed_instead_of_the_latest(published):
     body = installer_ran_well(published.installer("--json", extra_environment={"STEALTHBOX_RELEASE": "v1.9.0"}))
     assert body["release"] == "v1.9.0"
     assert not [call for call in published.calls("curl") if "-w" in call["argv"]]
-    assert docker_pulled(published) == ["ghcr.io/jonclegg/stealthbox2:v1.9.0"]
+    assert docker_pulled(published) == ["ghcr.io/jonclegg/stealthbox:v1.9.0"]
 
 
 def docker_pulled(sandbox):
@@ -152,7 +152,7 @@ def test_an_update_keeps_the_previous_copy_and_the_settings(published):
     assert (published.home_dir / "app.previous" / "MARKER").read_text() == RELEASE
     assert (published.app / ".release").read_text() == "v2.0.1\n"
     assert "STEALTHBOX_PROXY=http://user:secret@proxy:8080" in (published.app / "box" / ".env").read_text()
-    assert docker_pulled(published) == [RELEASE_IMAGE, "ghcr.io/jonclegg/stealthbox2:v2.0.1"]
+    assert docker_pulled(published) == [RELEASE_IMAGE, "ghcr.io/jonclegg/stealthbox:v2.0.1"]
     assert published.calls("docker", ["compose", "up"])[-1]["env"]["STEALTHBOX_IMAGE"].endswith(":v2.0.1")
 
 
@@ -490,3 +490,25 @@ def test_run_from_its_own_folder_the_consent_line_runs_that_file_again(published
     outcome = published.run([*(TEST_SHELL or ["sh"]), "install.sh", "--json"])
     assert outcome.code == 3
     assert "If they agree, run: STEALTHBOX_INSTALL_DOCKER=yes sh install.sh --json  " in outcome.json()["next"]
+
+
+def test_an_install_from_before_the_rename_stops_with_the_owners_steps(published):
+    (published.home / ".stealthbox2" / "app").mkdir(parents=True)
+    outcome = published.installer("--json")
+    assert outcome.code == 4 and outcome.needs_line() == "user"
+    body = outcome.json()
+    assert "before Stealthbox's rename" in body["error"] and "docker rm -f stealthbox2" in body["next"]
+    assert not (published.home / ".stealthbox" / "app").exists()
+
+
+def test_a_stealthbox_1_install_stops_with_the_owners_steps(published):
+    (published.home / ".stealthbox" / "app" / "agent").mkdir(parents=True)
+    outcome = published.installer("--json")
+    assert outcome.code == 4 and "version 1" in outcome.json()["error"]
+    assert (published.home / ".stealthbox" / "app" / "agent").is_dir()
+
+
+def test_another_home_is_not_held_up_by_earlier_installs(published):
+    (published.home / ".stealthbox2" / "app").mkdir(parents=True)
+    outcome = published.installer("--json", extra_environment={"STEALTHBOX_HOME": str(published.home / "elsewhere")})
+    assert outcome.code == 0, outcome.stderr

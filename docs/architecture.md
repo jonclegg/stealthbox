@@ -1,4 +1,4 @@
-# Stealthbox 2: architecture
+# Stealthbox: architecture
 
 Stealthbox gives each bot (a coding agent, a script) a real browser of its own, in a box (a
 Docker container) on the owner's computer, that websites treat like a person's, signed in
@@ -160,7 +160,7 @@ A task as the API gives it:
 ```json
 {"id": "...", "state": "waiting", "paused": false, "closed": false, "site": "example.com",
  "message": "<the first message>", "browser": "b_...", "created": 1700000000.0, "updated": 1700000100.0, "seq": 7,
- "steps": 12, "files_folder": "/Users/amy/.stealthbox2/data/tasks/<id>/files",
+ "steps": 12, "files_folder": "/Users/amy/.stealthbox/data/tasks/<id>/files",
  "waiting": {"for": "caller", "text": "...", "url": "https://.../console#b_...", "seq": 7},
  "result": null,
  "entries": [ ...the entries after `after`... ]}
@@ -256,7 +256,7 @@ Exact bodies, as the code sends them. Times are seconds, UTC.
 ```
 GET /v1/status       {"ready": true, "browser": {"ready": true, "browsers": 0, "waiting": 0, "memory": 0.0},
                       "model_key_set": true, "console_password_set": true, "share_url": null,
-                      "console_url": "http://127.0.0.1:8423/console", "version": "2.0.2"}
+                      "console_url": "http://127.0.0.1:8423/console", "version": "2.1.0"}
                      (`browser` is what the pool reports; `share_url` is the tunnel's address while shared;
                       `console_url` is the link the owner opens: STEALTHBOX_URL's, else the share's, else this computer's)
 POST /v1/links       201 {"url": "http://127.0.0.1:8423/link/<code>", "kind": "key",
@@ -495,7 +495,7 @@ tested code: the persona assembly, the Chrome flags per persona, the fonts, the 
 model, the input timing, GeoIP timezone and locale, WebRTC and TCP handling, the
 Patchright driver patches. `docs/lessons/box.md` lists each with its test.
 
-The compose file names the container `${STEALTHBOX_CONTAINER:-stealthbox2}`, mounts the data
+The compose file names the container `${STEALTHBOX_CONTAINER:-stealthbox}`, mounts the data
 folder from the host (`STEALTHBOX_DATA_DIR`) and tells the box that folder's host name
 (`STEALTHBOX_HOST_DATA`), so the paths the API gives callers open on the host, and the
 API's port there (`STEALTHBOX_HOST_API_PORT`), so its links do. It names the project after the

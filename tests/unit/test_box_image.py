@@ -73,15 +73,15 @@ def test_only_loopback_ports_are_published():
     assert SERVICE["environment"]["STEALTHBOX_HOST_API_PORT"] == "${STEALTHBOX_API_PORT:-8423}"
 
 
-def test_it_runs_beside_an_older_stealthbox():
-    # Its name is a setting, stealthbox2 unless set, which the launcher reads the same way.
-    assert SERVICE["container_name"] == SERVICE["hostname"] == "${STEALTHBOX_CONTAINER:-stealthbox2}"
-    # The project too, so a second box's volumes and networks are its own (stealthbox2_profile
+def test_its_name_is_a_setting_and_a_second_box_keeps_its_own_volumes():
+    # Its name is a setting, stealthbox unless set, which the launcher reads the same way.
+    assert SERVICE["container_name"] == SERVICE["hostname"] == "${STEALTHBOX_CONTAINER:-stealthbox}"
+    # The project too, so a second box's volumes and networks are its own (stealthbox_profile
     # beside <name>_profile), and bringing one up never recreates the other's container.
-    assert COMPOSE["name"] == "${STEALTHBOX_CONTAINER:-stealthbox2}"
-    assert "${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox2/data}:/data" in SERVICE["volumes"]
+    assert COMPOSE["name"] == "${STEALTHBOX_CONTAINER:-stealthbox}"
+    assert "${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox/data}:/data" in SERVICE["volumes"]
     # The box is told where the data folder is on this computer: the same folder as the volume.
-    assert SERVICE["environment"]["STEALTHBOX_HOST_DATA"] == "${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox2/data}"
+    assert SERVICE["environment"]["STEALTHBOX_HOST_DATA"] == "${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox/data}"
     assert SERVICE["shm_size"] == "2gb" and SERVICE["stop_grace_period"] == "60s"
 
 

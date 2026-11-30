@@ -8,7 +8,7 @@ from tests.support.fake_pool import browser_for
 
 GOLDEN = {
     ('status',): (
-        'Stealthbox 2.0.2',
+        'Stealthbox 2.1.0',
         'Ready: yes',
         'Model key: set',
         'Console password: set',
@@ -29,7 +29,7 @@ GOLDEN = {
         'Answer:',
         '  The blue shoes cost $59.',
         '  They are in stock.',
-        'Files, in /Users/owner/.stealthbox2/data/tasks/golden-done/files:',
+        'Files, in /Users/owner/.stealthbox/data/tasks/golden-done/files:',
         '  shoes.png',
         '  notes/price.txt',
         '',
@@ -141,7 +141,7 @@ GOLDEN = {
     ),
     ('smoke', 'example.com'): (
         'Reached 1 of 1 sites.',
-        '  reached example.com  screenshot: /Users/owner/.stealthbox2/data/smoke/1/example.com.jpg',
+        '  reached example.com  screenshot: /Users/owner/.stealthbox/data/smoke/1/example.com.jpg',
         'Next: Show the owner the screenshots listed in results[].screenshot.',
     ),
     ('unshare',): (

@@ -18,10 +18,10 @@
 # CommandLineToArgvW. stealthbox.cmd, which cmd.exe needs, passes them on with %*, and cmd.exe
 # itself splits an unquoted & | < > ^ before this script sees it: from cmd.exe put double
 # quotes around such an argument, or run this script directly:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\.stealthbox2\bin\stealthbox.ps1" chat "a & b"
+#   powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\.stealthbox\bin\stealthbox.ps1" chat "a & b"
 #
-# Settings (environment): STEALTHBOX_HOME (default ~\.stealthbox2), STEALTHBOX_DATA_DIR
-# (default $STEALTHBOX_HOME\data), STEALTHBOX_CONTAINER (default stealthbox2),
+# Settings (environment): STEALTHBOX_HOME (default ~\.stealthbox), STEALTHBOX_DATA_DIR
+# (default $STEALTHBOX_HOME\data), STEALTHBOX_CONTAINER (default stealthbox),
 # STEALTHBOX_START_SECONDS (default 85; the time every command may take),
 # STEALTHBOX_COMMAND_SECONDS (25; the time one docker query may take), STEALTHBOX_POLL_SECONDS (2).
 
@@ -157,13 +157,13 @@ function Get-DetachedLogTail([string]$name) {
 # ---------------------------------------------------------------- setup
 
 function Set-Up {
-    $script:HomeDirectory = if ($env:STEALTHBOX_HOME) { $env:STEALTHBOX_HOME } else { Join-Path $HOME ".stealthbox2" }
+    $script:HomeDirectory = if ($env:STEALTHBOX_HOME) { $env:STEALTHBOX_HOME } else { Join-Path $HOME ".stealthbox" }
     $script:AppDirectory = Join-Path $script:HomeDirectory "app"
     $script:BoxDirectory = Join-Path $script:AppDirectory "box"
     $script:JobsDirectory = Join-Path $script:HomeDirectory "jobs"
     # The name compose gives the box, from the environment or box\.env as compose reads it.
     $script:Container = Get-Setting "STEALTHBOX_CONTAINER"
-    if (-not $script:Container) { $script:Container = "stealthbox2" }
+    if (-not $script:Container) { $script:Container = "stealthbox" }
     $script:PollSeconds = if ($env:STEALTHBOX_POLL_SECONDS) { [int]$env:STEALTHBOX_POLL_SECONDS } else { 2 }
     $script:CommandSeconds = if ($env:STEALTHBOX_COMMAND_SECONDS) { [int]$env:STEALTHBOX_COMMAND_SECONDS } else { 25 }
     $startSeconds = if ($env:STEALTHBOX_START_SECONDS) { [int]$env:STEALTHBOX_START_SECONDS } else { 85 }
@@ -264,13 +264,13 @@ function Test-LogForOwnerProblems([string]$text) {
 function Select-Image {
     $configured = Get-Setting "STEALTHBOX_IMAGE"
     $releaseFile = Join-Path $script:AppDirectory ".release"
-    if ($configured -and $configured -ne "stealthbox2:local") {
+    if ($configured -and $configured -ne "stealthbox:local") {
         $script:Image = $configured; $script:ImageSource = "pull"
     } elseif (Test-Path $releaseFile) {
-        $repository = if ($env:STEALTHBOX_IMAGE_REPOSITORY) { $env:STEALTHBOX_IMAGE_REPOSITORY } else { "ghcr.io/jonclegg/stealthbox2" }
+        $repository = if ($env:STEALTHBOX_IMAGE_REPOSITORY) { $env:STEALTHBOX_IMAGE_REPOSITORY } else { "ghcr.io/jonclegg/stealthbox" }
         $script:Image = "${repository}:$((Get-Content $releaseFile -TotalCount 1).Trim())"; $script:ImageSource = "pull"
     } else {
-        $script:Image = "stealthbox2:local"; $script:ImageSource = "build"
+        $script:Image = "stealthbox:local"; $script:ImageSource = "build"
     }
     $env:STEALTHBOX_IMAGE = $script:Image
 }
@@ -334,7 +334,7 @@ function Wait-UntilReady {
 }
 
 # Copies of the box a stopped compose up left behind: a container created and never started, which
-# the next up refused on its name, and the box under a temporary name (<id>_stealthbox2) from a
+# the next up refused on its name, and the box under a temporary name (<id>_stealthbox) from a
 # recreate cut short (2026-11-30). Neither holds anything (the profile and data are in volumes and
 # the data folder): they go, and up makes the box again.
 function Remove-StrayContainers {

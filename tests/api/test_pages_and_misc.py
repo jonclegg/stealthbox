@@ -85,7 +85,7 @@ async def test_paths_are_given_as_the_host_sees_the_data_folder(config, data, st
                                                                monkeypatch):
     """The data folder is a folder on the host mounted into the box: a path inside the box
     means nothing to a caller, so files and screenshots are named where the host has them."""
-    host = replace(config, host_data_dir="/home/owner/.stealthbox2/data")
+    host = replace(config, host_data_dir="/home/owner/.stealthbox/data")
     write_private(data.model_key, b"sk-or-v1-test\n")
     api = await aiohttp_client(TestServer(create_app(host, data, store, pool, share, smoke,
                                                      validate_key=key_checks,
@@ -94,7 +94,7 @@ async def test_paths_are_given_as_the_host_sees_the_data_folder(config, data, st
     browser = pool.add_browser()
     task = await (await api.put("/v1/tasks/task-one", json={"message": "Find the price", "browser": browser},
                                 headers=bearer)).json()
-    assert task["files_folder"] == "/home/owner/.stealthbox2/data/tasks/task-one/files"
+    assert task["files_folder"] == "/home/owner/.stealthbox/data/tasks/task-one/files"
     listed = (await (await api.get("/v1/tasks", headers=bearer)).json())["tasks"][0]
     assert listed["files_folder"] == task["files_folder"]
     await api.post("/v1/smoke", json={"sites": ["example.com"]}, headers=bearer)
@@ -106,7 +106,7 @@ async def test_paths_are_given_as_the_host_sees_the_data_folder(config, data, st
     monkeypatch.setattr(data_module.os, "geteuid", lambda: 0)
     monkeypatch.setattr(data_module.os, "chown", lambda path, uid, gid, **options: given.append(str(path)))
     report = await (await api.get("/v1/smoke/smoke-1", headers=bearer)).json()
-    assert report["results"][0]["screenshot"] == "/home/owner/.stealthbox2/data/smoke/1/example.com.jpg"
+    assert report["results"][0]["screenshot"] == "/home/owner/.stealthbox/data/smoke/1/example.com.jpg"
     read = await (await api.get("/v1/tasks/task-one", headers=bearer)).json()
     assert read["files_folder"] == task["files_folder"]
     await api.get("/v1/tasks", headers=bearer)
@@ -249,7 +249,7 @@ def test_every_next_the_api_sends_is_a_stealthbox_command_or_nothing():
 
 def test_a_windows_hosts_data_folder_gives_windows_paths(config, data, store, pool, share, smoke, key_checks,
                                                          agents_document, clock):
-    for host, expected in (("C:\\Users\\Owner\\.stealthbox2\\data", "C:\\Users\\Owner\\.stealthbox2\\data\\tasks\\t-one1\\files"),
+    for host, expected in (("C:\\Users\\Owner\\.stealthbox\\data", "C:\\Users\\Owner\\.stealthbox\\data\\tasks\\t-one1\\files"),
                            ("/home/owner/data", "/home/owner/data/tasks/t-one1/files")):
         app = create_app(replace(config, host_data_dir=host), data, store, pool, share, smoke,
                          validate_key=key_checks, clock=clock)

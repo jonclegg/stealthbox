@@ -10,7 +10,7 @@
 # The project is named after the container, so a second box (another STEALTHBOX_CONTAINER)
 # gets its own profile and cache volumes and networks; with one name for both, `up` for one
 # box replaced the other's container and the two shared a browser profile.
-name: ${STEALTHBOX_CONTAINER:-stealthbox2}
+name: ${STEALTHBOX_CONTAINER:-stealthbox}
 
 services:
   box:
@@ -23,11 +23,10 @@ services:
         - FURY_CORE_URL
         - BOTCHECK_URL
         - LLVMPIPE_URL
-    image: ${STEALTHBOX_IMAGE:-stealthbox2:local}
-    # A name of its own, so it runs beside an older Stealthbox's "stealthbox". The launcher
-    # finds the box by this name.
-    container_name: ${STEALTHBOX_CONTAINER:-stealthbox2}
-    hostname: ${STEALTHBOX_CONTAINER:-stealthbox2}
+    image: ${STEALTHBOX_IMAGE:-stealthbox:local}
+    # The launcher finds the box by this name (STEALTHBOX_CONTAINER, default stealthbox).
+    container_name: ${STEALTHBOX_CONTAINER:-stealthbox}
+    hostname: ${STEALTHBOX_CONTAINER:-stealthbox}
     restart: unless-stopped
     # Time for every browser to close cleanly and write its profile before Docker kills
     # what is left (the supervisor gives the control server 50 s).
@@ -39,7 +38,7 @@ services:
       STEALTHBOX_DATA: /data
       # The same folder as this computer names it (the volume below), so the paths the API
       # gives callers (a task's files, a smoke test's screenshots) open here.
-      STEALTHBOX_HOST_DATA: ${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox2/data}
+      STEALTHBOX_HOST_DATA: ${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox/data}
       # Inside the box; the ports on this computer are set below.
       STEALTHBOX_API_PORT: "8423"
       # The API's port on this computer, so the links it hands out open here.
@@ -70,7 +69,7 @@ services:
       - cache:/cache
       # Tasks, the API token, the egress table. A folder on this computer, so callers can
       # open the files directly.
-      - ${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox2/data}:/data
+      - ${STEALTHBOX_DATA_DIR:-${HOME}/.stealthbox/data}:/data
 
 volumes:
   profile:
