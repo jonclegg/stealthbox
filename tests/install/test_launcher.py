@@ -13,13 +13,13 @@ import yaml
 
 from tests.install.conftest import REPOSITORY, RELEASE, assert_no_colour
 
-RELEASE_IMAGE = f"ghcr.io/jonclegg/stealthbox2:{RELEASE}"
+RELEASE_IMAGE = f"ghcr.io/jonclegg/stealthbox:{RELEASE}"
 NOT_READY = {"ok": False, "ready": False, "error": "Stealthbox is not ready", "next": "stealthbox status"}
 
 
 def ready_status(**changes) -> dict:
     status = {"ok": True, "ready": True, "model_key_set": True, "console_password_set": True, "share_url": None,
-              "console_url": "http://127.0.0.1:8423/console", "version": "2.0.2", "next": None}
+              "console_url": "http://127.0.0.1:8423/console", "version": "2.1.0", "next": None}
     status.update(changes)
     return status
 
@@ -96,11 +96,11 @@ def test_every_argument_reaches_the_client_exactly_as_given(installed, arguments
     assert outcome.code == 0
     execs = docker_calls(installed, "exec")
     assert len(execs) == 1
-    assert execs[0]["argv"] == ["exec", "stealthbox2", "stealthbox-client", *arguments]
+    assert execs[0]["argv"] == ["exec", "stealthbox", "stealthbox-client", *arguments]
 
 
 def test_the_exit_code_and_both_streams_come_back_unchanged(installed):
-    installed.script(docker={"exec stealthbox2 stealthbox-client chat": {
+    installed.script(docker={"exec stealthbox stealthbox-client chat": {
         "exit": 7, "stdout": "on stdout\n", "stderr": "on stderr\n"}})
     outcome = installed.launcher("chat", "hello")
     assert (outcome.code, outcome.stdout, outcome.stderr) == (7, "on stdout\n", "on stderr\n")
@@ -108,12 +108,12 @@ def test_the_exit_code_and_both_streams_come_back_unchanged(installed):
 
 @pytest.mark.parametrize("code", [0, 1, 2, 4])
 def test_the_clients_exit_codes_pass_through(installed, code):
-    installed.script(docker={"exec stealthbox2 stealthbox-client status": {"exit": code}})
+    installed.script(docker={"exec stealthbox stealthbox-client status": {"exit": code}})
     assert installed.launcher("status").code == code
 
 
 def test_forwarding_works_with_a_terminal_attached(installed):
-    installed.script(docker={"exec stealthbox2 stealthbox-client chat": {"exit": 5, "stdout": "from the box\n"}})
+    installed.script(docker={"exec stealthbox stealthbox-client chat": {"exit": 5, "stdout": "from the box\n"}})
     master, slave = pty.openpty()
     process = subprocess.Popen([str(installed.app / "bin" / "stealthbox"), "chat", "a & b | c"],
                                env=installed.environment, stdin=slave, stdout=slave, stderr=slave, cwd=installed.root)
@@ -181,14 +181,14 @@ def test_the_launchers_and_the_compose_file_agree_on_every_setting():
     assert (read_by_shell | read_by_powershell | in_compose) <= documented | {"STEALTHBOX_DATA_DIR"}, \
         (read_by_shell | read_by_powershell | in_compose) - documented
     # The defaults agree.
-    assert "${STEALTHBOX_CONTAINER:-stealthbox2}" in compose
-    assert "CONTAINER=${CONTAINER:-stealthbox2}" in shell and '$script:Container = "stealthbox2"' in powershell
+    assert "${STEALTHBOX_CONTAINER:-stealthbox}" in compose
+    assert "CONTAINER=${CONTAINER:-stealthbox}" in shell and '$script:Container = "stealthbox"' in powershell
     assert "${STEALTHBOX_CDP_PORT:-9222}" in compose and "${cdp_port:-9222}" in shell and '$cdp = "9222"' in powershell
     assert "${STEALTHBOX_API_PORT:-8423}" in compose and "${api_port:-8423}" in shell and '$api = "8423"' in powershell
 
 
 def test_forwarding_says_when_the_box_is_not_running(installed):
-    installed.script(docker={"inspect": {"exit": 1, "stderr": "Error: No such object: stealthbox2"}})
+    installed.script(docker={"inspect": {"exit": 1, "stderr": "Error: No such object: stealthbox"}})
     outcome = installed.launcher("chat", "hello")
     assert outcome.code == 1
     assert "Stealthbox is not running" in outcome.stderr and "Next: stealthbox start" in outcome.stderr
@@ -251,7 +251,7 @@ def test_start_in_text_says_what_is_ready_and_what_to_run_next(installed):
 
 def test_start_says_what_is_missing_and_the_exact_next_command(installed):
     has_image(installed)
-    installed.script(docker={"exec stealthbox2 stealthbox-client status": {
+    installed.script(docker={"exec stealthbox stealthbox-client status": {
         "stdout": json.dumps(ready_status(model_key_set=False, console_password_set=False))}})
     outcome, body = start_json(installed)
     assert outcome.code == 0
@@ -263,7 +263,7 @@ def test_start_says_what_is_missing_and_the_exact_next_command(installed):
 
 def test_start_without_a_model_key_is_ready_with_nothing_missing(installed):
     has_image(installed)
-    installed.script(docker={"exec stealthbox2 stealthbox-client status": {
+    installed.script(docker={"exec stealthbox stealthbox-client status": {
         "stdout": json.dumps(ready_status(model_key_set=False))}})
     _, body = start_json(installed)
     assert body["missing"] == [] and body["next"] == "stealthbox open"
@@ -271,7 +271,7 @@ def test_start_without_a_model_key_is_ready_with_nothing_missing(installed):
 
 def test_start_with_only_the_password_missing_points_at_it(installed):
     has_image(installed)
-    installed.script(docker={"exec stealthbox2 stealthbox-client status": {
+    installed.script(docker={"exec stealthbox stealthbox-client status": {
         "stdout": json.dumps(ready_status(console_password_set=False))}})
     _, body = start_json(installed)
     assert body["missing"] == ["console_password"] and body["next"] == "stealthbox password"
@@ -279,7 +279,7 @@ def test_start_with_only_the_password_missing_points_at_it(installed):
 
 def test_start_waits_for_the_box_to_become_ready(installed):
     has_image(installed)
-    key = "exec stealthbox2 stealthbox-client status"
+    key = "exec stealthbox stealthbox-client status"
     installed.script(docker={key: {"answers": [
         {"exit": 1, "stdout": json.dumps(NOT_READY)}, {"exit": 1, "stdout": json.dumps(NOT_READY)},
         {"stdout": json.dumps(ready_status())}]}})
@@ -301,7 +301,7 @@ def test_start_without_a_release_builds_the_image(installed):
     outcome, body = start_json(installed)
     assert outcome.code == 0 and body["state"] == "ready"
     assert docker_calls(installed, "compose", "build")[0]["cwd"] == str(installed.app / "box")
-    assert docker_calls(installed, "compose", "up")[0]["env"]["STEALTHBOX_IMAGE"] == "stealthbox2:local"
+    assert docker_calls(installed, "compose", "up")[0]["env"]["STEALTHBOX_IMAGE"] == "stealthbox:local"
     assert not docker_calls(installed, "pull")
 
 
@@ -310,7 +310,7 @@ def test_a_built_image_is_built_again_at_every_start(installed):
     cache makes the build a no-op when nothing changed. Only checking that the image existed
     kept an updated install running the old code (23.11.2026)."""
     (installed.app / ".release").unlink()
-    has_image(installed, "stealthbox2:local")
+    has_image(installed, "stealthbox:local")
     for _ in range(2):
         outcome, body = start_json(installed)
         assert outcome.code == 0 and body["state"] == "ready"
@@ -321,18 +321,18 @@ def test_a_built_image_is_built_again_at_every_start(installed):
 def test_a_failed_build_stops_start_even_with_an_older_image(installed):
     """Starting the old image would be the silent stale code this build is there to prevent."""
     (installed.app / ".release").unlink()
-    has_image(installed, "stealthbox2:local")
+    has_image(installed, "stealthbox:local")
     installed.script(docker={"compose build": {"exit": 1, "stderr": "failed to solve: boom"}})
     outcome = installed.launcher("start", "--json")
     body = outcome.json()
-    assert outcome.code == 1 and body["error"].startswith("could not build the image stealthbox2:local")
+    assert outcome.code == 1 and body["error"].startswith("could not build the image stealthbox:local")
     assert "boom" in body["error"] and body["next"].startswith("Fix what the error says")
     assert not docker_calls(installed, "compose", "up")
 
 
 def test_an_image_still_building_at_the_limit_says_building(installed):
     (installed.app / ".release").unlink()
-    has_image(installed, "stealthbox2:local")
+    has_image(installed, "stealthbox:local")
     installed.script(docker={"compose build": {"sleep": 4}})
     first = installed.launcher("start", "--json", extra_environment={"STEALTHBOX_START_SECONDS": "2"})
     assert first.code == 0 and first.json()["state"] == "starting"
@@ -585,7 +585,7 @@ def test_a_download_that_fails_for_another_reason_is_a_plain_failure(installed):
 def test_a_box_that_stops_right_after_it_starts_shows_its_log(installed):
     has_image(installed)
     installed.script(docker={
-        "exec stealthbox2 stealthbox-client status": {"exit": 1, "stdout": json.dumps(NOT_READY)},
+        "exec stealthbox stealthbox-client status": {"exit": 1, "stdout": json.dumps(NOT_READY)},
         "inspect -f {{.State.Status}}": {"stdout": "exited"},
         "logs": {"stdout": "the supervisor says boom"}})
     outcome = installed.launcher("start", "--json")
@@ -636,7 +636,7 @@ def test_compose_up_still_working_at_the_limit_is_reported(installed):
 
 def test_a_box_that_is_not_ready_at_the_limit_is_reported(installed):
     has_image(installed)
-    installed.script(docker={"exec stealthbox2 stealthbox-client status": {"exit": 1, "stdout": json.dumps(NOT_READY)}})
+    installed.script(docker={"exec stealthbox stealthbox-client status": {"exit": 1, "stdout": json.dumps(NOT_READY)}})
     outcome = installed.launcher("start", "--json", extra_environment={"STEALTHBOX_START_SECONDS": "2"})
     assert outcome.code == 0 and outcome.seconds < 5
     body = outcome.json()
@@ -645,7 +645,7 @@ def test_a_box_that_is_not_ready_at_the_limit_is_reported(installed):
 
 def test_a_status_that_hangs_does_not_hang_start(installed):
     has_image(installed)
-    installed.script(docker={"exec stealthbox2 stealthbox-client status": {"sleep": 8}})
+    installed.script(docker={"exec stealthbox stealthbox-client status": {"sleep": 8}})
     outcome = installed.launcher("start", "--json", extra_environment={
         "STEALTHBOX_START_SECONDS": "3", "STEALTHBOX_COMMAND_SECONDS": "1"})
     assert outcome.code == 0 and outcome.seconds < 6
@@ -707,7 +707,7 @@ def test_update_from_a_copy_that_is_not_installed_says_so(installed):
 
 def test_there_is_no_uninstall(installed):
     # `uninstall` is not a launcher command, so it goes to the client, which refuses it.
-    installed.script(docker={"exec stealthbox2 stealthbox-client uninstall": {"exit": 2}})
+    installed.script(docker={"exec stealthbox stealthbox-client uninstall": {"exit": 2}})
     assert installed.launcher("uninstall").code == 2
     assert "uninstall" not in installed.launcher("--help").stdout
 
@@ -748,7 +748,7 @@ def test_a_running_or_restarting_box_holds_its_own_ports(installed):
         assert outcome.code == 0 and body["state"] == "ready", state
 
 
-PROJECT_CONTAINERS = "ps -a --filter label=com.docker.compose.project=stealthbox2 --format {{.Names}}"
+PROJECT_CONTAINERS = "ps -a --filter label=com.docker.compose.project=stealthbox --format {{.Names}}"
 
 
 def test_a_container_left_created_by_a_start_that_ran_out_of_time_is_removed_first(installed):
@@ -756,9 +756,9 @@ def test_a_container_left_created_by_a_start_that_ran_out_of_time_is_removed_fir
     # compose up was stopped after it created the container, and the next up failed on its name.
     has_image(installed)
     installed.script(docker={"inspect -f {{.State.Status}}": {"stdout": "created"},
-                             PROJECT_CONTAINERS: {"stdout": "stealthbox2\n"}})
+                             PROJECT_CONTAINERS: {"stdout": "stealthbox\n"}})
     start_json(installed)
-    removed = docker_calls(installed, "rm", "-f", "stealthbox2")
+    removed = docker_calls(installed, "rm", "-f", "stealthbox")
     up = docker_calls(installed, "compose", "up")
     assert removed and up
     calls = [call["argv"] for call in installed.calls("docker")]
@@ -767,12 +767,12 @@ def test_a_container_left_created_by_a_start_that_ran_out_of_time_is_removed_fir
 
 def test_the_box_left_under_a_temporary_name_by_a_recreate_cut_short_is_removed(installed):
     # The update to v2.0.1 (2026-11-30): compose up was stopped while it recreated the box, and
-    # compose then ran it as ed958d2df719_stealthbox2 while every command looked for stealthbox2.
+    # compose then ran it as ed958d2df719_stealthbox while every command looked for stealthbox.
     has_image(installed)
     installed.script(docker={"inspect -f {{.State.Status}}": {"exit": 1, "stderr": "No such container"},
-                             PROJECT_CONTAINERS: {"stdout": "ed958d2df719_stealthbox2\n"}})
+                             PROJECT_CONTAINERS: {"stdout": "ed958d2df719_stealthbox\n"}})
     start_json(installed)
-    assert docker_calls(installed, "rm", "-f", "ed958d2df719_stealthbox2")
+    assert docker_calls(installed, "rm", "-f", "ed958d2df719_stealthbox")
     assert docker_calls(installed, "compose", "up")
 
 

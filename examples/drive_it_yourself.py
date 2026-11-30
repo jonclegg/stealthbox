@@ -17,14 +17,14 @@ over CDP on this computer at /sessions/<id>. Three rules keep it looking like a 
 Once, in a Python environment of its own (on Debian or Ubuntu, `sudo apt-get install -y
 python3-venv` first if the first line fails):
 
-    python3 -m venv ~/.stealthbox2/driver
-    ~/.stealthbox2/driver/bin/pip install patchright==1.63.0
-    ~/.stealthbox2/driver/bin/python ~/.stealthbox2/app/src/stealthbox/box/patchright_fixes.py
+    python3 -m venv ~/.stealthbox/driver
+    ~/.stealthbox/driver/bin/pip install patchright==1.63.0
+    ~/.stealthbox/driver/bin/python ~/.stealthbox/app/src/stealthbox/box/patchright_fixes.py
 
 Then:
 
     stealthbox open --json      # its browser.id
-    ~/.stealthbox2/driver/bin/python ~/.stealthbox2/app/examples/drive_it_yourself.py <browser id> example.com "blue shoes"
+    ~/.stealthbox/driver/bin/python ~/.stealthbox/app/examples/drive_it_yourself.py <browser id> example.com "blue shoes"
     stealthbox close <browser id>
 """
 

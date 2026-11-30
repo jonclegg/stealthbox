@@ -7,7 +7,7 @@
 # (run that way it cannot set an exit code; it throws instead and the STEALTHBOX_NEEDS line is
 # printed all the same).
 #
-# Windows PowerShell 5.1 and PowerShell 7. It puts the release in ~\.stealthbox2\app (replaced
+# Windows PowerShell 5.1 and PowerShell 7. It puts the release in ~\.stealthbox\app (replaced
 # whole on an update; the one before is kept in app.previous, and box\.env carries over), puts
 # the stealthbox command on the PATH, and runs `stealthbox start`. Which release: the latest
 # tag, or $env:STEALTHBOX_RELEASE = "v2.0.0". $env:STEALTHBOX_ZIP_URL installs a zip from that
@@ -423,11 +423,28 @@ function Start-Box {
     Stop-Install $code
 }
 
+# Installs this one must not land on, in the default folder only (STEALTHBOX_HOME picks another):
+# v2.0.0-v2.0.2 lived in ~\.stealthbox2 with a box named stealthbox2, which would hold the ports;
+# Stealthbox 1 lived in ~\.stealthbox, whose app this would replace. Only the owner can move them.
+function Assert-NoEarlierInstall {
+    if ($env:STEALTHBOX_HOME) { return }
+    $renamed = Join-Path $HOME ".stealthbox2"
+    if (Test-Path $renamed) {
+        Stop-NeedsUser "an install from before Stealthbox's rename is on this computer, in $renamed (its box is the container stealthbox2)" `
+            "Ask the owner to remove it: run stealthbox stop, then docker rm -f stealthbox2, then move $renamed out of the way (its data folder is in it). Then run the installer again. Its sign-ins are in the volume stealthbox2_profile; https://github.com/jonclegg/stealthbox/blob/main/docs/release.md (v2.1.0) says how to keep them."
+    }
+    $app = Join-Path $script:HomeDirectory "app"
+    if ((Test-Path $app) -and -not (Test-Path (Join-Path $app "box\compose.yml"))) {
+        Stop-NeedsUser "an older Stealthbox (version 1) is installed in $($script:HomeDirectory)" `
+            "Ask the owner to stop it (in $app: docker compose down) and move $($script:HomeDirectory) out of the way, then run the installer again."
+    }
+}
+
 function Install-Stealthbox([string[]]$arguments) {
     foreach ($argument in $arguments) {
         if ($argument -ceq "--json") { $script:Json = $true } else { Stop-Usage "the installer takes only --json, not $argument" "Run it without arguments." }
     }
-    $script:HomeDirectory = if ($env:STEALTHBOX_HOME) { $env:STEALTHBOX_HOME } else { Join-Path $HOME ".stealthbox2" }
+    $script:HomeDirectory = if ($env:STEALTHBOX_HOME) { $env:STEALTHBOX_HOME } else { Join-Path $HOME ".stealthbox" }
     $script:JobsDirectory = Join-Path $script:HomeDirectory "jobs"
     $script:PollSeconds = if ($env:STEALTHBOX_POLL_SECONDS) { [int]$env:STEALTHBOX_POLL_SECONDS } else { 2 }
     $script:CommandSeconds = if ($env:STEALTHBOX_COMMAND_SECONDS) { [int]$env:STEALTHBOX_COMMAND_SECONDS } else { 25 }
@@ -435,6 +452,7 @@ function Install-Stealthbox([string[]]$arguments) {
     $script:Deadline = (Get-Date).AddSeconds($startSeconds)
     # Windows PowerShell 5.1 may default to TLS 1.0, which GitHub refuses.
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    Assert-NoEarlierInstall
     Assert-Engine
     Install-App
     Install-Command

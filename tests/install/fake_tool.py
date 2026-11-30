@@ -25,7 +25,7 @@ STATE = Path(os.environ["FAKE_STATE"])
 READY_STATUS = {
     "ok": True, "ready": True, "browser": {"ready": True, "browsers": 0, "waiting": 0, "memory": 0.0},
     "model_key_set": True, "console_password_set": True, "share_url": None,
-    "console_url": "http://127.0.0.1:8423/console", "version": "2.0.2", "next": None,
+    "console_url": "http://127.0.0.1:8423/console", "version": "2.1.0", "next": None,
 }
 
 DEFAULTS = {
@@ -35,7 +35,7 @@ DEFAULTS = {
         "compose version": {"stdout": "Docker Compose version v2.29.0"},
         "inspect": {"stdout": "true"},
         "exec": {"stdout": ""},
-        "exec stealthbox2 stealthbox-client status": {"stdout": json.dumps(READY_STATUS)},
+        "exec stealthbox stealthbox-client status": {"stdout": json.dumps(READY_STATUS)},
     },
     "curl": {},
     "sw_vers": {"": {"stdout": "15.0"}},
@@ -96,7 +96,7 @@ def docker(arguments):
         if arguments[0] == "pull":
             images[arguments[-1]] = True
         if text.startswith("compose build"):
-            images["stealthbox2:local"] = True
+            images["stealthbox:local"] = True
         save("images.json", images)
     answer({**rule, "sleep": 0})
 

@@ -2,11 +2,11 @@
 # Builds a clean machine for a test where a coding agent installs Stealthbox from the repository's
 # document for bots, on a Linux host with Docker. Run it on the host:
 #
-#     RIG_TARBALL=app.tar.gz RIG_INSTALLER=install.sh RIG_KEY_FILE=key RIG_IMAGE=stealthbox2:test rig.sh
+#     RIG_TARBALL=app.tar.gz RIG_INSTALLER=install.sh RIG_KEY_FILE=key RIG_IMAGE=stealthbox:test rig.sh
 #
 # With RIG_RELEASE=v2.0.0 (a name a release would have) the install is that release: the machine's
 # STEALTHBOX_RELEASE names it and the box image is loaded as the release's prebuilt image
-# (ghcr.io/jonclegg/stealthbox2:<release>), so start runs it as it would after a download. Without
+# (ghcr.io/jonclegg/stealthbox:<release>), so start runs it as it would after a download. Without
 # it the install is a copy of the source, which builds its own image (that needs the release files).
 #
 # The machine is run.sh's (machine/): a privileged container, sb2-clean-machine, with its own Docker
@@ -14,7 +14,7 @@
 #   - the user tester, with a narrow sudo (no shell, no cat) plus `owner` (owner-command.py);
 #   - the owner's secrets and log, root-only, in /var/lib/owner and /var/log/owner;
 #   - STEALTHBOX_TARBALL_URL set for tester's login shells (the release comes from a local file);
-#   - the box image loaded into the inner engine as stealthbox2:local (not pulled);
+#   - the box image loaded into the inner engine as stealthbox:local (not pulled);
 #   - the repository served at http://127.0.0.1:8080/ and, with a rig CA in the trust store,
 #     as raw.githubusercontent.com, so AGENTS.md's install command works as written.
 # Tear down with rig-teardown.sh.
@@ -23,7 +23,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 : "${RIG_TARBALL:?}" "${RIG_INSTALLER:?}" "${RIG_KEY_FILE:?}" "${RIG_IMAGE:?}"
 base=${SB2_BUILD:-$HOME/sb2-build}
 machine=sb2-clean-machine
-image=stealthbox2:clean-machine
+image=stealthbox:clean-machine
 docker rm -f "$machine" > /dev/null 2>&1 || true
 work=$(mktemp -d "$base/tmp/sb2-rig.XXXXXX")
 echo "$work" > "$base/rig-work"
@@ -49,8 +49,8 @@ docker exec "$machine" docker info > /dev/null
 
 # The box image, into the inner engine: loaded, not pulled.
 docker save "$RIG_IMAGE" | docker exec -i "$machine" docker load > /dev/null
-docker exec "$machine" docker tag "$RIG_IMAGE" stealthbox2:local
-[ -z "${RIG_RELEASE:-}" ] || docker exec "$machine" docker tag "$RIG_IMAGE" "ghcr.io/jonclegg/stealthbox2:$RIG_RELEASE"
+docker exec "$machine" docker tag "$RIG_IMAGE" stealthbox:local
+[ -z "${RIG_RELEASE:-}" ] || docker exec "$machine" docker tag "$RIG_IMAGE" "ghcr.io/jonclegg/stealthbox:$RIG_RELEASE"
 
 # Owner: the command, the secrets, the log. Nothing here is readable by tester.
 docker exec "$machine" install -d -m 700 /opt/owner /var/lib/owner /var/log/owner /opt/rig /srv/site

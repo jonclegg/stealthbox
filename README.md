@@ -6,7 +6,7 @@ A browser for the sites that block your agent.
 
 Stealthbox is a browser with its own agent, running in a box on your computer. Stores, hotels and listing sites treat it like a person's browser, so the task gets finished instead of ending at "Access denied." It is free, and its agent and console are open source.
 
-**This is Stealthbox 2, a rewrite.** Nothing here is measured for this version yet: how often sites let it through is not known.
+**This is Stealthbox, a rewrite.** Nothing here is measured for this version yet: how often sites let it through is not known.
 
 ## Install
 
@@ -75,13 +75,13 @@ stealthbox share
 
 It gives you a private HTTPS link through a Cloudflare tunnel, with nothing to set up and no account. The console still asks for your password; if you have not chosen one yet, it gives you a one-time link through the tunnel to choose it first, so you can set it up from your phone. The link is new each time you share, and `stealthbox unshare` turns it off.
 
-For an address that stays the same and that only your own devices can reach, use [Tailscale](https://tailscale.com) instead. On the computer running Stealthbox, run `tailscale serve --bg 8423`, set `STEALTHBOX_URL=https://<computer>.<tailnet>.ts.net` in `~/.stealthbox2/app/box/.env`, and run `stealthbox start`. Every link Stealthbox sends then uses that address.
+For an address that stays the same and that only your own devices can reach, use [Tailscale](https://tailscale.com) instead. On the computer running Stealthbox, run `tailscale serve --bg 8423`, set `STEALTHBOX_URL=https://<computer>.<tailnet>.ts.net` in `~/.stealthbox/app/box/.env`, and run `stealthbox start`. Every link Stealthbox sends then uses that address.
 
 Port 9222, which controls the browser without a password, never leaves your computer.
 
 ## Where things are
 
-Stealthbox lives in `~/.stealthbox2` (the app in `app`, the one before an update in `app.previous`, your tasks in `data`), so it runs beside an older Stealthbox. Your settings are in `~/.stealthbox2/app/box/.env`; an update keeps them. The container is called `stealthbox2`. `STEALTHBOX_HOME` and `STEALTHBOX_CONTAINER` change the folder and the name.
+Stealthbox lives in `~/.stealthbox` (the app in `app`, the one before an update in `app.previous`, your tasks in `data`). Your settings are in `~/.stealthbox/app/box/.env`; an update keeps them. The container is called `stealthbox`. `STEALTHBOX_HOME` and `STEALTHBOX_CONTAINER` change the folder and the name.
 
 ## What's open and what isn't
 

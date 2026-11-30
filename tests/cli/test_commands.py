@@ -221,7 +221,7 @@ def test_smoke_reached(run, api):
     result = run("smoke", "example.com", "--json")
     assert result.code == 0
     body = result.json
-    assert body["state"] == "done" and body["results"][0]["screenshot"] == "/Users/owner/.stealthbox2/data/smoke/1/example.com.jpg"
+    assert body["state"] == "done" and body["results"][0]["screenshot"] == "/Users/owner/.stealthbox/data/smoke/1/example.com.jpg"
     assert api.requests[0]["body"] == {"sites": ["example.com"]}
     assert "Reached 1 of 1 sites." in run("smoke", "example.com").out
 

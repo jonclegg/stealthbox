@@ -101,7 +101,7 @@ async def test_forwarded_headers_never_name_the_socket_address(box):
 
 
 @pytest.mark.parametrize("host", ["attacker.example:9222", "attacker.example", "127.0.0.1.attacker.example:9222",
-                                  "stealthbox2:9222", "10.0.0.5:9222", "", "user@127.0.0.1:9222"])
+                                  "stealthbox:9222", "10.0.0.5:9222", "", "user@127.0.0.1:9222"])
 @pytest.mark.parametrize("path", ["/", "/json/list", "/json/version", "/json", "/egress", "/ready"])
 async def test_a_request_for_any_name_but_this_computer_is_refused(box, host, path):
     """A page whose name is rebound to 127.0.0.1 is same-origin with itself: only the Host

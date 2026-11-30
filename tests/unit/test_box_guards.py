@@ -52,7 +52,7 @@ def test_the_scheme_sets_the_default_port():
 
 @pytest.mark.parametrize("name, loopback", [("127.0.0.1", True), ("localhost", True), ("LOCALHOST.", True),
                                             ("[::1]", True), ("127.8.9.1", True), ("10.0.0.5", False),
-                                            ("stealthbox2", False), ("attacker.example", False)])
+                                            ("stealthbox", False), ("attacker.example", False)])
 def test_loopback_names(name, loopback):
     assert is_loopback(name) is loopback
 

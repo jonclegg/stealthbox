@@ -11,7 +11,7 @@
 # the box image so the machine does not build it.
 #
 # It stays apart from whatever else the host runs: the machine and its image are named sb2-*
-# and stealthbox2:clean-machine, it publishes no ports, it never sees the host's Docker socket,
+# and stealthbox:clean-machine, it publishes no ports, it never sees the host's Docker socket,
 # and it mounts one folder of the host, a fresh one under TMPDIR (default /tmp), which holds
 # the source, the secrets, these scripts and the machine's own image store.
 set -eu
@@ -19,7 +19,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 repository=$(cd "$here/../../.." && pwd)
 mode=${1:-}
 machine=sb2-clean-machine
-image=stealthbox2:clean-machine
+image=stealthbox:clean-machine
 work=$(mktemp -d "${TMPDIR:-/tmp}/sb2-clean-machine.XXXXXX")
 
 # The machine's engine leaves root's files in its image store: removed from inside a

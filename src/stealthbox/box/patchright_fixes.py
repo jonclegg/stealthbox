@@ -2,7 +2,7 @@
 (`python -m stealthbox.box.patchright_fixes`); a caller that drives the box's browser with
 its own Patchright runs this file with that Python, from the installed app:
 
-    python3 ~/.stealthbox2/app/src/stealthbox/box/patchright_fixes.py
+    python3 ~/.stealthbox/app/src/stealthbox/box/patchright_fixes.py
 
 It needs only the standard library and finds the Patchright of the Python running it.
 

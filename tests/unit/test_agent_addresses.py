@@ -25,7 +25,7 @@ def address_refusal(url: str, allow_local_sites: bool) -> str | None:
     "http://2130706433/", "http://0x7f.1/", "http://0177.0.0.1/", "http://127.1/",
     "http://10.0.0.5/", "http://172.16.3.4/", "http://192.168.1.1/admin", "http://169.254.169.254/latest/meta-data/",
     "http://[fe80::1]/", "http://[fd00::1]/", "http://100.64.0.1/",
-    "http://stealthbox2:8423/", "http://box/", "http://host.docker.internal:8423/", "http://printer.local/",
+    "http://stealthbox:8423/", "http://box/", "http://host.docker.internal:8423/", "http://printer.local/",
     "http://router.home.arpa/", "https:///nohost", "http://[zz::1]/", "http://[fe80::1%25eth0]/",
     "HTTP://LOCALHOST/", "http://127.0.0.1./", "http://3232235777/", "http://0300.0250.0.1/",
 ])
