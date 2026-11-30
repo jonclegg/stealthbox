@@ -81,6 +81,13 @@ function Get-SecondsLeft {
 
 function Test-Consent { return ($env:STEALTHBOX_INSTALL_DOCKER -eq "yes") }
 
+# The line that checks on a step that carries on: this run again, with its consent and --json.
+function Get-RerunCommand {
+    if (Test-Consent) { return Get-ConsentCommand }
+    $json = if ($script:Json) { " --json" } else { "" }
+    return "$InstallerCommand$json"
+}
+
 # The line that asks the owner's agent to run this installer again with consent, with --json
 # when this run had it (an agent copies the line as given).
 function Get-ConsentCommand {
@@ -150,7 +157,7 @@ function Invoke-Job([string]$name, [string]$description, [string]$command) {
     }
     while ((Get-DetachedState $name) -eq "running" -and (Get-SecondsLeft) -gt 0) { Start-Sleep -Seconds $script:PollSeconds }
     if ((Get-DetachedState $name) -eq "running") {
-        Stop-StillGoing "$description is still going in the background" "Run the installer again in a minute to check: $(if (Test-Consent) { Get-ConsentCommand } else { $InstallerCommand })"
+        Stop-StillGoing "$description is still going in the background" "Run the installer again in a minute to check: $(Get-RerunCommand)"
     }
     if ((Get-DetachedState $name) -eq "failed") { Invoke-Job $name $description $command }
 }
@@ -158,23 +165,45 @@ function Invoke-Job([string]$name, [string]$description, [string]$command) {
 # ---------------------------------------------------------------- the engine
 
 function Get-DockerPath {
-    $docker = Get-Command docker -CommandType Application -ErrorAction SilentlyContinue
+    # docker.exe: Docker Desktop also puts an extensionless docker (a script for WSL) on the
+    # PATH, and the two together are not one program to run (2026-11-29).
+    $docker = Get-Command docker.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($docker) { return $docker.Source }
     return $null
 }
 
-function Test-Wsl {
+function Get-WslStatus {
     $answer = Invoke-Limited "wsl.exe" @("--status") $script:CommandSeconds
-    return ($answer.Code -eq 0)
+    # wsl.exe writes UTF-16: the NULs between the letters go.
+    return [pscustomobject]@{ Code = $answer.Code; Output = ($answer.Output -replace "`0", "") }
 }
 
+function Test-Wsl { return ((Get-WslStatus).Code -eq 0) }
+
 # Docker Desktop runs its engine in WSL 2. Without WSL it installs but never starts
-# ("Docker Desktop is unable to start"), so WSL comes first, then a restart.
+# ("Docker Desktop is unable to start"), so WSL comes first, then a restart. A WSL that is
+# there but out of date (Windows Server 2022's own: "The WSL 2 kernel file is not found ...
+# run wsl.exe --update") needs an update, not another install: installing again only asked
+# for one more restart, every time (2026-11-29).
 function Install-Wsl {
-    if (Test-Wsl) { return }
+    $status = Get-WslStatus
+    if ($status.Code -eq 0) { return }
+    $outdated = $status.Output -match "wsl(\.exe)? --update"
     if (-not (Test-Consent)) {
+        if ($outdated) {
+            Stop-NeedsDocker "Docker Desktop needs WSL 2, and this computer's WSL is out of date" `
+                "Ask the owner: Stealthbox would update WSL with wsl --update --web-download (Windows asks for administrator approval). If they agree run: $(Get-ConsentCommand)  Nothing has been installed or changed."
+        }
         Stop-NeedsDocker "Docker Desktop needs WSL 2, and WSL is not installed" `
             "Ask the owner: Stealthbox would install WSL with wsl --install --no-distribution (Windows asks for administrator approval) and Windows then needs a restart. If they agree run: $(Get-ConsentCommand)  Nothing has been installed or changed."
+    }
+    if ($outdated) {
+        Say "Updating WSL, which Docker Desktop runs on (the owner must approve the administrator prompt)..."
+        Start-Process wsl.exe -ArgumentList "--update", "--web-download" -Verb RunAs -Wait
+        $status = Get-WslStatus
+        if ($status.Code -eq 0) { return }
+        Stop-NeedsUser "WSL was updated and still does not work: $(($status.Output -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim())" `
+            "Ask the owner to restart Windows, then run the installer again: $(Get-ConsentCommand)"
     }
     Say "Installing WSL 2, which Docker Desktop runs on (the owner must approve the administrator prompt)..."
     Start-Process wsl.exe -ArgumentList "--install", "--no-distribution" -Verb RunAs -Wait
@@ -208,6 +237,10 @@ function Start-DockerDesktop {
         while ((Get-SecondsLeft) -gt 5) {
             if ((Invoke-Limited $script:Docker @("info") $script:CommandSeconds).Code -eq 0) { return }
             Start-Sleep -Seconds $script:PollSeconds
+        }
+        # Its first start takes minutes ("Starting the Docker Engine..."), longer than one run.
+        if (Get-Process "Docker Desktop" -ErrorAction SilentlyContinue) {
+            Stop-StillGoing "Docker Desktop is open and its engine is still starting" "Run the installer again in a minute to check: $(Get-RerunCommand)"
         }
     }
     Stop-NeedsUser "Docker Desktop is installed but its engine is not running" `

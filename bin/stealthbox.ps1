@@ -171,7 +171,9 @@ function Set-Up {
     if (-not $dataDirectory) { $dataDirectory = Join-Path $script:HomeDirectory "data" }
     $env:STEALTHBOX_DATA_DIR = $dataDirectory
     New-Item -ItemType Directory -Force -Path $script:HomeDirectory | Out-Null
-    $docker = Get-Command docker -CommandType Application -ErrorAction SilentlyContinue
+    # docker.exe: Docker Desktop also puts an extensionless docker (a script for WSL) on the
+    # PATH, and the two together are not one program to run (2026-11-29).
+    $docker = Get-Command docker.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $script:Docker = if ($docker) { $docker.Source } else { $null }
 }
 
