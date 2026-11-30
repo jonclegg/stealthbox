@@ -1,6 +1,6 @@
 # A browser per bot
 
-Decided with Jon on 2026-11-26. Two bots on one box must never touch each other's pages,
+Decided on 2026-11-26. Two bots on one box must never touch each other's pages,
 and there are no tabs to think about. This replaces "the main browser on port 9222 that
 every caller drives" and "a help run in the caller's tab".
 

@@ -59,7 +59,7 @@ class TestProxyRelay:
         async def run():
             server, port, heads = await _fake_upstream(b"HTTP/1.1 200 Connection established\r\n\r\n")
             # A percent-encoded password is sent decoded, as the upstream issued it.
-            relay = ProxyRelay(f"http://jon:p%40ss@127.0.0.1:{port}")
+            relay = ProxyRelay(f"http://user:p%40ss@127.0.0.1:{port}")
             relay_url = await relay.start(0)
             reader, writer = await asyncio.open_connection("127.0.0.1", int(relay_url.rsplit(":", 1)[1]))
             writer.write(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n"
@@ -74,7 +74,7 @@ class TestProxyRelay:
             server.close()
             head = heads[0]
             assert head.startswith(b"CONNECT example.com:443 HTTP/1.1\r\n")
-            assert _expected_authorization("jon:p@ss") in head
+            assert _expected_authorization("user:p@ss") in head
             assert b"stale" not in head
             assert b"Connection: close" not in head
 
@@ -83,7 +83,7 @@ class TestProxyRelay:
     def test_plain_http_request_closes_after_one_response(self):
         async def run():
             server, port, heads = await _fake_upstream(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
-            relay = ProxyRelay(f"http://jon:secret@127.0.0.1:{port}")
+            relay = ProxyRelay(f"http://user:secret@127.0.0.1:{port}")
             relay_url = await relay.start(0)
             reader, writer = await asyncio.open_connection("127.0.0.1", int(relay_url.rsplit(":", 1)[1]))
             writer.write(b"GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n"
@@ -94,7 +94,7 @@ class TestProxyRelay:
             await relay.close()
             server.close()
             head = heads[0]
-            assert _expected_authorization("jon:secret") in head
+            assert _expected_authorization("user:secret") in head
             assert b"Connection: close\r\n" in head
             assert b"keep-alive" not in head
 
@@ -107,7 +107,7 @@ class TestProxyRelay:
             port = probe.sockets[0].getsockname()[1]
             probe.close()
             await probe.wait_closed()
-            relay = ProxyRelay(f"http://jon:secret@127.0.0.1:{port}")
+            relay = ProxyRelay(f"http://user:secret@127.0.0.1:{port}")
             relay_url = await relay.start(0)
             reader, writer = await asyncio.open_connection("127.0.0.1", int(relay_url.rsplit(":", 1)[1]))
             writer.write(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n")
@@ -121,7 +121,7 @@ class TestProxyRelay:
     def test_close_ends_open_tunnels(self):
         async def run():
             server, port, _ = await _fake_upstream(b"HTTP/1.1 200 Connection established\r\n\r\n")
-            relay = ProxyRelay(f"http://jon:secret@127.0.0.1:{port}")
+            relay = ProxyRelay(f"http://user:secret@127.0.0.1:{port}")
             relay_url = await relay.start(0)
             reader, writer = await asyncio.open_connection("127.0.0.1", int(relay_url.rsplit(":", 1)[1]))
             writer.write(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n")
@@ -142,7 +142,7 @@ class TestProxyRelay:
             port = probe.sockets[0].getsockname()[1]
             probe.close()
             await probe.wait_closed()
-            relay = ProxyRelay("http://jon:secret@127.0.0.1:1")
+            relay = ProxyRelay("http://user:secret@127.0.0.1:1")
             assert await relay.start(port) == f"http://127.0.0.1:{port}"
             await relay.close()
 
