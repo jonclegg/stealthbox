@@ -2,11 +2,14 @@
 
 Newest first. Each entry says what changed for its users and what an operator must do and what it costs. A release is a `v*` tag; its entry is headed `## v<version> (date)`.
 
-## Unreleased
+**Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox2:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
-Stealthbox 2: a clean rewrite. It runs beside an older Stealthbox (its container is `stealthbox2`, its folder `~/.stealthbox2`) and has not been released.
+## v2.0.0 (2026-11-30)
+
+Stealthbox 2, the first release: a clean rewrite. It runs beside an older Stealthbox (its container is `stealthbox2`, its folder `~/.stealthbox2`).
 
 **For users.**
+- The first release (2026-11-30, PR #PR): install with `curl -fsSL https://raw.githubusercontent.com/jonclegg/stealthbox/main/install.sh | sh` (macOS, Linux) or `install.ps1` (Windows), or tell your coding agent "Install Stealthbox from https://github.com/jonclegg/stealthbox". The image is `ghcr.io/jonclegg/stealthbox2:v2.0.0`, built for amd64 and arm64 by `.github/workflows/release.yml`. Nothing to do; no cost.
 - Onboarding, tested on fresh machines (2026-11-29, PR #5): Debian 13 with Docker, Ubuntu 24.04 and Fedora 41 with Docker installed by the installer, macOS with OrbStack, and Windows Server 2022 with Docker Desktop on WSL 2, each run as an agent following `AGENTS.md` from "Install Stealthbox" to driving a browser. What changed:
   - Windows: Docker Desktop puts `docker.exe` and an extensionless `docker` script on the PATH, and the installer and the launcher ran both as one program, so every docker call failed; they use `docker.exe`. `stealthbox` typed in PowerShell runs as its own process, so `$s = stealthbox status --json` gets the answer (it got nothing). An out-of-date WSL (Windows Server's, "kernel file is not found") is updated with `wsl --update` instead of installed again, which asked for one restart after another. Docker Desktop's minutes-long first start is "still starting" (exit 0), not a setup step for the owner. With no winget, the installer says the owner must install Docker Desktop instead of asking consent for winget.
   - Every OS: another program on port 9222 or 8423 stops the start with the owner's step; on a Mac OrbStack published the ports anyway and the console link opened the other program. The installer's consent and re-run commands keep `--json`.

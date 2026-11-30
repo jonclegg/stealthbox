@@ -1,0 +1,103 @@
+# A v* tag: build the box image for amd64 and arm64, each on a runner of its own architecture,
+# push it to ghcr.io/jonclegg/stealthbox2:<tag> (and :latest), then publish the GitHub release
+# with that tag's section of docs/release.md as its notes, marked latest. The installers install
+# the latest v* release and the launcher pulls its image, so the image is pushed before the
+# release exists. See docs/release.md ("Releasing").
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  IMAGE: ghcr.io/jonclegg/stealthbox2
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag, the code's version and the release log agree
+        run: |
+          tag=${GITHUB_REF_NAME}
+          version=${tag#v}
+          grep -qx "version = \"$version\"" pyproject.toml || { echo "pyproject.toml is not $version"; exit 1; }
+          grep -qx "VERSION = \"$version\"" src/stealthbox/__init__.py || { echo "src/stealthbox/__init__.py is not $version"; exit 1; }
+          grep -q "^## $tag " docs/release.md || { echo "docs/release.md has no '## $tag (date)' section"; exit 1; }
+
+  image:
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: box/Dockerfile
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+      - name: Keep the digest
+        run: |
+          mkdir -p digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "digests/${digest#sha256:}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ strategy.job-index }}
+          path: digests/*
+          retention-days: 1
+
+  manifest:
+    needs: image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: One tag for both architectures
+        working-directory: digests
+        run: |
+          docker buildx imagetools create -t "$IMAGE:$GITHUB_REF_NAME" -t "$IMAGE:latest" \
+            $(printf "$IMAGE@sha256:%s " *)
+          docker buildx imagetools inspect "$IMAGE:$GITHUB_REF_NAME"
+
+  release:
+    needs: manifest
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=${GITHUB_REF_NAME}
+          # This tag's section of the release log: from its heading to the next one.
+          awk -v heading="## $tag " 'index($0, heading) == 1 { on = 1; next } on && /^## / { exit } on' docs/release.md > notes.md
+          gh release create "$tag" --title "Stealthbox $tag" --notes-file notes.md --latest
