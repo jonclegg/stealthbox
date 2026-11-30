@@ -348,6 +348,16 @@ function Start-Box {
     New-Item -ItemType Directory -Force -Path $env:STEALTHBOX_DATA_DIR | Out-Null
     Select-Image
     Assert-Image
+    # An up stopped at this command's time limit can leave the container created and never
+    # started, and the next up then fails on its name (2026-11-30). It holds nothing: it goes.
+    $state = Invoke-Limited @("inspect", "-f", "{{.State.Status}}", $script:Container) $script:CommandSeconds
+    if ($state.Code -eq 0 -and $state.Output -eq "created") {
+        $removed = Invoke-Limited @("rm", "-f", $script:Container) $script:CommandSeconds
+        if ($removed.Code -ne 0) {
+            Stop-Failed "could not remove the box's container, left created by a start that ran out of time: $($removed.Output)" `
+                "Run stealthbox start again; if it fails again tell the owner and send them this error."
+        }
+    }
     Say "Starting the box (host kind: windows)..."
     if ((Get-SecondsLeft) -le 0) { Stop-StillGoing "the image is ready and the box is not started yet" "Run stealthbox start again." }
     $up = Invoke-Limited @("compose", "up", "-d") (Get-SecondsLeft)

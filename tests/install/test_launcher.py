@@ -19,7 +19,7 @@ NOT_READY = {"ok": False, "ready": False, "error": "Stealthbox is not ready", "n
 
 def ready_status(**changes) -> dict:
     status = {"ok": True, "ready": True, "model_key_set": True, "console_password_set": True, "share_url": None,
-              "console_url": "http://127.0.0.1:8423/console", "version": "2.0.0", "next": None}
+              "console_url": "http://127.0.0.1:8423/console", "version": "2.0.1", "next": None}
     status.update(changes)
     return status
 
@@ -746,3 +746,23 @@ def test_a_running_or_restarting_box_holds_its_own_ports(installed):
         installed.script(docker={"inspect -f {{.State.Status}}": {"stdout": state}})
         outcome, body = start_json(installed)
         assert outcome.code == 0 and body["state"] == "ready", state
+
+
+def test_a_container_left_created_by_a_start_that_ran_out_of_time_is_removed_first(installed):
+    # The first install of v2.0.0 (2026-11-30): the image download took most of the installer's time,
+    # compose up was stopped after it created the container, and the next up failed on its name.
+    has_image(installed)
+    installed.script(docker={"inspect -f {{.State.Status}}": {"stdout": "created"}})
+    start_json(installed)
+    removed = docker_calls(installed, "rm", "-f", "stealthbox2")
+    up = docker_calls(installed, "compose", "up")
+    assert removed and up
+    calls = [call["argv"] for call in installed.calls("docker")]
+    assert calls.index(removed[0]["argv"]) < calls.index(up[0]["argv"])
+
+
+def test_a_stopped_box_is_started_as_it_is(installed):
+    has_image(installed)
+    installed.script(docker={"inspect -f {{.State.Status}}": {"stdout": "exited"}})
+    start_json(installed)
+    assert not docker_calls(installed, "rm")

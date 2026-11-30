@@ -452,6 +452,17 @@ port_listened_on() {
   fi
 }
 
+# An up stopped at this command's time limit can leave the container created and never started,
+# and the next up then fails on its name ("The container name ... is already in use"; 2026-11-30,
+# the first install of v2.0.0, where the image download took most of the time). A container that
+# never started holds nothing (the profile and data are in volumes and the data folder): remove it.
+remove_unstarted_container() {
+  [ "$(container_state)" = created ] || return 0
+  run_limited "$COMMAND_SECONDS" "$HOME_DIR/remove.log" docker rm -f "$CONTAINER" \
+    || fail "could not remove the box's container, left created by a start that ran out of time: $(tail -n 3 "$HOME_DIR/remove.log")" \
+      "Run stealthbox start again; if it fails again tell the owner and send them this error."
+}
+
 # Docker says "port is already allocated" when another program holds the box's ports, but
 # OrbStack publishes them anyway and the other program keeps answering on 127.0.0.1, so the
 # console link opened that program instead (2026-11-29, an ssh tunnel on 8423). Checked before
@@ -562,6 +573,7 @@ start() {
   mkdir -p "$DATA_DIR"
   choose_image
   ensure_image
+  remove_unstarted_container
   ensure_ports_free
   progress "Starting the box (host kind: $kind)..."
   [ "$(seconds_left)" -gt 0 ] || still_going "the image is ready and the box is not started yet" "Run stealthbox start again."
