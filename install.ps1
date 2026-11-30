@@ -202,7 +202,8 @@ function Install-Wsl {
         Start-Process wsl.exe -ArgumentList "--update", "--web-download" -Verb RunAs -Wait
         $status = Get-WslStatus
         if ($status.Code -eq 0) { return }
-        Stop-NeedsUser "WSL was updated and still does not work: $(($status.Output -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim())" `
+        $lastLine = @($status.Output -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) | Select-Object -Last 1
+        Stop-NeedsUser "WSL was updated and still does not work$(if ($lastLine) { ": $lastLine" })" `
             "Ask the owner to restart Windows, then run the installer again: $(Get-ConsentCommand)"
     }
     Say "Installing WSL 2, which Docker Desktop runs on (the owner must approve the administrator prompt)..."
@@ -238,8 +239,10 @@ function Start-DockerDesktop {
             if ((Invoke-Limited $script:Docker @("info") $script:CommandSeconds).Code -eq 0) { return }
             Start-Sleep -Seconds $script:PollSeconds
         }
-        # Its first start takes minutes ("Starting the Docker Engine..."), longer than one run.
-        if (Get-Process "Docker Desktop" -ErrorAction SilentlyContinue) {
+        # Its first start takes minutes ("Starting the Docker Engine..."), longer than one run. Ten
+        # minutes after it opened, an engine still not up is a Docker Desktop that needs the owner.
+        $opened = Get-Process "Docker Desktop" -ErrorAction SilentlyContinue | Sort-Object StartTime | Select-Object -First 1
+        if ($opened -and ((Get-Date) - $opened.StartTime).TotalMinutes -lt 10) {
             Stop-StillGoing "Docker Desktop is open and its engine is still starting" "Run the installer again in a minute to check: $(Get-RerunCommand)"
         }
     }

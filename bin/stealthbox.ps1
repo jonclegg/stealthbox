@@ -214,8 +214,10 @@ function Start-DockerDesktop {
             if ((Invoke-Limited @("info") $script:CommandSeconds).Code -eq 0) { return }
             Start-Sleep -Seconds $script:PollSeconds
         }
-        # Its first start takes minutes ("Starting the Docker Engine..."), longer than one command.
-        if (Get-Process "Docker Desktop" -ErrorAction SilentlyContinue) {
+        # Its first start takes minutes ("Starting the Docker Engine..."), longer than one command. Ten
+        # minutes after it opened, an engine still not up is a Docker Desktop that needs the owner.
+        $opened = Get-Process "Docker Desktop" -ErrorAction SilentlyContinue | Sort-Object StartTime | Select-Object -First 1
+        if ($opened -and ((Get-Date) - $opened.StartTime).TotalMinutes -lt 10) {
             Stop-StillGoing "Docker Desktop is open and its engine is still starting" "Run stealthbox start again in a minute."
         }
     }
@@ -467,12 +469,15 @@ function Invoke-Stealthbox([string[]]$arguments) {
 # Typed in PowerShell, `stealthbox` is this script run inside that session, where what it writes
 # goes straight to the console and past the pipeline: `$status = stealthbox status --json` got
 # nothing (2026-11-29). Then it runs itself as its own process and passes that output on.
-if (-not (@([Environment]::GetCommandLineArgs()) -contains $PSCommandPath)) {
+# STEALTHBOX_LAUNCHER_CHILD marks that process, so it never starts another (a path Windows spells
+# two ways, 8.3 or through a junction, would otherwise do so without end).
+if (-not $env:STEALTHBOX_LAUNCHER_CHILD -and -not (@([Environment]::GetCommandLineArgs()) -contains $PSCommandPath)) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = (Get-Process -Id $PID).Path
     $info.Arguments = Join-WindowsArguments (@("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath) + @($args))
     $info.UseShellExecute = $false
     $info.RedirectStandardOutput = $true
+    $info.EnvironmentVariables["STEALTHBOX_LAUNCHER_CHILD"] = "1"
     $child = [System.Diagnostics.Process]::Start($info)
     while ($null -ne ($line = $child.StandardOutput.ReadLine())) { $line }
     $child.WaitForExit()
