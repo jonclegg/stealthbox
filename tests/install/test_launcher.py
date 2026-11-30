@@ -19,7 +19,7 @@ NOT_READY = {"ok": False, "ready": False, "error": "Stealthbox is not ready", "n
 
 def ready_status(**changes) -> dict:
     status = {"ok": True, "ready": True, "model_key_set": True, "console_password_set": True, "share_url": None,
-              "console_url": "http://127.0.0.1:8423/console", "version": "2.0.0.dev0", "next": None}
+              "console_url": "http://127.0.0.1:8423/console", "version": "2.0.0", "next": None}
     status.update(changes)
     return status
 
