@@ -25,7 +25,7 @@ STATE = Path(os.environ["FAKE_STATE"])
 READY_STATUS = {
     "ok": True, "ready": True, "browser": {"ready": True, "browsers": 0, "waiting": 0, "memory": 0.0},
     "model_key_set": True, "console_password_set": True, "share_url": None,
-    "console_url": "http://127.0.0.1:8423/console", "version": "2.0.1", "next": None,
+    "console_url": "http://127.0.0.1:8423/console", "version": "2.0.2", "next": None,
 }
 
 DEFAULTS = {

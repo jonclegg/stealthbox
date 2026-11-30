@@ -452,15 +452,20 @@ port_listened_on() {
   fi
 }
 
-# An up stopped at this command's time limit can leave the container created and never started,
-# and the next up then fails on its name ("The container name ... is already in use"; 2026-11-30,
-# the first install of v2.0.0, where the image download took most of the time). A container that
-# never started holds nothing (the profile and data are in volumes and the data folder): remove it.
-remove_unstarted_container() {
-  [ "$(container_state)" = created ] || return 0
-  run_limited "$COMMAND_SECONDS" "$HOME_DIR/remove.log" docker rm -f "$CONTAINER" \
-    || fail "could not remove the box's container, left created by a start that ran out of time: $(tail -n 3 "$HOME_DIR/remove.log")" \
-      "Run stealthbox start again; if it fails again tell the owner and send them this error."
+# Copies of the box a stopped compose up left behind (before compose up ran as a job, 2026-11-30):
+# a container created and never started, which the next up refused on its name; and the box under a
+# temporary name (<id>_stealthbox2) from a recreate cut short, which compose then started under
+# that name while every command looked for stealthbox2. Neither holds anything (the profile and the
+# data are in volumes and the data folder): they go, and up makes the box again.
+remove_stray_containers() {
+  for name in $(docker ps -a --filter "label=com.docker.compose.project=$CONTAINER" --format '{{.Names}}' 2>/dev/null); do
+    if [ "$name" = "$CONTAINER" ] && [ "$(container_state)" != created ]; then
+      continue
+    fi
+    run_limited "$COMMAND_SECONDS" "$HOME_DIR/remove.log" docker rm -f "$name" \
+      || fail "could not remove $name, a copy of the box left by a start that was cut short: $(tail -n 3 "$HOME_DIR/remove.log")" \
+        "Run stealthbox start again; if it fails again tell the owner and send them this error."
+  done
 }
 
 # Docker says "port is already allocated" when another program holds the box's ports, but
@@ -573,19 +578,26 @@ start() {
   mkdir -p "$DATA_DIR"
   choose_image
   ensure_image
-  remove_unstarted_container
-  ensure_ports_free
-  progress "Starting the box (host kind: $kind)..."
-  [ "$(seconds_left)" -gt 0 ] || still_going "the image is ready and the box is not started yet" "Run stealthbox start again."
-  run_limited "$(seconds_left)" "$HOME_DIR/up.log" docker compose up -d
-  up_status=$?
-  if [ "$up_status" -eq 124 ]; then
-    still_going "docker compose up is still working" "Run stealthbox start again to check."
-  elif [ "$up_status" -ne 0 ]; then
-    check_log_for_owner_problems "$HOME_DIR/up.log"
-    fail "docker compose could not start the box: $(tail -n 5 "$HOME_DIR/up.log")" \
-      "Fix what the error says and run stealthbox start again; if it is unclear tell the owner and send them this error."
+  # compose up runs as a job that carries on past this command's time: stopped halfway (a long image
+  # download had used the time) it left a copy of the box behind (remove_stray_containers).
+  if [ "$(job_state up)" != running ]; then
+    remove_stray_containers
+    ensure_ports_free
+    progress "Starting the box (host kind: $kind)..."
+    job_start up docker compose up -d
   fi
+  job_wait up
+  case "$(job_state up)" in
+    running)
+      still_going "docker compose up is still working" "Run stealthbox start again to check." ;;
+    failed)
+      check_log_for_owner_problems "$JOBS_DIR/up.log"
+      log_tail=$(job_log_tail up)
+      rm -f "$JOBS_DIR/up.status" "$JOBS_DIR/up.pid"
+      fail "docker compose could not start the box: $log_tail" \
+        "Fix what the error says and run stealthbox start again; if it is unclear tell the owner and send them this error." ;;
+  esac
+  rm -f "$JOBS_DIR/up.status" "$JOBS_DIR/up.pid"
   if ! wait_until_ready; then
     still_going "the box is up and its browser is not ready yet" \
       "Run stealthbox start again to check; it returns as soon as the box is ready."
