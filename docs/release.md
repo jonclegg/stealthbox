@@ -4,6 +4,13 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
+## v2.1.1 (2026-12-02)
+
+**For users.**
+- The memory guard no longer closes browsers for page cache (2026-12-02): it read the kernel's page cache as memory in use, and the kernel lets that cache fill the container to its limit, so on a 6 GB laptop it closed a browser generating images on a chat site five times mid-generation with 265 MB of anon memory when measured. It now counts what the kernel cannot drop (anon, shared memory, unevictable and kernel memory, and swap) and leaves out the file cache, reclaimable slab and the swap cache. Swap still counts whole, so heavy swapping still trips it.
+
+**For operators.** Update to the release that carries it; drop any `memory.reclaim` loop run as a workaround. No cost.
+
 ## v2.1.0 (2026-11-30)
 
 **For users.**
