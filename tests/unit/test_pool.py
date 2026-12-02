@@ -390,11 +390,46 @@ def test_the_memory_guard_reads_the_cgroup_and_is_off_without_a_limit(tmp_path):
     assert cgroup_memory(tmp_path / "none") is None, "no cgroup (not Linux): nothing to guard"
     (tmp_path / "memory.max").write_text("max\n")
     assert cgroup_memory(tmp_path) is None, "a container with no limit"
-    (tmp_path / "memory.max").write_text("1000\n")
-    (tmp_path / "memory.current").write_text("900\n")
-    (tmp_path / "memory.swap.current").write_text("50\n")
-    (tmp_path / "memory.stat").write_text("anon 500\ninactive_file 250\nactive_file 100\n")
-    assert cgroup_memory(tmp_path)() == pytest.approx(0.7), "page cache nobody touched does not count; swap does"
+    assert memory_use(tmp_path, 8000, anon=2000, active_file=3000, inactive_file=2000) == 0.25, \
+        "page cache does not count"
+    assert memory_use(tmp_path, 8000, anon=2000, shmem=4000, active_file=1000) == 0.75, \
+        "Chrome's /dev/shm can be swapped, not dropped"
+    assert memory_use(tmp_path, 8000, anon=8000, swapcached=1000, swapped=5000) == 1.5, \
+        "swap counts, and pages both in swap and in memory count once"
+
+
+MB = 1024 * 1024
+GB = 1024 * MB
+
+
+def memory_use(tmp_path, limit, anon=0, shmem=0, active_file=0, inactive_file=0, kernel=0,
+               slab_reclaimable=0, swapcached=0, swapped=0):
+    """The guard's reading of a cgroup whose memory.current is the sum of its parts, as the
+    kernel counts it: shmem is file memory, off the file lists; reclaimable slab is kernel memory."""
+    (tmp_path / "memory.max").write_text(f"{limit}\n")
+    (tmp_path / "memory.current").write_text(f"{anon + shmem + active_file + inactive_file + kernel}\n")
+    (tmp_path / "memory.swap.current").write_text(f"{swapped}\n")
+    (tmp_path / "memory.stat").write_text(
+        f"anon {anon}\nfile {shmem + active_file + inactive_file}\nkernel {kernel}\nshmem {shmem}\n"
+        f"swapcached {swapcached}\ninactive_file {inactive_file}\nactive_file {active_file}\n"
+        f"slab_reclaimable {slab_reclaimable}\nslab_unreclaimable 0\n")
+    return cgroup_memory(tmp_path)()
+
+
+def test_a_laptop_on_dec_2_reads_well_under_the_close_one_mark(tmp_path):
+    """The guard closed a browser on a chat site five times at these numbers: 6 GB limit, 265 MB
+    anon, 1.6 GB of page cache, 860 MB of old swap. The old reading was 45% here, and
+    85-89% once the browser's cache filled the cgroup."""
+    laptop = dict(limit=6 * GB, anon=265 * MB, active_file=1600 * MB, kernel=100 * MB,
+                slab_reclaimable=50 * MB, swapped=860 * MB)
+    assert memory_use(tmp_path, **laptop) < 0.25
+    laptop["active_file"] = 6 * GB - 265 * MB - 100 * MB
+    assert memory_use(tmp_path, **laptop) < 0.25, "page cache filling the cgroup changes nothing"
+
+
+def test_anon_near_the_limit_still_reads_above_the_close_one_mark(tmp_path):
+    assert memory_use(tmp_path, 6 * GB, anon=5400 * MB, active_file=300 * MB, kernel=100 * MB,
+                      slab_reclaimable=50 * MB) > Config(data_dir=tmp_path).memory_close_one
 
 
 # Watching

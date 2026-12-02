@@ -101,8 +101,23 @@ def cgroup_memory(cgroup: Path = CGROUP) -> Callable[[], float] | None:
     """A reading of the fraction of the container's memory limit in use, or None when the
     container has no limit (or there is no cgroup, off Linux): then there is nothing to guard.
 
-    In use is what the kernel cannot simply drop (everything but page cache nobody touched
-    lately, inactive_file) and what it swapped out, so above 1 the container swaps."""
+    In use is what the kernel cannot drop, so above 1 the container swaps: memory.current
+    less the page cache on the file lists (active_file, inactive_file), reclaimable slab and
+    the swap cache (swapcached: pages also in swap, counted there), plus memory.swap.current.
+    That leaves anon memory, shared memory (Chrome's /dev/shm; it can only be swapped),
+    unevictable pages and the kernel's own. The kernel lets page cache fill the cgroup to its
+    limit and drops it the moment anything needs the room: on a 6 GB laptop on 2026-12-02,
+    1.5-1.7 GB of active_file read as use, and the guard closed a browser generating images
+    on a chat site five times; anon memory, when measured, was 265 MB. File pages a program has
+    mapped (Chrome's own binaries) count as droppable too: dropping them costs page faults,
+    not memory, and a box short of memory shows that as anon near the limit first.
+
+    Swap counts whole, stale or not: swapped pages are the container's processes' memory,
+    which they need back when they touch it, and anon plus swap stays the same while the
+    kernel moves pages between them, so heavy swapping cannot lower the reading. Swap that
+    sits idle (860 MB on that laptop) still holds the swap limit and goes only when its
+    process exits. memory.stat has swapcached on kernels 6.8 and 7.0, where
+    Stealthbox runs today; a kernel without it raises here."""
     limit_file = cgroup / "memory.max"
     if not limit_file.exists() or limit_file.read_text().strip() == "max":
         return None
@@ -111,8 +126,11 @@ def cgroup_memory(cgroup: Path = CGROUP) -> Callable[[], float] | None:
     def use() -> float:
         current = int((cgroup / "memory.current").read_text())
         swapped = int((cgroup / "memory.swap.current").read_text())
-        stat = dict(line.split() for line in (cgroup / "memory.stat").read_text().splitlines())
-        return (current - int(stat["inactive_file"]) + swapped) / limit
+        stat = {key: int(value) for key, value in
+                (line.split() for line in (cgroup / "memory.stat").read_text().splitlines())}
+        droppable = (stat["active_file"] + stat["inactive_file"] + stat["slab_reclaimable"]
+                     + stat["swapcached"])
+        return (current - droppable + swapped) / limit
     return use
 
 
