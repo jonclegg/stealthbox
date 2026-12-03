@@ -39,7 +39,7 @@ Each rule says why it exists and which test guards it. Tests are in `tests/api/`
 | A request with no `Origin` passes | A navigation, or not a browser at all | `test_a_get_with_a_foreign_origin_is_a_navigation_and_still_needs_its_cookie` |
 | Pages say `Referrer-Policy: same-origin`, not `no-referrer` | With no referrer a form posts `Origin: null`, which the rule above refuses | `test_the_pages_cannot_be_framed_or_cached`, `test_the_origin_rule` |
 | Nothing is cached; nothing is framed | The share goes through Cloudflare's CDN | `test_everything_is_marked_private_and_unframeable` |
-| A Host header proves nothing: no sign-in is waived for `localhost`, and no password means no way in | A forged `Host: localhost` must not open the console | `test_with_no_password_there_is_no_way_in_even_with_a_forged_localhost` |
+| A Host header alone proves little: the console opens without a password only while none is chosen, and then only for a loopback Host with no proxy's forwarding header, while not shared and with no STEALTHBOX_URL; once one is chosen, `localhost` signs in like anywhere else | The owner asked for the password to be optional (2026-12-03): the ports are published on 127.0.0.1 only, as 9222 already is with no password. A proxy that rewrites Host to 127.0.0.1 (nginx's default) must still not open it, which is why STEALTHBOX_URL and the forwarding headers close it | `test_with_no_password_the_console_opens_on_this_computer_without_one`, `test_with_no_password_nothing_from_elsewhere_gets_in`, `test_with_no_password_this_computer_needs_one_while_shared`, `test_with_no_password_this_computer_needs_one_behind_the_owners_address`, `test_once_a_password_is_set_this_computer_signs_in_too` |
 
 ## The console password, devices, and the lockout
 

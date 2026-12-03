@@ -238,7 +238,8 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 | `POST /v1/smoke`, `GET /v1/smoke/{id}` | token | visit sites and report: `state` and one result per site |
 | `GET /console`, `POST /console/sign-in`, `POST /console/sign-out` | none | the console or its sign-in page |
 | `GET /console/{path}` | none | the console's script, stylesheet, images and noVNC; never the app page or the templates |
-| `GET /v1/devices`, `POST /v1/devices/{id}/sign-out`, `POST /v1/devices/sign-out-all`, `POST /v1/password` | device | the devices; sign one out; sign every one out, the caller's too; change the password |
+| `GET /v1/devices`, `POST /v1/devices/{id}/sign-out`, `POST /v1/devices/sign-out-all`, `POST /v1/password` | device | the devices; sign one out; sign every one out, the caller's too; change the password, or choose the first one from the console on this computer |
+| `POST /v1/key` | device | `{"key": "..."}`: the model key, pasted into the console's Settings; OpenRouter checks it first (`400` with its words when it refuses) |
 | `GET /agents.md` | none | the document for bots |
 
 **Needs the owner (`412`).** When a request cannot work until the owner does something, the
@@ -287,6 +288,7 @@ GET /v1/devices      {"devices": [{"id": "...", "label": "iPhone · Safari", "ho
 POST /v1/devices/{id}/sign-out   {"signed_out": 1}
 POST /v1/devices/sign-out-all    {"signed_out": 3}
 POST /v1/password    {"saved": true}                           (every device is signed out; a device caller gets a new cookie in the answer)
+POST /v1/key         {"saved": true}
 POST /console/sign-in  form `password` (and `task`): 303 to `/console` or `/console#<task>` with the device cookie;
                        an HTML page with 401 (wrong), 429 (locked out)
 ```
@@ -298,6 +300,13 @@ Console sign-in keeps Stealthbox 1's rules: scrypt password, 5 wrong tries lock 
 out for 15 minutes, 30 across all visitors lock everyone, a device cookie lasts 30 days
 and is bound to the Host it was made for, a POST with a foreign Origin is refused. Setting
 a new password signs every device out.
+
+The password is optional. With none chosen, the console opens without one on this computer
+only, as the browsers' own port 9222 does: a request whose Host is a loopback name, with no
+proxy's forwarding header, while the console is not shared and STEALTHBOX_URL is unset (both
+ports are published on 127.0.0.1 only). It counts as a device, "this computer", that can
+choose the first password in Settings. Anywhere else the sign-in page says to run
+`stealthbox password`.
 
 ## The agent
 

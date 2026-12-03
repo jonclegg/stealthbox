@@ -34,6 +34,7 @@ from PIL import Image
 
 from stealthbox.api.app import create_app
 from stealthbox.api.context import CONTEXT
+from stealthbox.api.openrouter import KeyRejected
 from stealthbox.config import Config
 from stealthbox.data import Data, append_private_line, write_private
 from stealthbox.share import Share
@@ -55,7 +56,9 @@ class FakeSmoke:
 
 
 def accept_key(key: str, timeout_seconds: float) -> None:
-    """Stands in for asking OpenRouter: every key is good."""
+    """Stands in for asking OpenRouter: every key is good but `bad-key`."""
+    if key == "bad-key":
+        raise KeyRejected("OpenRouter does not recognise that key.")
 
 
 def jpeg(colour: tuple[int, int, int] = (230, 230, 228), size: tuple[int, int] = (1280, 800),

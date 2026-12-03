@@ -49,6 +49,7 @@ DOCUMENTED = {
     ("POST", "/v1/devices/sign-out-all", "device"),
     ("POST", "/v1/devices/{id}/sign-out", "device"),
     ("POST", "/v1/password", "device"),
+    ("POST", "/v1/key", "device"),
     ("GET", "/agents.md", "none"),
     # The console's own files (the application, its script and stylesheet).
     ("GET", "/console/{path:.+}", "none"),

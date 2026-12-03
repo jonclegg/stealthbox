@@ -85,9 +85,12 @@ def test_arguments_are_quoted_for_windows_and_never_given_to_cmd():
 def test_the_windows_lessons_are_kept():
     # Windows has no HOME for compose to read the data folder from.
     assert "STEALTHBOX_DATA_DIR" in LAUNCHER and "Windows has no HOME" in LAUNCHER
-    # Docker Desktop needs WSL first, then a restart.
+    # Docker Desktop needs WSL first, then a restart only when WSL does not work without one.
     assert INSTALLER.index("Install-Wsl") < INSTALLER.index("winget install")
-    assert "restart" in INSTALLER
+    installed = INSTALLER.index('Invoke-ElevatedWsl @("--install", "--no-distribution")')
+    assert installed < INSTALLER.index("if (Test-Wsl) { return }", installed) < INSTALLER.index(
+        "Windows needs a restart to finish it", installed)
+    assert "and Windows then needs a restart" not in INSTALLER
     assert "Tls12" in INSTALLER
     assert "Unblock-File" in INSTALLER
     assert 'DoNotExpandEnvironmentNames' in INSTALLER and "ExpandString" in INSTALLER and "SendMessageTimeout" in INSTALLER

@@ -84,6 +84,7 @@ ROUTES = (
     Route("POST", "/v1/devices/sign-out-all", BY_DEVICE, console.sign_out_all_devices),
     Route("POST", "/v1/devices/{id}/sign-out", BY_DEVICE, console.sign_out_device),
     Route("POST", "/v1/password", BY_DEVICE, console.change_password),
+    Route("POST", "/v1/key", BY_DEVICE, console.save_key),
     Route("GET", "/agents.md", NONE, status.agents_document),
 )
 
@@ -172,7 +173,7 @@ def create_app(config: Config, data: Data, store: TaskStore, pool: Pool, share: 
     context = Context(
         config=config, data=data, store=store, pool=pool, share=share, smoke=smoke,
         token=ApiToken(data), password=ConsolePassword(data, config, clock), devices=Devices(data, config, clock),
-        links=Links(config.link_seconds, clock), validate_key=validate_key,
+        links=Links(config.link_seconds, clock), validate_key=validate_key, clock=clock,
         waiters=ThreadPoolExecutor(max_workers=config.waiting_threads, thread_name_prefix="waiting"),
         opens=ThreadPoolExecutor(max_workers=config.opening_threads, thread_name_prefix="opening"))
     app = web.Application(middlewares=[headers, errors])

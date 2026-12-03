@@ -299,6 +299,8 @@ body.expanded .browser-head { order: 0; flex-basis: auto; padding-left: 0; borde
        background: var(--accent-wash); border: 1px solid var(--accent-line); }
 .form { display: grid; gap: 6px; margin-top: 8px; }
 .form label { margin-top: 8px; font-size: 15px; }
+.form-part { display: grid; gap: 6px; }
+.form-part[hidden] { display: none; }
 .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .share-address { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .share-address code { flex: 1; min-width: 0; font-size: 14.5px; padding: 8px 10px; }

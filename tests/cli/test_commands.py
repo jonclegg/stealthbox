@@ -22,7 +22,7 @@ def quick_polls(monkeypatch):
 def test_status_reads_the_apis_names_for_what_is_set_up(run, api):
     api.set_console_password(False)
     text = run("status").out
-    assert "Model key: set\n" in text and "Console password: not set (run: stealthbox password)\n" in text
+    assert "Model key: set\n" in text and "Console password: not set (optional: the console opens on this computer only; run: stealthbox password)\n" in text
     body = run("status", "--json").json
     assert (body["model_key_set"], body["console_password_set"]) == (True, False)
 
@@ -64,7 +64,7 @@ def test_status_without_a_console_password_still_exits_0_and_says_what_to_do(run
     result = run("status", "--json")
     assert result.code == 0
     assert "stealthbox password" in result.json["next"]
-    assert "cannot be opened without one, even on this computer" in result.json["next"]
+    assert "opens without one here, and only here" in result.json["next"]
 
 
 # tasks, stop, close ------------------------------------------------------------------------------------

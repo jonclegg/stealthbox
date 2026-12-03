@@ -210,7 +210,7 @@ function Install-Wsl {
                 "Ask the owner: Stealthbox would update WSL with wsl --update --web-download (Windows asks for administrator approval). If they agree run: $(Get-ConsentCommand)  Nothing has been installed or changed."
         }
         Stop-NeedsDocker "Docker Desktop needs WSL 2, and WSL is not installed" `
-            "Ask the owner: Stealthbox would install WSL with wsl --install --no-distribution (Windows asks for administrator approval) and Windows then needs a restart. If they agree run: $(Get-ConsentCommand)  Nothing has been installed or changed."
+            "Ask the owner: Stealthbox would install WSL with wsl --install --no-distribution (Windows asks for administrator approval). Windows may then need a restart; the installer says so only if it does. If they agree run: $(Get-ConsentCommand)  Nothing has been installed or changed."
     }
     if ($outdated) {
         Say "Updating WSL, which Docker Desktop runs on (the owner must approve the administrator prompt)..."
@@ -223,6 +223,10 @@ function Install-Wsl {
     }
     Say "Installing WSL 2, which Docker Desktop runs on (the owner must approve the administrator prompt)..."
     Invoke-ElevatedWsl @("--install", "--no-distribution")
+    # Often WSL works at once (it came from the Store, or Windows' own parts were already on):
+    # then there is nothing to restart for. Asking anyway told owners to restart a computer
+    # that did not need it (a Windows 11 PC, 2026-12-03).
+    if (Test-Wsl) { return }
     Stop-NeedsUser "WSL 2 is installed, and Windows needs a restart to finish it" `
         "Ask the owner to restart Windows, then run the installer again with STEALTHBOX_INSTALL_DOCKER=yes: $(Get-ConsentCommand)"
 }

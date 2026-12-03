@@ -490,7 +490,7 @@ async def test_an_encoded_slash_reaches_the_handler_as_a_slash(api, bearer, devi
 
 # The model key comes first
 
-NO_KEY = {"error": "the model key is not set (it is optional: ask the owner whether they want to add an OpenRouter key, billed to their account; if not, hand the step to them in the console)", "next": "stealthbox key"}
+NO_KEY = {"error": "the model key is not set. Recommend the owner add an OpenRouter key (from https://openrouter.ai/keys, billed to their account): with it Stealthbox's agent gets you past bot checks like this one. They paste it in the console's Settings (Model key), or on the link `stealthbox key` prints. If they would rather not, hand the step to them in the console", "next": "stealthbox key"}
 
 
 async def test_a_new_task_without_a_model_key_is_412_and_writes_nothing(api, bearer, data, pool):

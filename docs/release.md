@@ -4,6 +4,16 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
+## Unreleased
+
+**For users.**
+- The install explains Stealthbox first (PR #PR): before anything is installed, the agent tells the owner what it is (a real Chrome that sites which block bots treat like a person's), that it runs in Docker on their computer, that the first download is about 2 GB, and that they can watch it in the console.
+- The console password is optional: the agent asks whether the owner wants one. Without one the console opens on this computer only (a loopback address, no proxy, not shared, no `STEALTHBOX_URL`), as port 9222 already does; `stealthbox share` still asks for one first. Settings now has a **Set…** button to choose the first password from the console itself.
+- The OpenRouter key is no longer asked for during the install. When a bot check stops an agent and there is no key, `stealthbox chat`'s answer tells it to recommend the key to the owner, who pastes it in the console's new **Settings → Model key** (OpenRouter checks it before it is saved). `stealthbox key` still gives a one-time link.
+- Windows: after installing WSL the installer no longer asks for a restart when WSL already works without one (an owner was told to restart a Windows 11 PC that did not need it). The consent question says a restart "may" be needed.
+
+**For operators.** Nothing to do; an install keeps its password if it has one. Stealthbox Cloud boxes set `STEALTHBOX_URL`, so their console still needs sign-in; the Cloud portal does not block the new `POST /v1/key` route (a user could replace their box's key from the browser). No cost.
+
 ## v2.1.1 (2026-12-02)
 
 **For users.**

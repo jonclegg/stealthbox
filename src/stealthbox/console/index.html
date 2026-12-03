@@ -75,9 +75,26 @@
       <button class="close" type="button" id="settings-close" aria-label="Close">×</button>
     </div>
 
-    <p class="alert" id="key-alert" hidden>No model key is set. It is optional: only Stealthbox's agent, which gets a
-      bot unstuck, needs one. Run <code>stealthbox key</code> on the computer running Stealthbox for a link to set it.</p>
     <div id="settings-error"></div>
+
+    <section class="group" aria-labelledby="key-title">
+      <div class="group-row">
+        <div class="words"><h3 id="key-title">Model key</h3>
+          <p class="detail" id="key-note" role="status"></p></div>
+        <button class="button small" type="button" id="key-open" aria-expanded="false" aria-controls="key-form">Add…</button>
+      </div>
+      <form class="form" id="key-form" hidden>
+        <label for="model-key">OpenRouter key</label>
+        <p class="hint" id="model-key-hint">Get one at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>.
+          Its use is billed to your OpenRouter account.</p>
+        <input id="model-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="model-key-hint" required>
+        <p class="error" id="key-error" role="alert"></p>
+        <div class="form-actions">
+          <button class="button small" type="button" id="key-cancel">Cancel</button>
+          <button class="button small primary" type="submit" id="save-key">Save key</button>
+        </div>
+      </form>
+    </section>
 
     <section class="group" aria-labelledby="password-title">
       <div class="group-row">
@@ -87,8 +104,10 @@
       </div>
       <form class="form" id="password-form" hidden>
         <input type="text" name="username" value="stealthbox" autocomplete="username" hidden>
-        <label for="current-password">Current password</label>
-        <input id="current-password" type="password" autocomplete="current-password" required>
+        <div class="form-part" id="current-password-part">
+          <label for="current-password">Current password</label>
+          <input id="current-password" type="password" autocomplete="current-password">
+        </div>
         <label for="new-password">New password</label>
         <p class="hint" id="new-password-hint">At least 8 characters. Your password manager can save it.</p>
         <div class="field">
@@ -106,7 +125,7 @@
           <span class="tick" id="again-password-tick" aria-hidden="true">✓</span>
         </div>
         <p class="hint bad" id="again-password-error" aria-live="polite"></p>
-        <p class="hint">Changing it signs out every other device.</p>
+        <p class="hint" id="password-effect">Changing it signs out every other device.</p>
         <p class="error" id="password-error" role="alert"></p>
         <div class="form-actions">
           <button class="button small" type="button" id="password-cancel">Cancel</button>
@@ -115,7 +134,7 @@
       </form>
     </section>
 
-    <section class="group" aria-labelledby="devices-title">
+    <section class="group" id="devices-group" aria-labelledby="devices-title">
       <h3 id="devices-title">Signed-in devices</h3>
       <ul class="items" id="devices"></ul>
       <p class="done-note" id="devices-note" role="status"></p>

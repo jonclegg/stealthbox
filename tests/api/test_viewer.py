@@ -94,7 +94,7 @@ async def test_the_screen_closing_closes_the_socket(api, bearer, device, pool, s
     server.close()
 
 
-async def test_without_a_signed_in_device_there_is_no_socket(api, bearer, pool, echo_server):
+async def test_without_a_signed_in_device_there_is_no_socket(api, bearer, pool, echo_server, password_set):
     pool.screen_socket = echo_server.path
     browser = pool.add_browser()
     with pytest.raises(aiohttp.WSServerHandshakeError) as refused:

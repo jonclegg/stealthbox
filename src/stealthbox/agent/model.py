@@ -22,7 +22,8 @@ TEMPERATURE = 0.1
 ASK_AGAIN = "That was not the JSON object. Reply with ONLY the JSON object, as the format above says."
 REJECTED_CHARACTERS = 2000
 DETAIL_CHARACTERS = 500
-NO_KEY = "No model key is set: run `stealthbox key` and paste an OpenRouter key into the page it opens."
+NO_KEY = ("No model key is set: paste an OpenRouter key in the console's Settings (Model key), or run "
+          "`stealthbox key` and paste it into the page it opens.")
 NO_CREDITS = ("Stealthbox's OpenRouter account is out of credits. Add credits at "
               "https://openrouter.ai/settings/credits, then send the message again.")
 KEY_REFUSED = ("OpenRouter refused Stealthbox's key (it is wrong or was revoked). Run `stealthbox key` "

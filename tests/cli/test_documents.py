@@ -393,7 +393,7 @@ def test_what_unshare_answers_is_what_the_architecture_says_at_each_layer(run, a
 
 def test_the_hand_off_lines_name_the_password_first():
     text = read("AGENTS.md")
-    assert "The console cannot be opened without one, even on this computer" in text
+    assert "the console opens only on this computer: if the owner is elsewhere, run `stealthbox password` first" in text
     assert "needed only to reach the console" not in text
     assert "When the owner names another address" in text and "`install.sh`" in text
 
