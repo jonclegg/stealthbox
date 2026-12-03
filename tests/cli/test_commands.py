@@ -63,8 +63,9 @@ def test_status_without_a_console_password_still_exits_0_and_says_what_to_do(run
     api.set_console_password(False)
     result = run("status", "--json")
     assert result.code == 0
-    assert "stealthbox password" in result.json["next"]
-    assert "opens without one here, and only here" in result.json["next"]
+    # Optional: said in the text, never a step in `next` that an agent would keep raising.
+    assert result.json["next"] is None
+    assert "optional: the console opens on this computer only" in run("status").out
 
 
 # tasks, stop, close ------------------------------------------------------------------------------------

@@ -165,11 +165,6 @@ NO_MODEL_KEY = ("There is no model key, which is fine: open and drive browsers a
                 "(Stealthbox's agent getting you past a bot check or a control you cannot work) needs one; when a "
                 "site stops you, recommend the owner add an OpenRouter key: they paste it in the console's Settings "
                 "(Model key), or on the link `stealthbox key` prints.")
-# The console password is optional too: with none, the console opens on this computer only.
-NO_CONSOLE_PASSWORD = ("There is no console password, which is fine while the owner opens the console on this "
-                       "computer: it opens without one here, and only here. If the owner wants one (other people use "
-                       "this computer) or will open the console from elsewhere, run `stealthbox password` for a link "
-                       "to choose it; `stealthbox share` asks for one first.")
 
 
 def status(context: Context, arguments: argparse.Namespace) -> Result:
@@ -181,8 +176,6 @@ def status(context: Context, arguments: argparse.Namespace) -> Result:
                       render.render_status(current, next_step))
     model_key_set = current["model_key_set"]
     steps = []
-    if not current["console_password_set"]:
-        steps.append(NO_CONSOLE_PASSWORD)
     if not model_key_set:
         steps.append(NO_MODEL_KEY)
     next_step = " ".join(steps) or None

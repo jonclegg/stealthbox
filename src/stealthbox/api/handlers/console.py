@@ -7,7 +7,6 @@ import asyncio
 from aiohttp import web
 
 from stealthbox.api.auth import COOKIE_NAME, SignInRefused, password_refusal, visitor_of
-from stealthbox.api.context import THIS_COMPUTER
 from stealthbox.api.http import CALLER_KEY, DEVICE, ApiError, context_of, file_inside, read_object, reply, text_field
 from stealthbox.api.openrouter import KeyRejected
 from stealthbox.api.pages import CONSOLE, problem, render
@@ -95,7 +94,7 @@ async def change_password(request: web.Request) -> web.Response:
     body = await read_object(request)
     caller = request[CALLER_KEY]
     if not context.password.is_set():
-        if caller.kind != DEVICE or caller.device["id"] != THIS_COMPUTER:
+        if caller.kind != DEVICE or not context.open_without_password(request):
             raise ApiError(409, "there is no console password to change", "stealthbox password")
     else:
         # The current password is checked like a sign-in, so it counts toward the lockout.

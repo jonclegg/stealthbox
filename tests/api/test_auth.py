@@ -128,6 +128,13 @@ async def test_with_no_password_nothing_from_elsewhere_gets_in(api, headers):
     assert (await api.get("/v1/tasks", headers=headers)).status == 401
 
 
+async def test_with_no_password_a_wrong_token_from_this_computer_is_still_refused_as_a_token(api):
+    wrong = {"Host": "127.0.0.1:8423", "Authorization": "Bearer stale-token"}
+    for method, path in (("GET", "/v1/status"), ("POST", "/v1/browsers")):
+        response = await api.request(method, path, headers=wrong)
+        assert (response.status, (await response.json())["error"]) == (401, "missing or wrong API token")
+
+
 async def test_with_no_password_this_computer_needs_one_while_shared(api, bearer):
     assert (await api.post("/v1/share", headers=bearer)).status == 200
     assert (await api.get("/v1/tasks", headers={"Host": "127.0.0.1:8423"})).status == 401

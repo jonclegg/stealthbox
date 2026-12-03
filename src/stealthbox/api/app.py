@@ -103,8 +103,13 @@ def authorise(request: web.Request, context: Context, who: str) -> Caller:
         if link.kind == KEY and not context.may_open_key_page(request.headers.get("Host")):
             raise ApiError(403, "the key page opens only on this computer, or through the link's own address", None)
         return Caller(LINK, link=link)
-    if context.token.accepts(request.headers.get("Authorization")):
+    authorization = request.headers.get("Authorization")
+    if context.token.accepts(authorization):
         return Caller(TOKEN)
+    # A token that was sent and is wrong is refused as such, even where a device would pass:
+    # a client with a stale token must hear that, not be let in or told it is the console.
+    if authorization is not None:
+        raise ApiError(401, "missing or wrong API token", None)
     device = context.device_of(request)
     if who == BY_DEVICE:
         if device is None:
