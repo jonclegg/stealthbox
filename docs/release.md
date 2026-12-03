@@ -7,7 +7,7 @@ Newest first. Each entry says what changed for its users and what an operator mu
 ## Unreleased
 
 **For users.**
-- The install explains Stealthbox first (PR #PR): before anything is installed, the agent tells the owner what it is (a real Chrome that sites which block bots treat like a person's), that it runs in Docker on their computer, that the first download is about 2 GB, and that they can watch it in the console.
+- The install explains Stealthbox first (PR #12): before anything is installed, the agent tells the owner what it is (a real Chrome that sites which block bots treat like a person's), that it runs in Docker on their computer, that the first download is about 2 GB, and that they can watch it in the console.
 - The console password is optional: the agent asks whether the owner wants one. Without one the console opens on this computer only (a loopback address, no proxy, not shared, no `STEALTHBOX_URL`), as port 9222 already does; `stealthbox share` still asks for one first. Settings now has a **Set…** button to choose the first password from the console itself.
 - The OpenRouter key is no longer asked for during the install. When a bot check stops an agent and there is no key, `stealthbox chat`'s answer tells it to recommend the key to the owner, who pastes it in the console's new **Settings → Model key** (OpenRouter checks it before it is saved). `stealthbox key` still gives a one-time link.
 - Windows: after installing WSL the installer no longer asks for a restart when WSL already works without one (an owner was told to restart a Windows 11 PC that did not need it). The consent question says a restart "may" be needed.
@@ -43,7 +43,7 @@ Newest first. Each entry says what changed for its users and what an operator mu
 ## v2.0.1 (2026-11-30)
 
 **For users.**
-- The first install no longer stalls (PR #PR): when the image download took most of the installer's time, `docker compose up` was stopped after it created the box's container, and every later `stealthbox start` then failed with "the container name is already in use". A container left created and never started is now removed before the box starts (macOS, Linux and Windows). Found on the first real install of v2.0.0 on a fresh Debian machine. Nothing to do: `stealthbox update`, or the installer, picks it up. No cost.
+- The first install no longer stalls (PR #12): when the image download took most of the installer's time, `docker compose up` was stopped after it created the box's container, and every later `stealthbox start` then failed with "the container name is already in use". A container left created and never started is now removed before the box starts (macOS, Linux and Windows). Found on the first real install of v2.0.0 on a fresh Debian machine. Nothing to do: `stealthbox update`, or the installer, picks it up. No cost.
 
 ## v2.0.0 (2026-11-30)
 
