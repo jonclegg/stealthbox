@@ -88,7 +88,7 @@ def test_the_windows_lessons_are_kept():
     # Docker Desktop needs WSL first, then a restart only when WSL does not work without one.
     assert INSTALLER.index("Install-Wsl") < INSTALLER.index("winget install")
     installed = INSTALLER.index('Invoke-ElevatedWsl @("--install", "--no-distribution")')
-    assert installed < INSTALLER.index("if (Test-Wsl) { return }", installed) < INSTALLER.index(
+    assert installed < INSTALLER.index("if ((Test-Wsl) -and -not (Test-RestartPending)) { return }", installed) < INSTALLER.index(
         "Windows needs a restart to finish it", installed)
     assert "and Windows then needs a restart" not in INSTALLER
     assert "Tls12" in INSTALLER

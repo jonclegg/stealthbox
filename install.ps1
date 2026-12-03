@@ -180,6 +180,12 @@ function Get-WslStatus {
 
 function Test-Wsl { return ((Get-WslStatus).Code -eq 0) }
 
+# Windows marks a feature install (Virtual Machine Platform, which WSL 2 needs) that waits for
+# a restart here; wsl --status can answer before that restart all the same.
+function Test-RestartPending {
+    return (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending")
+}
+
 # Docker Desktop runs its engine in WSL 2. Without WSL it installs but never starts
 # ("Docker Desktop is unable to start"), so WSL comes first, then a restart. A WSL that is
 # there but out of date (Windows Server 2022's own: "The WSL 2 kernel file is not found ...
@@ -226,7 +232,7 @@ function Install-Wsl {
     # Often WSL works at once (it came from the Store, or Windows' own parts were already on):
     # then there is nothing to restart for. Asking anyway told owners to restart a computer
     # that did not need it (a Windows 11 PC, 2026-12-03).
-    if (Test-Wsl) { return }
+    if ((Test-Wsl) -and -not (Test-RestartPending)) { return }
     Stop-NeedsUser "WSL 2 is installed, and Windows needs a restart to finish it" `
         "Ask the owner to restart Windows, then run the installer again with STEALTHBOX_INSTALL_DOCKER=yes: $(Get-ConsentCommand)"
 }

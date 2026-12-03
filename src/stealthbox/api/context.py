@@ -26,7 +26,8 @@ from stealthbox.tasks.store import TaskStore
 WINDOWS_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 # Headers a proxy or tunnel adds: a request that carries one came from somewhere else, even
 # when the proxy rewrote Host to this computer's.
-FORWARDING_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-Ip", "Cf-Connecting-Ip")
+FORWARDING_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Server",
+                      "X-Real-Ip", "X-Client-Ip", "True-Client-Ip", "Cf-Connecting-Ip", "Via")
 # The console on this computer while the owner has chosen no password.
 THIS_COMPUTER = "this-computer"
 

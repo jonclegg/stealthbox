@@ -139,6 +139,9 @@ export class Settings {
     byId('password-effect').textContent = set ? 'Changing it signs out every other device.'
                                               : 'Once it is set, every device signs in with it, this one included.';
     byId('devices-group').hidden = !set;
+    this.decidePassword();
+    const form = byId('password-form');
+    if (!form.hidden && !set && document.activeElement === byId('current-password')) byId('new-password').focus();
     const note = byId('password-note');
     if (note.textContent === (wasSet ? PASSWORD_IS_FOR : NO_PASSWORD)) note.textContent = set ? PASSWORD_IS_FOR : NO_PASSWORD;
   }
@@ -161,6 +164,7 @@ export class Settings {
     };
     let valid = false;
     const decide = () => { button.disabled = !valid || (this.passwordSet && !current.value); };
+    this.decidePassword = decide;
     const recheck = wireNewPassword(fields, (pairValid) => { valid = pairValid; decide(); });
     this.resetPassword = () => {
       form.reset();
