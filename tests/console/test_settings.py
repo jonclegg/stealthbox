@@ -1,6 +1,7 @@
 """Settings, a dialog over the console: opening and closing it, the signed-in devices, signing
-one out or all of them, the address for a phone, the model key said only when it is missing,
-and a new password (behind its Change button) signing the other devices out."""
+one out or all of them, the address for a phone, the model key (said whether it is set, and
+pasted in behind its Add button), a new password (behind its Change button) signing the other
+devices out, and, with no password, the console on this computer choosing its first one."""
 
 from __future__ import annotations
 
@@ -122,11 +123,11 @@ def test_sign_out_everywhere_asks_then_signs_this_device_out_too(console, server
     assert server.context.devices.listing(None) == []
 
 
-def test_settings_says_what_is_missing_and_gives_the_share_address(console, server):
+def test_settings_says_whether_the_key_is_set_and_gives_the_share_address(console, server):
     console.sign_in()
     page = open_settings(console)
-    # What is set up is not listed; only what is missing is said.
-    expect(page.locator("#key-alert")).to_be_hidden()
+    expect(page.locator("#key-note")).to_have_text(re.compile(r"^Set\."))
+    expect(page.get_by_role("button", name="Replace…")).to_be_visible()
     expect(page.get_by_role("dialog")).not_to_contain_text("Browser")
     # Opened on this computer, with no share, there is no address another device can open.
     expect(page.locator("#share-local")).to_be_visible()
@@ -135,7 +136,7 @@ def test_settings_says_what_is_missing_and_gives_the_share_address(console, serv
     server.data.model_key.unlink()
     page.keyboard.press("Escape")
     open_settings(console)
-    expect(page.locator("#key-alert")).to_contain_text("No model key is set. It is optional")
+    expect(page.locator("#key-note")).to_contain_text("Not set. Optional: add an OpenRouter key")
     expect(page.locator("#share-local")).to_be_hidden()
     expect(page.locator("#share-address")).to_have_text(f"{address}/console")
     console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
@@ -204,3 +205,48 @@ def test_changing_the_password_signs_the_other_devices_out(devices, server):
     page.goto("/console")
     expect(page.locator("#browser-title")).to_have_text("shop.example")
     expect(mine.preview(browser)).to_be_visible()
+
+
+def test_the_model_key_is_pasted_in_settings_and_checked_first(console, server):
+    server.data.model_key.unlink()
+    console.allow(400)
+    console.sign_in()
+    page = open_settings(console)
+    expect(page.locator("#key-form")).to_be_hidden()
+    console.tap(page.get_by_role("button", name="Add…"))
+    field = page.get_by_label("OpenRouter key")
+    expect(field).to_be_focused()
+    expect(page.locator("#key-form")).to_contain_text("openrouter.ai/keys")
+    field.fill("bad-key")
+    console.tap(page.get_by_role("button", name="Save key"))
+    expect(page.locator("#key-error")).to_contain_text("OpenRouter does not recognise that key")
+    assert not server.data.model_key.exists()
+    field.fill("sk-or-v1-from-settings")
+    console.tap(page.get_by_role("button", name="Save key"))
+    expect(page.locator("#key-note")).to_have_text("Saved. OpenRouter accepted the key.")
+    expect(page.locator("#key-form")).to_be_hidden()
+    assert server.data.model_key.read_text() == "sk-or-v1-from-settings\n"
+    console.assert_fits()
+
+
+def test_with_no_password_this_computer_opens_the_console_and_can_choose_one(console, server):
+    server.context.data.console_password.unlink()
+    page = console.page
+    page.goto("/console")
+    console.wait_until_loaded()
+    page = open_settings(console)
+    expect(page.locator("#password-note")).to_contain_text("The console opens without one on this computer only")
+    expect(page.locator("#devices-group")).to_be_hidden()
+    console.tap(page.get_by_role("button", name="Set…"))
+    expect(page.locator("#current-password-part")).to_be_hidden()
+    page.locator("#new-password").fill(NEW_PASSWORD)
+    page.locator("#again-password").fill(NEW_PASSWORD)
+    console.tap(page.get_by_role("button", name="Set password"))
+    expect(page.locator("#password-note")).to_have_text("Password set. This browser is signed in with it.")
+    expect(page.get_by_role("button", name="Change…")).to_be_visible()
+    expect(page.locator("#devices-group")).to_be_visible()
+    assert server.context.password.is_set()
+    # Signed in with it: the console still answers after the dialog closes.
+    page.keyboard.press("Escape")
+    page.reload()
+    console.wait_until_loaded()

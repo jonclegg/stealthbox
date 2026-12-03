@@ -1,4 +1,4 @@
-"""The console: its page, its static files, signing in and out, devices, the password."""
+"""The console: its page, its static files, signing in and out, devices, the password, the model key."""
 
 from __future__ import annotations
 
@@ -8,13 +8,15 @@ from aiohttp import web
 
 from stealthbox.api.auth import COOKIE_NAME, SignInRefused, password_refusal, visitor_of
 from stealthbox.api.http import CALLER_KEY, DEVICE, ApiError, context_of, file_inside, read_object, reply, text_field
+from stealthbox.api.openrouter import KeyRejected
 from stealthbox.api.pages import CONSOLE, problem, render
+from stealthbox.data import write_private
 from stealthbox.tasks.log import TASK_ID
 
 # Only a signed-in device gets the app; the files that make the sign-in page are for anyone.
 WITHHELD = ("index.html", "sign-in.html")
-NO_PASSWORD = ("No console password yet. On the computer running Stealthbox, run `stealthbox password`: "
-               "it gives a one-time page to choose one.")
+NO_PASSWORD = ("No console password yet, so the console opens only on the computer running Stealthbox. To open it "
+               "here, run `stealthbox password` on that computer: it gives a one-time page to choose one.")
 
 
 def html_response(text: str, status: int = 200) -> web.Response:
@@ -48,6 +50,8 @@ async def sign_in(request: web.Request) -> web.Response:
     form = await request.post()
     task = form_text(form, "task")
     task = task if TASK_ID.match(task) else ""
+    if context.open_without_password(request):
+        return web.Response(status=303, headers={"Location": f"/console#{task}" if task else "/console"})
     if not context.password.is_set():
         return sign_in_page(NO_PASSWORD)
     try:
@@ -85,18 +89,35 @@ async def sign_out_all_devices(request: web.Request) -> web.Response:
 
 
 async def change_password(request: web.Request) -> web.Response:
+    """Change the password, or choose the first one from the console on this computer."""
     context = context_of(request)
     body = await read_object(request)
+    caller = request[CALLER_KEY]
     if not context.password.is_set():
-        raise ApiError(409, "there is no console password to change", "stealthbox password")
-    # The current password is checked like a sign-in, so it counts toward the lockout.
-    await asyncio.to_thread(context.password.check, text_field(body, "current"), visitor_of(request))
+        if caller.kind != DEVICE or not context.open_without_password(request):
+            raise ApiError(409, "there is no console password to change", "stealthbox password")
+    else:
+        # The current password is checked like a sign-in, so it counts toward the lockout.
+        await asyncio.to_thread(context.password.check, text_field(body, "current"), visitor_of(request))
     refusal = password_refusal(text_field(body, "password"), text_field(body, "again"), context.config)
     if refusal is not None:
         raise ApiError(400, refusal, None)
     # The scrypt hash takes a good part of a second: off the event loop.
     await asyncio.to_thread(context.set_password, body["password"])
     response = reply({"saved": True})
-    if request[CALLER_KEY].kind == DEVICE:
+    if caller.kind == DEVICE:
         await asyncio.to_thread(context.sign_in_device, request, response)
     return response
+
+
+async def save_key(request: web.Request) -> web.Response:
+    """The model key, pasted into the console's Settings. OpenRouter is asked first, so a key
+    that would fail every task is never saved."""
+    context = context_of(request)
+    key = text_field(await read_object(request), "key").strip()
+    try:
+        await asyncio.to_thread(context.validate_key, key, context.config.key_check_seconds)
+    except KeyRejected as rejected:
+        raise ApiError(400, str(rejected), None) from rejected
+    await asyncio.to_thread(write_private, context.data.model_key, (key + "\n").encode())
+    return reply({"saved": True})

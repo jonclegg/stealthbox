@@ -1,7 +1,7 @@
-// Settings: a dialog over the console. The console password behind a Change button, the
-// signed-in devices, the address to open the console from a phone, and the version. What
-// is set up is said only when something is missing (the model key). Read each time the
-// dialog opens; nothing here polls.
+// Settings: a dialog over the console. The model key and the console password, each behind
+// a button that opens its form, the signed-in devices, the address to open the console from
+// a phone, and the version. Both the key and the password are optional: with no password the
+// console opens on this computer only. Read each time the dialog opens; nothing here polls.
 
 import { act, confirmFirst } from './action.js';
 import { request, showError, signedOut } from './api.js';
@@ -9,6 +9,9 @@ import { announce, byId, element, fullTime, isLoopback } from './dom.js';
 import { wireNewPassword } from './strength.js';
 
 const PASSWORD_IS_FOR = 'Signs you in to this console.';
+const NO_PASSWORD = 'None. The console opens without one on this computer only. Set one if other people use this computer.';
+const KEY_SET = 'Set. Stealthbox\'s agent can get a bot past bot checks.';
+const NO_KEY = 'Not set. Optional: add an OpenRouter key so Stealthbox\'s agent can get a bot past bot checks (a captcha, a press-and-hold).';
 
 export class Settings {
   constructor() {
@@ -26,12 +29,16 @@ export class Settings {
     // Closed, it keeps nothing half done: no open form, no question waiting for a yes.
     this.dialog.addEventListener('close', () => {
       this.showPasswordForm(false);
+      this.showKeyForm(false);
       this.shutSignOutAll();
       for (const slot of ['sign-out-all-error', 'copy-error']) byId(slot).replaceChildren();
     });
     this.loads = { devices: 0, status: 0 };
     this.passwordNote = null;
+    // Until the status says otherwise, there is a password to change.
+    this.passwordSet = true;
     this.wirePassword();
+    this.wireKey();
     this.shutSignOutAll = confirmFirst(byId('sign-out-all'), byId('sign-out-all-confirm'), byId('sign-out-all-yes'), byId('sign-out-all-no'),
       async () => {
         const answer = await act(byId('sign-out-all-yes'), byId('sign-out-all-error'), 'Signing out…',
@@ -47,7 +54,7 @@ export class Settings {
     if (this.dialog.open) return;
     for (const note of ['devices-note', 'copy-note']) byId(note).textContent = '';
     // A change that finished after the dialog was closed is said now.
-    byId('password-note').textContent = this.passwordNote ?? PASSWORD_IS_FOR;
+    byId('password-note').textContent = this.passwordNote ?? (this.passwordSet ? PASSWORD_IS_FOR : NO_PASSWORD);
     this.passwordNote = null;
     this.dialog.showModal();
     this.loadDevices();
@@ -67,7 +74,7 @@ export class Settings {
     }
   }
 
-  // The share's address, the version, and the model key only when it is missing.
+  // The share's address, the version, and whether the key and the password are set.
   async loadStatus() {
     const slot = byId('settings-error');
     slot.replaceChildren();
@@ -75,7 +82,8 @@ export class Settings {
     try {
       const status = await request('GET', '/v1/status');
       if (asking !== this.loads.status) return;
-      byId('key-alert').hidden = status.model_key_set;
+      this.showKey(status.model_key_set);
+      this.showPasswordSet(status.console_password_set);
       byId('version').textContent = `Stealthbox ${status.version}`;
       this.showShare(status.share_url);
     } catch (error) {
@@ -121,12 +129,29 @@ export class Settings {
     return row;
   }
 
+  // With no password there is no current one to give, and nobody signed in to list.
+  showPasswordSet(set) {
+    const wasSet = this.passwordSet;
+    this.passwordSet = set;
+    byId('password-open').textContent = set ? 'Change…' : 'Set…';
+    byId('current-password-part').hidden = !set;
+    byId('change-password').textContent = set ? 'Change password' : 'Set password';
+    byId('password-effect').textContent = set ? 'Changing it signs out every other device.'
+                                              : 'Once it is set, every device signs in with it, this one included.';
+    byId('devices-group').hidden = !set;
+    this.decidePassword();
+    const form = byId('password-form');
+    if (!form.hidden && !set && document.activeElement === byId('current-password')) byId('new-password').focus();
+    const note = byId('password-note');
+    if (note.textContent === (wasSet ? PASSWORD_IS_FOR : NO_PASSWORD)) note.textContent = set ? PASSWORD_IS_FOR : NO_PASSWORD;
+  }
+
   showPasswordForm(shown) {
     const form = byId('password-form'), opener = byId('password-open');
     form.hidden = !shown;
     opener.hidden = shown;
     opener.setAttribute('aria-expanded', String(shown));
-    if (shown) byId('current-password').focus();
+    if (shown) byId(this.passwordSet ? 'current-password' : 'new-password').focus();
     else this.resetPassword();
   }
 
@@ -138,7 +163,8 @@ export class Settings {
       error: byId('again-password-error'), show: byId('show-passwords'),
     };
     let valid = false;
-    const decide = () => { button.disabled = !valid || !current.value; };
+    const decide = () => { button.disabled = !valid || (this.passwordSet && !current.value); };
+    this.decidePassword = decide;
     const recheck = wireNewPassword(fields, (pairValid) => { valid = pairValid; decide(); });
     this.resetPassword = () => {
       form.reset();
@@ -155,11 +181,16 @@ export class Settings {
     });
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const body = { current: current.value, password: fields.password.value, again: fields.again.value };
-      const answer = await act(button, byId('password-error'), 'Changing…', () => request('POST', '/v1/password', { body }));
+      const first = !this.passwordSet;
+      const body = { password: fields.password.value, again: fields.again.value };
+      if (!first) body.current = current.value;
+      const answer = await act(button, byId('password-error'), first ? 'Setting…' : 'Changing…',
+                               () => request('POST', '/v1/password', { body }));
       decide();
       if (answer === undefined) return;
-      const changed = 'Password changed. Every other device is signed out.';
+      if (first) this.showPasswordSet(true);
+      const changed = first ? 'Password set. This browser is signed in with it.'
+                            : 'Password changed. Every other device is signed out.';
       announce(changed);
       if (!this.dialog.open) {
         this.passwordNote = changed;
@@ -169,6 +200,49 @@ export class Settings {
       byId('password-note').textContent = changed;
       byId('password-open').focus();
       this.loadDevices();
+    });
+  }
+
+  showKey(set) {
+    byId('key-note').textContent = set ? KEY_SET : NO_KEY;
+    byId('key-open').textContent = set ? 'Replace…' : 'Add…';
+  }
+
+  showKeyForm(shown) {
+    const form = byId('key-form'), opener = byId('key-open');
+    form.hidden = !shown;
+    opener.hidden = shown;
+    opener.setAttribute('aria-expanded', String(shown));
+    if (shown) {
+      byId('model-key').focus();
+      return;
+    }
+    form.reset();
+    byId('key-error').replaceChildren();
+  }
+
+  // OpenRouter checks the key before it is saved, so a wrong one is said here, not in a task.
+  wireKey() {
+    const form = byId('key-form'), button = byId('save-key'), field = byId('model-key');
+    const decide = () => { button.disabled = !field.value.trim(); };
+    decide();
+    field.addEventListener('input', decide);
+    byId('key-open').addEventListener('click', () => this.showKeyForm(true));
+    byId('key-cancel').addEventListener('click', () => {
+      this.showKeyForm(false);
+      byId('key-open').focus();
+    });
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const answer = await act(button, byId('key-error'), 'Checking with OpenRouter…',
+                               () => request('POST', '/v1/key', { body: { key: field.value.trim() } }));
+      decide();
+      if (answer === undefined) return;
+      this.showKeyForm(false);
+      this.showKey(true);
+      byId('key-note').textContent = 'Saved. OpenRouter accepted the key.';
+      announce(byId('key-note').textContent);
+      byId('key-open').focus();
     });
   }
 

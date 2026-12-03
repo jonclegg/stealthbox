@@ -71,7 +71,7 @@ def test_an_empty_token_file_stops_the_start(data):
         ApiToken(data)
 
 
-async def test_the_token_is_compared_exactly(api, bearer):
+async def test_the_token_is_compared_exactly(api, bearer, password_set):
     assert (await api.get("/v1/status", headers=bearer)).status == 200
     for header in (f"Bearer {api.token}x", f"Bearer {api.token[:-1]}", f"bearer {api.token}", api.token,
                    "Bearer ", "Bearer", "Basic abc", "Bearer ünïcode", f"Token {api.token}"):
@@ -80,7 +80,7 @@ async def test_the_token_is_compared_exactly(api, bearer):
         assert (await response.json()).keys() == {"error", "next"}
 
 
-async def test_an_authorization_header_with_odd_bytes_is_refused_not_a_crash(api):
+async def test_an_authorization_header_with_odd_bytes_is_refused_not_a_crash(api, password_set):
     response = await api.get("/v1/status", headers={"Authorization": b"Bearer \xff\xfe".decode("latin-1")})
     assert response.status == 401
 
@@ -104,14 +104,55 @@ def test_password_strength(password, expected):
 
 # Signing in
 
-async def test_with_no_password_there_is_no_way_in_even_with_a_forged_localhost(api):
-    for headers in ({}, {"Host": "localhost"}, {"Host": "127.0.0.1:8423"}):
-        response = await try_password(api, "anything", headers)
-        assert response.status == 401 and "No console password yet" in await response.text()
-        assert "Set-Cookie" not in response.headers
-    page = await api.get("/console", headers={"Host": "localhost"})
-    assert "Sign in to the console" in await page.text()
-    assert (await api.get("/v1/tasks", headers={"Host": "localhost"})).status == 401
+async def test_with_no_password_the_console_opens_on_this_computer_without_one(api):
+    for host in ("127.0.0.1:8423", "localhost:8423", "[::1]:8423"):
+        page = await api.get("/console", headers={"Host": host})
+        assert "Sign in to the console" not in await page.text() and 'id="settings"' in await page.text()
+        assert (await api.get("/v1/tasks", headers={"Host": host})).status == 200
+    # A sign-in form left open from before goes straight in, with no cookie to carry.
+    response = await try_password(api, "anything", {"Host": "localhost:8423"})
+    assert response.status == 303 and "Set-Cookie" not in response.headers
+    devices = await (await api.get("/v1/devices", headers={"Host": "localhost:8423"})).json()
+    assert devices == {"devices": []}
+
+
+@pytest.mark.parametrize("headers", [{"Host": SHARE_HOST}, {"Host": "stealthbox.example.com"},
+                                     {"Host": "127.0.0.1:8423", "X-Forwarded-For": "203.0.113.9"},
+                                     {"Host": "localhost", "Forwarded": "for=203.0.113.9"},
+                                     {"Host": "127.0.0.1:8423", "Cf-Connecting-Ip": "203.0.113.9"}])
+async def test_with_no_password_nothing_from_elsewhere_gets_in(api, headers):
+    response = await try_password(api, "anything", headers)
+    assert response.status == 401 and "No console password yet" in await response.text()
+    assert "Set-Cookie" not in response.headers
+    assert "Sign in to the console" in await (await api.get("/console", headers=headers)).text()
+    assert (await api.get("/v1/tasks", headers=headers)).status == 401
+
+
+async def test_with_no_password_a_wrong_token_from_this_computer_is_still_refused_as_a_token(api):
+    wrong = {"Host": "127.0.0.1:8423", "Authorization": "Bearer stale-token"}
+    for method, path in (("GET", "/v1/status"), ("POST", "/v1/browsers")):
+        response = await api.request(method, path, headers=wrong)
+        assert (response.status, (await response.json())["error"]) == (401, "missing or wrong API token")
+
+
+async def test_with_no_password_this_computer_needs_one_while_shared(api, bearer):
+    assert (await api.post("/v1/share", headers=bearer)).status == 200
+    assert (await api.get("/v1/tasks", headers={"Host": "127.0.0.1:8423"})).status == 401
+    await api.delete("/v1/share", headers=bearer)
+    assert (await api.get("/v1/tasks", headers={"Host": "127.0.0.1:8423"})).status == 200
+
+
+async def test_with_no_password_this_computer_needs_one_behind_the_owners_address(config, data, store, pool, share,
+                                                                                  smoke, clock, aiohttp_client):
+    owner = replace(config, public_url="https://stealthbox.example.com")
+    app = create_app(owner, data, store, pool, share, smoke, clock=clock)
+    client = await aiohttp_client(TestServer(app))
+    assert (await client.get("/v1/tasks", headers={"Host": "127.0.0.1:8423"})).status == 401
+
+
+async def test_once_a_password_is_set_this_computer_signs_in_too(api, password_set):
+    assert (await api.get("/v1/tasks", headers={"Host": "127.0.0.1:8423"})).status == 401
+    assert "Sign in to the console" in await (await api.get("/console", headers={"Host": "localhost"})).text()
 
 
 async def test_the_right_password_signs_in_with_a_cookie_that_lasts_thirty_days(api, config):
@@ -419,3 +460,15 @@ async def test_a_new_password_signs_every_device_out_and_this_one_gets_a_fresh_c
 async def test_changing_the_password_with_none_set_points_at_the_link(api, bearer):
     response = await api.post("/v1/password", headers=bearer, json={"current": "x", "password": "y", "again": "y"})
     assert response.status == 409 and "stealthbox password" in (await response.json())["next"]
+
+
+async def test_this_computer_chooses_the_first_password_in_settings_and_is_signed_in(api):
+    local = {"Host": "127.0.0.1:8423"}
+    weak = await api.post("/v1/password", headers=local, json={"password": "short", "again": "short"})
+    assert weak.status == 400 and not api.app[CONTEXT].password.is_set()
+    response = await api.post("/v1/password", headers=local, json={"password": PASSWORD, "again": PASSWORD})
+    assert response.status == 200 and api.app[CONTEXT].password.is_set()
+    cookie = response.cookies["stealthbox_console"].value
+    api.session.cookie_jar.clear()
+    assert (await api.get("/v1/tasks", headers=local)).status == 401
+    assert (await api.get("/v1/tasks", headers={**local, "Cookie": f"stealthbox_console={cookie}"})).status == 200

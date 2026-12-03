@@ -61,9 +61,9 @@ def test_done_text(chat, run, api, fixed_ids):
     assert api.token not in result.out + result.err
 
 
-PASSWORD_NOTE = (" The console cannot be opened without the console password, even on this computer: if "
-                 "`stealthbox status` shows `console_password_set` false, run `stealthbox password` and have the "
-                 "owner choose one first.")
+PASSWORD_NOTE = (" With no console password (`console_password_set` false in `stealthbox status`) the console opens "
+                 "only on this computer: if the owner is elsewhere, run `stealthbox password` and have them choose "
+                 "one first.")
 
 
 OWNER_IN_THE_CONSOLE = (
@@ -126,7 +126,7 @@ FAILURES = {
     "stuck": "reword the request once with more detail, do not loop",
     "step_cap": "reword it once as a smaller goal, do not loop",
     "cost_cap": "reword it once as a smaller goal, do not loop",
-    "model": "run `stealthbox key`, give the owner the link it prints, then send the message again with "
+    "model": "run `stealthbox key` and give them the link it prints, then send the message again with "
              f"`stealthbox chat --task {TASK_ID} --message-id <new-message-id> \"<message>\"`",
     "browser": f"send the message again once with `stealthbox chat --task {TASK_ID} --message-id <new-message-id> "
                "\"<message>\"`",
@@ -334,11 +334,11 @@ def test_chat_without_a_model_key_exits_4_and_says_to_run_key(chat, run, api, fi
     api.set_model_key(False)
     result = chat("finish", "--json")
     assert result.code == 4
-    assert result.json == {"ok": False, "error": "the model key is not set (it is optional: ask the owner whether they want to add an OpenRouter key, billed to their account; if not, hand the step to them in the console)", "next": "stealthbox key"}
+    assert result.json == {"ok": False, "error": "the model key is not set. Recommend the owner add an OpenRouter key (from https://openrouter.ai/keys, billed to their account): with it Stealthbox's agent gets you past bot checks like this one. They paste it in the console's Settings (Model key), or on the link `stealthbox key` prints. If they would rather not, hand the step to them in the console", "next": "stealthbox key"}
     assert api.store.tasks() == []
     text = chat("finish")
     assert (text.code, text.out) == (4, "")
-    assert text.err == "Error: the model key is not set (it is optional: ask the owner whether they want to add an OpenRouter key, billed to their account; if not, hand the step to them in the console)\nNext: stealthbox key\n"
+    assert text.err == "Error: the model key is not set. Recommend the owner add an OpenRouter key (from https://openrouter.ai/keys, billed to their account): with it Stealthbox's agent gets you past bot checks like this one. They paste it in the console's Settings (Model key), or on the link `stealthbox key` prints. If they would rather not, hand the step to them in the console\nNext: stealthbox key\n"
 
 
 def test_a_message_to_a_task_without_a_model_key_exits_4(chat, run, api, fixed_ids):
@@ -346,7 +346,7 @@ def test_a_message_to_a_task_without_a_model_key_exits_4(chat, run, api, fixed_i
     api.set_model_key(False)
     result = chat("--task", TASK_ID, "finish again", "--json")
     assert result.code == 4
-    assert result.json == {"ok": False, "error": "the model key is not set (it is optional: ask the owner whether they want to add an OpenRouter key, billed to their account; if not, hand the step to them in the console)", "next": "stealthbox key"}
+    assert result.json == {"ok": False, "error": "the model key is not set. Recommend the owner add an OpenRouter key (from https://openrouter.ai/keys, billed to their account): with it Stealthbox's agent gets you past bot checks like this one. They paste it in the console's Settings (Model key), or on the link `stealthbox key` prints. If they would rather not, hand the step to them in the console", "next": "stealthbox key"}
     assert [entry["kind"] for entry in api.store.entries(TASK_ID)] == ["created", "message", "started", "result"]
 
 

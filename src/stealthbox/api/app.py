@@ -84,6 +84,7 @@ ROUTES = (
     Route("POST", "/v1/devices/sign-out-all", BY_DEVICE, console.sign_out_all_devices),
     Route("POST", "/v1/devices/{id}/sign-out", BY_DEVICE, console.sign_out_device),
     Route("POST", "/v1/password", BY_DEVICE, console.change_password),
+    Route("POST", "/v1/key", BY_DEVICE, console.save_key),
     Route("GET", "/agents.md", NONE, status.agents_document),
 )
 
@@ -102,8 +103,13 @@ def authorise(request: web.Request, context: Context, who: str) -> Caller:
         if link.kind == KEY and not context.may_open_key_page(request.headers.get("Host")):
             raise ApiError(403, "the key page opens only on this computer, or through the link's own address", None)
         return Caller(LINK, link=link)
-    if context.token.accepts(request.headers.get("Authorization")):
+    authorization = request.headers.get("Authorization")
+    if context.token.accepts(authorization):
         return Caller(TOKEN)
+    # A token that was sent and is wrong is refused as such, even where a device would pass:
+    # a client with a stale token must hear that, not be let in or told it is the console.
+    if authorization is not None:
+        raise ApiError(401, "missing or wrong API token", None)
     device = context.device_of(request)
     if who == BY_DEVICE:
         if device is None:
@@ -172,7 +178,7 @@ def create_app(config: Config, data: Data, store: TaskStore, pool: Pool, share: 
     context = Context(
         config=config, data=data, store=store, pool=pool, share=share, smoke=smoke,
         token=ApiToken(data), password=ConsolePassword(data, config, clock), devices=Devices(data, config, clock),
-        links=Links(config.link_seconds, clock), validate_key=validate_key,
+        links=Links(config.link_seconds, clock), validate_key=validate_key, clock=clock,
         waiters=ThreadPoolExecutor(max_workers=config.waiting_threads, thread_name_prefix="waiting"),
         opens=ThreadPoolExecutor(max_workers=config.opening_threads, thread_name_prefix="opening"))
     app = web.Application(middlewares=[headers, errors])

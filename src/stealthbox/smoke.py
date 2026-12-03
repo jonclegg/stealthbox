@@ -116,7 +116,8 @@ class Smoke:
                 blocks = scan(browser.surface.page, config).blocks
             if blocks:
                 result["error"] = f"a bot check is still up ({', '.join(blocks)})" + (
-                    "" if services.data.model_key.exists() else "; with the model key set, Stealthbox works it")
+                    "" if services.data.model_key.exists() else
+                    "; with an OpenRouter key added (console Settings, Model key) Stealthbox's agent works it")
             result["reached"] = not blocks
         except (PlaywrightError, SurfaceError, BoxError) as error:
             result["error"] = first_line(error)

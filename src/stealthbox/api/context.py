@@ -24,6 +24,12 @@ from stealthbox.tasks.store import TaskStore
 
 # C:\Users\... or C:/Users/...: the box's computer is Windows.
 WINDOWS_PATH = re.compile(r"^[A-Za-z]:[\\/]")
+# Headers a proxy or tunnel adds: a request that carries one came from somewhere else, even
+# when the proxy rewrote Host to this computer's.
+FORWARDING_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Server",
+                      "X-Real-Ip", "X-Client-Ip", "True-Client-Ip", "Cf-Connecting-Ip", "Via")
+# The console on this computer while the owner has chosen no password.
+THIS_COMPUTER = "this-computer"
 
 
 @dataclass
@@ -39,6 +45,7 @@ class Context:
     devices: Devices
     links: Links
     validate_key: Callable[[str, float], None]
+    clock: Callable[[], float]
     waiters: ThreadPoolExecutor          # requests that wait on a task: one thread each, kept off the event loop
     opens: ThreadPoolExecutor            # bots' browsers opening, which can take minutes
 
@@ -57,7 +64,20 @@ class Context:
         return self.on_host(PurePosixPath("tasks", task_id, "files"))
 
     def device_of(self, request: web.Request) -> dict | None:
-        return self.devices.find(request.cookies.get(COOKIE_NAME), request.headers.get("Host"))
+        device = self.devices.find(request.cookies.get(COOKIE_NAME), request.headers.get("Host"))
+        if device is None and self.open_without_password(request):
+            now = self.clock()
+            return {"id": THIS_COMPUTER, "label": "This computer", "host": request.headers.get("Host", ""),
+                    "signed_in": now, "expires": now}
+        return device
+
+    def open_without_password(self, request: web.Request) -> bool:
+        """The console password is optional: with none chosen, the console opens on this
+        computer as it is, like the browsers' own port. Never from anywhere else: not while
+        it is shared or has an address of the owner's, and not through a proxy."""
+        return (not self.password.is_set() and self.config.public_url is None and self.share.url is None
+                and host_is_loopback(request.headers.get("Host"))
+                and not any(name in request.headers for name in FORWARDING_HEADERS))
 
     def sign_in_device(self, request: web.Request, response: web.StreamResponse) -> None:
         """Give this browser a new device cookie."""

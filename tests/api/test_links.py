@@ -281,3 +281,23 @@ async def test_the_password_page_scores_passwords_exactly_as_the_server_does(api
     result = subprocess.run(["node", "-e", program], capture_output=True, text=True, check=True)
     assert json.loads(result.stdout) == [list(strength(sample, 8)) for sample in SAMPLES]
     assert json.dumps(list(GUESSABLE)) in script
+
+
+# The model key in the console's Settings
+
+async def test_the_console_saves_a_key_openrouter_accepts(api, data, key_checks, device):
+    data.model_key.unlink()
+    response = await api.post("/v1/key", headers=device, json={"key": "  sk-or-v1-new  "})
+    assert (response.status, await response.json()) == (200, {"saved": True})
+    assert key_checks.asked == ["sk-or-v1-new"] and data.model_key.read_text() == "sk-or-v1-new\n"
+
+
+async def test_the_console_refuses_a_key_openrouter_refuses_and_keeps_the_old_one(api, data, device):
+    response = await api.post("/v1/key", headers=device, json={"key": "bad-key"})
+    assert response.status == 400 and "does not recognise" in (await response.json())["error"]
+    assert data.model_key.read_text() == "sk-or-v1-test\n"
+
+
+async def test_only_a_console_device_sets_the_key_that_way(api, data, password_set):
+    response = await api.post("/v1/key", headers={"Host": "127.0.0.1:8423"}, json={"key": "sk-or-v1-new"})
+    assert response.status == 401 and data.model_key.read_text() == "sk-or-v1-test\n"

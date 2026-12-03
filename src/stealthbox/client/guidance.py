@@ -12,11 +12,11 @@ REMOTE_LINK_NOTE = (
     "`stealthbox share` first and do what its `next` says, then `stealthbox task {id}` for a link that works "
     "anywhere.")
 
-# Nobody can sign in to the console without a password, on this computer as anywhere, and the owner
-# takes a browser over in the console.
+# With no console password the console opens on this computer only, and the owner takes a
+# browser over in the console.
 PASSWORD_FIRST = (
-    " The console cannot be opened without the console password, even on this computer: if `stealthbox status` "
-    "shows `console_password_set` false, run `stealthbox password` and have the owner choose one first.")
+    " With no console password (`console_password_set` false in `stealthbox status`) the console opens only on this "
+    "computer: if the owner is elsewhere, run `stealthbox password` and have them choose one first.")
 
 FAILURE_ADVICE = {
     "reported": "Stealthbox itself reported that it could not do this: tell the owner task.result.text, and do not "
@@ -27,8 +27,9 @@ FAILURE_ADVICE = {
                 "if it fails again tell the owner.",
     "cost_cap": "The task reached the most money one message may cost: reword it once as a smaller goal, do not "
                 "loop, and if it fails again tell the owner.",
-    "model": "The model could not be reached, or its key is wrong or out of credit: run `stealthbox key`, give the "
-             "owner the link it prints, then send the message again with {send}.",
+    "model": "The model could not be reached, or its key is wrong or out of credit: have the owner paste a working "
+             "OpenRouter key in the console's Settings (Model key), or run `stealthbox key` and give them the link it "
+             "prints, then send the message again with {send}.",
     "browser": "The browser stopped answering: send the message again once with {send}, and if it fails again tell "
                "the owner.",
     "interrupted": "A restart cut the run off: send the message again with {send}.",

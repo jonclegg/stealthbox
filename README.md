@@ -16,7 +16,7 @@ Tell your coding agent (Claude Code, Codex, Cursor and so on):
 Install Stealthbox from https://github.com/jonclegg/stealthbox
 ```
 
-Your agent reads [AGENTS.md](AGENTS.md) and does the rest. It installs Stealthbox on your Mac, Linux or Windows computer, asks you before it installs a container engine (Docker) if you have none, offers you a page on your own computer to paste an OpenRouter key into (optional: only Stealthbox's agent, which gets your agent unstuck, uses it; you get one at [openrouter.ai/keys](https://openrouter.ai/keys); it never goes through the chat), and then shows you it working on two or three sites you use.
+Your agent reads [AGENTS.md](AGENTS.md) and does the rest. It tells you what Stealthbox is, installs it on your Mac, Linux or Windows computer, asks you before it installs a container engine (Docker) if you have none, asks whether you want a password on the console (optional: without one it opens only on your own computer), and then shows you it working on two or three sites you use. If a site's bot check ever stops your agent, it will suggest an OpenRouter key (you get one at [openrouter.ai/keys](https://openrouter.ai/keys)): with it, Stealthbox's agent gets your agent past the check. You paste the key in the console's Settings; it never goes through the chat.
 
 Or install it yourself. On macOS and Linux:
 
@@ -34,7 +34,7 @@ Then:
 
 ```bash
 stealthbox key        # optional: a page to paste an OpenRouter key into (only stealthbox chat needs it)
-stealthbox password   # a page to choose the console password
+stealthbox password   # optional: a page to choose the console password
 stealthbox open       # a browser of your own: prints its id and its CDP address
 stealthbox chat --browser <id> "Find a 12-cup coffee maker under \$50 with good reviews and put the best one in my cart."
 stealthbox close <id>
@@ -59,7 +59,7 @@ And the rest of your list: *"Tell me if Denver to Lisbon in May drops under $700
 
 When a site needs you, like a sign-in, Stealthbox stops and your agent sends you a link to the console. You take its browser over from your phone or any computer, sign in, hand it back, and tell your agent it is done.
 
-The console is a private link behind a password you choose. It shows every open browser: a preview of each, the one you pick live and large, **Take over** and **Hand back**.
+The console is a page on your computer, behind a password if you choose one (without one it opens on your own computer only). Its Settings is where the model key and the password go. It shows every open browser: a preview of each, the one you pick live and large, **Take over** and **Hand back**.
 
 ## Signing in
 
