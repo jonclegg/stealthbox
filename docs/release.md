@@ -4,7 +4,7 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
-## Unreleased
+## v2.1.2 (2026-12-03)
 
 **For users.**
 - The install explains Stealthbox first (PR #12): before anything is installed, the agent tells the owner what it is (a real Chrome that sites which block bots treat like a person's), that it runs in Docker on their computer, that the first download is about 2 GB, and that they can watch it in the console.
