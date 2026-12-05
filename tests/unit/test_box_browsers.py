@@ -107,6 +107,10 @@ def test_each_display_serves_its_screen_on_a_unix_socket_of_its_own_and_no_port(
                                                            "-nolisten", "tcp"]
 
 
+def test_the_rfb_server_owns_the_clipboard_from_its_first_viewer():
+    assert displays.rfb_server_environment()["X11VNC_AVOID_WINDOWS"] == "never"
+
+
 def test_stale_x_locks_are_removed(tmp_path, monkeypatch):
     lock, sockets = tmp_path / ".X100-lock", tmp_path / ".X11-unix"
     sockets.mkdir()

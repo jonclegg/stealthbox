@@ -64,6 +64,14 @@ def rfb_server_command(number: int, socket_path: Path) -> list[str]:
             "-rfbport", "0", "-rfbportv6", "0", "-quiet"]
 
 
+def rfb_server_environment() -> dict[str, str]:
+    """x11vnc makes the window that owns the clipboard only 8 to 45 seconds after its first
+    viewer connects, in case a login screen would kill it. Until then a paste from the console
+    "set" the clipboard with no owner, and x11vnc then believed it owned it, so Ctrl+V in the
+    browser pasted nothing for as long as the viewer stayed. There is no login screen here."""
+    return {**os.environ, "X11VNC_AVOID_WINDOWS": "never"}
+
+
 def remove_stale_locks(number: int) -> None:
     """Left by an X server that was killed or a container that restarted (/tmp is not a
     tmpfs): the X server refuses to start over its lock, and every launch then died with
@@ -120,7 +128,7 @@ def start(number: int, size: str, on_gpu: bool, seconds: float, screens: Path) -
     environment = {**os.environ, "DISPLAY": display.name}
     # Window manager first: Chrome's --start-maximized is a no-op without one.
     display.processes.insert(0, processes.start(["openbox"], environment))
-    display.processes.insert(0, processes.start(rfb_server_command(number, socket_path)))
+    display.processes.insert(0, processes.start(rfb_server_command(number, socket_path), rfb_server_environment()))
     return display
 
 
