@@ -8,7 +8,7 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **For users.**
 - The README, the docs, the console and the CLI describe Stealthbox as it is, with no history (PR #14). `stealthbox status` shows `Version: 2.1.2` and the console's Settings `Version 2.1.2`. A task whose log names no browser now says it "has no browser".
-- The installer stops (exit 4) only when `~/.stealthbox/app` holds something that is not Stealthbox, and says just that.
+- The installer stops (exit 4) only when `~/.stealthbox/app` has no `box/compose.yml`, and says just that.
 
 **For operators.** Nothing to do. No cost.
 

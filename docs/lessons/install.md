@@ -86,7 +86,7 @@ The tests under `tests/install` had only ever run on a Mac. Run in a `python:3.1
 | `$ErrorActionPreference` is `Continue`, never `Stop` | Windows PowerShell 5.1 turns a native command's stderr into a terminating error under `Stop`, and `docker` writes there when the engine is down | `test_native_stderr_never_stops_the_script` |
 | WSL before Docker Desktop, then a restart asked of the owner | Without WSL, Docker Desktop installs but never starts | `test_the_windows_lessons_are_kept` |
 | TLS 1.2, `Unblock-File`, the registry PATH written unexpanded and broadcast, the folder left before the swap, the github.com redirect rather than the API | PowerShell 5.1 defaults to TLS 1.0, files from the internet are blocked, `SetEnvironmentVariable` expands the PATH, a folder in use cannot be moved, the API allows 60 requests an hour | `test_the_windows_lessons_are_kept` |
-| Arguments are quoted by CommandLineToArgvW and given to `docker.exe` directly, never through `cmd.exe`; the scripts are ASCII | The old `.cmd` wrapper mangled `& \| < >` and `%`; PowerShell 5.1 reads a script without a byte-order mark as the local code page | `test_arguments_are_quoted_for_windows_and_never_given_to_cmd`, `test_the_scripts_are_plain_ascii` |
+| Arguments are quoted by CommandLineToArgvW and given to `docker.exe` directly, never through `cmd.exe`; the scripts are ASCII | A `.cmd` wrapper mangled `& \| < >` and `%`; PowerShell 5.1 reads a script without a byte-order mark as the local code page | `test_arguments_are_quoted_for_windows_and_never_given_to_cmd`, `test_the_scripts_are_plain_ascii` |
 
 ## The documents
 

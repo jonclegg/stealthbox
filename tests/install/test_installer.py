@@ -496,7 +496,7 @@ def test_an_app_folder_that_is_not_stealthbox_stops_with_the_owners_steps(publis
     (published.home / ".stealthbox" / "app" / "agent").mkdir(parents=True)
     outcome = published.installer("--json")
     assert outcome.code == 4 and outcome.needs_line() == "user"
-    assert "holds something that is not Stealthbox" in outcome.json()["error"]
+    assert "is not a Stealthbox app" in outcome.json()["error"]
     assert (published.home / ".stealthbox" / "app" / "agent").is_dir()
 
 

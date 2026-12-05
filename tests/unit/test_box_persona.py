@@ -48,20 +48,20 @@ def made(entry: dict):
 
 
 @pytest.mark.parametrize("entry", CASES, ids=case_id)
-def test_the_persona_config_equals_the_old_launchers(entry):
+def test_the_persona_config_equals_the_reference_launchers(entry):
     persona, _ = made(entry)
     assert persona.config == entry["config"]
     assert persona.desktop == entry["desktop"]
 
 
 @pytest.mark.parametrize("entry", CASES, ids=case_id)
-def test_chromes_arguments_equal_the_old_launch_chains(entry):
+def test_chromes_arguments_equal_the_reference_launch_chains(entry):
     persona, launch = made(entry)
     assert chrome.arguments(persona, entry["case"]["platform"], launch) == entry["chrome_arguments"]
 
 
 @pytest.mark.parametrize("entry", CASES[:3] + CASES[-3:], ids=case_id)
-def test_the_arguments_differ_from_the_old_ones_only_where_meant(entry):
+def test_the_arguments_differ_from_the_reference_only_where_meant(entry):
     """Left out on purpose: --disable-dev-shm-usage (the box's /dev/shm is 2 GB), the
     second --ignore-gpu-blocklist and feature switches with an empty list. Added on
     purpose: --disable-vulkan-surface after SwiftShader's Vulkan."""
@@ -75,7 +75,7 @@ def test_the_arguments_differ_from_the_old_ones_only_where_meant(entry):
 
 
 @pytest.mark.parametrize("entry", CASES, ids=case_id)
-def test_the_profile_preferences_and_gpu_cache_marker_equal_the_old_ones(entry, tmp_path):
+def test_the_profile_preferences_and_gpu_cache_marker_equal_the_reference(entry, tmp_path):
     persona, _ = made(entry)
     platform = entry["case"]["platform"]
     chrome.prepare_profile(tmp_path, platform, persona)
@@ -83,7 +83,7 @@ def test_the_profile_preferences_and_gpu_cache_marker_equal_the_old_ones(entry, 
     marker = tmp_path / "VulkanBackend"
     assert (marker.read_text() if marker.exists() else None) == entry["vulkan_backend"]
     if platform == "linux":
-        # The reference left Chrome's password manager on for the Linux persona: fixed.
+        # The reference leaves Chrome's password manager on for the Linux persona; the box turns it off.
         assert entry["preferences"] is None
         assert preferences == {"credentials_enable_service": False, "credentials_enable_autosignin": False,
                                "profile": {"password_manager_enabled": False}}
@@ -92,7 +92,7 @@ def test_the_profile_preferences_and_gpu_cache_marker_equal_the_old_ones(entry, 
 
 
 @pytest.mark.parametrize("entry", CASES, ids=case_id)
-def test_the_library_path_equals_the_old_one(entry):
+def test_the_library_path_equals_the_reference(entry):
     persona, launch = made(entry)
     environment = chrome.environment({"PATH": "/usr/bin"}, launch, persona)
     assert environment.get("LD_LIBRARY_PATH") == entry["library_path"]
@@ -100,7 +100,7 @@ def test_the_library_path_equals_the_old_one(entry):
 
 @pytest.mark.parametrize("entry", [CASES[0], *[case for case in CASES if case["case"]["platform"] != "windows"][:2],
                                    CASES[-1]], ids=case_id)
-def test_the_openbox_desktop_equals_the_old_one(entry):
+def test_the_openbox_desktop_equals_the_reference(entry):
     persona, _ = made(entry)
     system = (Path(__file__).parent.parent / "support" / "box" / "openbox-rc.xml").read_text()
     assert chrome.openbox_config(system, persona.desktop) == entry["openbox_rc"]

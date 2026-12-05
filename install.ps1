@@ -439,7 +439,7 @@ function Assert-HomeIsFree {
     if ($env:STEALTHBOX_HOME) { return }
     $app = Join-Path $script:HomeDirectory "app"
     if ((Test-Path $app) -and -not (Test-Path (Join-Path $app "box\compose.yml"))) {
-        Stop-NeedsUser "$app holds something that is not Stealthbox" `
+        Stop-NeedsUser "$app holds something that is not a Stealthbox app (it has no box/compose.yml)" `
             "Ask the owner to stop it (in $($app): docker compose down) and move $($script:HomeDirectory) out of the way, then run the installer again."
     }
 }

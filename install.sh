@@ -572,7 +572,7 @@ start_box() {
 check_home_is_free() {
   [ -z "${STEALTHBOX_HOME:-}" ] || return 0
   if [ -d "$HOME_DIR/app" ] && [ ! -f "$HOME_DIR/app/box/compose.yml" ]; then
-    needs_user "$HOME_DIR/app holds something that is not Stealthbox" \
+    needs_user "$HOME_DIR/app holds something that is not a Stealthbox app (it has no box/compose.yml)" \
       "Ask the owner to stop it (in $HOME_DIR/app: docker compose down) and move $HOME_DIR out of the way, then run the installer again."
   fi
 }
