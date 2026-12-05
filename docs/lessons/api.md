@@ -123,5 +123,5 @@ Each rule says why it exists and which test guards it. Tests are in `tests/api/`
 ## For whoever starts the server
 
 - Pass `access_log=None` to `web.run_app`: the access log would write `/link/<code>` paths.
-- aiohttp's listen backlog is 128. The old server's 5 overflowed with twenty callers and reset connections; do not lower it.
+- aiohttp's listen backlog is 128. A backlog of 5 overflowed with twenty callers and reset connections; do not lower it.
 - Call `TaskStore.recover()` before `create_app`.

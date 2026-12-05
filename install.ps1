@@ -433,19 +433,13 @@ function Start-Box {
     Stop-Install $code
 }
 
-# Installs this one must not land on, in the default folder only (STEALTHBOX_HOME picks another):
-# v2.0.0-v2.0.2 lived in ~\.stealthbox2 with a box named stealthbox2, which would hold the ports;
-# Stealthbox 1 lived in ~\.stealthbox, whose app this would replace. Only the owner can move them.
-function Assert-NoEarlierInstall {
+# In the default folder only (STEALTHBOX_HOME picks another): an app folder that is not
+# Stealthbox's would be replaced. Only the owner can move it.
+function Assert-HomeIsFree {
     if ($env:STEALTHBOX_HOME) { return }
-    $renamed = Join-Path $HOME ".stealthbox2"
-    if (Test-Path $renamed) {
-        Stop-NeedsUser "an install from before Stealthbox's rename is on this computer, in $renamed (its box is the container stealthbox2)" `
-            "Ask the owner to remove it: run stealthbox stop, then docker rm -f stealthbox2, then move $renamed out of the way (its data folder is in it). Then run the installer again. Its sign-ins are in the volume stealthbox2_profile; https://github.com/jonclegg/stealthbox/blob/main/docs/release.md (v2.1.0) says how to keep them."
-    }
     $app = Join-Path $script:HomeDirectory "app"
     if ((Test-Path $app) -and -not (Test-Path (Join-Path $app "box\compose.yml"))) {
-        Stop-NeedsUser "an older Stealthbox (version 1) is installed in $($script:HomeDirectory)" `
+        Stop-NeedsUser "$app holds something that is not a Stealthbox app (it has no box/compose.yml)" `
             "Ask the owner to stop it (in $($app): docker compose down) and move $($script:HomeDirectory) out of the way, then run the installer again."
     }
 }
@@ -462,7 +456,7 @@ function Install-Stealthbox([string[]]$arguments) {
     $script:Deadline = (Get-Date).AddSeconds($startSeconds)
     # Windows PowerShell 5.1 may default to TLS 1.0, which GitHub refuses.
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    Assert-NoEarlierInstall
+    Assert-HomeIsFree
     Assert-Engine
     Install-App
     Install-Command

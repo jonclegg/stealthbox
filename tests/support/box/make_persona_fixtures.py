@@ -1,8 +1,8 @@
-"""Write tests/unit/box_fixtures/persona_cases.json.gz: what Stealthbox 1's launch chain
+"""Write tests/unit/box_fixtures/persona_cases.json.gz: what the reference launch chain
 gave Chrome for a table of seeds, display sizes and hosts, so the box's persona code is
 held to it.
 
-    .venv/bin/python tests/support/box/make_persona_fixtures.py <stealthbox 1 checkout>
+    .venv/bin/python tests/support/box/make_persona_fixtures.py <reference checkout>
 
 It runs the checkout's own code: cdp-server's argument assembly (build_args, and the
 base and global arguments the image passed) feeding image/launch-browser's main(), with
@@ -40,12 +40,12 @@ IMAGE_FONT_FAMILIES = ["DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif", "Droid
 # What GeoIP places a public exit IP at.
 GEOLOCATION = {"latitude": 40.7143, "longitude": -74.006, "accuracy": 20000.0}
 
-# The arguments the box leaves out on purpose, compared with Stealthbox 1:
+# The arguments the box leaves out on purpose, compared with the reference:
 # --disable-dev-shm-usage (the container's /dev/shm is 2 GB), the second copy of
 # --ignore-gpu-blocklist, and feature switches with an empty list.
 EMPTY_SWITCHES = ("--enable-features=", "--disable-features=", "--disable-blink-features=")
 # What the box adds on purpose: after SwiftShader's Vulkan, --disable-vulkan-surface (its
-# X11 swapchain left the window blank on the display, which Stealthbox 1 never read).
+# X11 swapchain left the window blank on the display, which the reference never read).
 ADDED_AFTER = {"--use-vulkan=swiftshader": "--disable-vulkan-surface"}
 
 

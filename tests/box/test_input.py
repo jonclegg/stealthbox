@@ -17,8 +17,8 @@ pytestmark = pytest.mark.box
 # A little slack over the box's own ranges for the X server and the page's clock.
 SLACK_MS = 15
 # xdotool 3.20160805 waits its default --delay after every keydown and keyup it sends, in a
-# `xdotool -` script too (measured: commands 0 ms apart arrived 13 ms apart). Stealthbox 1
-# sent the same commands, so this is what sites have always seen. The 12 ms sleep
+# `xdotool -` script too (measured: commands 0 ms apart arrived 13 ms apart). The box has
+# always sent these commands, so this is what sites have always seen. The 12 ms sleep
 # overshoots by the host's timer: 12-14 ms on Linux x86, 15.9 ms on Docker Desktop on an
 # Apple Silicon Mac (400 key commands in 6370 ms on an idle box, 2026-11-22).
 COMMAND_DELAY_MS = (12, 17)

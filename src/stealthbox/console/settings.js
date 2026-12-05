@@ -84,7 +84,7 @@ export class Settings {
       if (asking !== this.loads.status) return;
       this.showKey(status.model_key_set);
       this.showPasswordSet(status.console_password_set);
-      byId('version').textContent = `Stealthbox ${status.version}`;
+      byId('version').textContent = `Version ${status.version}`;
       this.showShare(status.share_url);
     } catch (error) {
       if (asking === this.loads.status) slot.replaceChildren(this.failure(error, () => this.loadStatus()));

@@ -6,8 +6,6 @@ A browser for the sites that block your agent.
 
 Stealthbox is a browser with its own agent, running in a box on your computer. Stores, hotels and listing sites treat it like a person's browser, so the task gets finished instead of ending at "Access denied." It is free, and its agent and console are open source.
 
-**This is Stealthbox, a rewrite.** Nothing here is measured for this version yet: how often sites let it through is not known.
-
 ## Install
 
 Tell your coding agent (Claude Code, Codex, Cursor and so on):

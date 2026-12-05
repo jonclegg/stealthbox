@@ -185,7 +185,7 @@ def header_under_screen(page) -> bool:
 
 @pytest.mark.parametrize("size", ["desktop"])
 def test_full_screen_fills_the_screen_with_the_header_under_it(console, server, screen):
-    """As Stealthbox 1 had it: the browser's own full screen, Take over still to hand, and
+    """The browser's own full screen, Take over still to hand, and
     the header under the screen, where the Mac's menu bar cannot take its clicks."""
     browser = a_browser(server)
     page = console.sign_in(browser)

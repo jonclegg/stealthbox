@@ -1,5 +1,5 @@
 """The product surface's screenshot maths: where the page's viewport is on the display and how
-the grab is brought to CSS pixels. The numbers are what Stealthbox 1's safe_screenshot
+the grab is brought to CSS pixels. The numbers are what the reference safe_screenshot
 computed for the same windows (its arithmetic, run line for line on these cases)."""
 
 from __future__ import annotations

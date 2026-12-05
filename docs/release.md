@@ -4,6 +4,14 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
+## Unreleased
+
+**For users.**
+- The README, the docs, the console and the CLI describe Stealthbox as it is, with no history (PR #14). `stealthbox status` shows `Version: 2.1.2` and the console's Settings `Version 2.1.2`. A task whose log names no browser now says it "has no browser".
+- The installer stops (exit 4) only when `~/.stealthbox/app` has no `box/compose.yml`, and says just that.
+
+**For operators.** Nothing to do. No cost.
+
 ## v2.1.2 (2026-12-03)
 
 **For users.**
@@ -24,21 +32,15 @@ Newest first. Each entry says what changed for its users and what an operator mu
 ## v2.1.0 (2026-11-30)
 
 **For users.**
-- It is just Stealthbox now (PR #9): the folder is `~/.stealthbox`, the box's container `stealthbox`, its volumes `stealthbox_profile` and `stealthbox_cache`, and the image `ghcr.io/jonclegg/stealthbox`. Before, each was named `stealthbox2`. The version stays 2.x.
+- Where things are (PR #9): the folder is `~/.stealthbox`, the box's container `stealthbox`, its volumes `stealthbox_profile` and `stealthbox_cache`, and the image `ghcr.io/jonclegg/stealthbox`.
 
 **For operators.**
-- An install of v2.0.0 to v2.0.2 does not update in place: the installer stops (exit 4) and says to remove it first. To move one over and keep its sign-ins:
-  1. `~/.stealthbox2/app/bin/stealthbox stop`, then `docker rm -f stealthbox2`.
-  2. Copy the browser profile: `docker volume create stealthbox_profile`, then `docker run --rm -v stealthbox2_profile:/from -v stealthbox_profile:/to --entrypoint sh ghcr.io/jonclegg/stealthbox2:v2.0.2 -c "cp -a /from/. /to/"`.
-  3. Move the folder: `mv ~/.stealthbox2 ~/.stealthbox` (it holds the data folder and `box/.env`). In `~/.stealthbox/app/box/.env`, change `STEALTHBOX_IMAGE=stealthbox2:local` to `STEALTHBOX_IMAGE=stealthbox:local` (`sed -i.bak 's/^STEALTHBOX_IMAGE=stealthbox2:local$/STEALTHBOX_IMAGE=stealthbox:local/' ~/.stealthbox/app/box/.env`). Re-create the driver venv in `~/.stealthbox/driver`: a venv does not survive a move.
-  4. Run the installer again.
-  On Windows the folder is `$HOME\.stealthbox2`.
-- A Stealthbox 1 install in `~/.stealthbox` stops the installer too, with the steps to move it aside. No cost.
+- When `~/.stealthbox/app` holds something that is not Stealthbox, the installer stops (exit 4) with the steps to move it aside. No cost.
 
 ## v2.0.2 (2026-11-30)
 
 **For users.**
-- `stealthbox start`, `stealthbox update` and the installers no longer stop `docker compose up` halfway (PR #8). When an image download used most of a command's time, compose was stopped partway through, and left a copy of the box behind. A copy that was created and never started was handled in v2.0.1. A box left under a temporary name (`<id>_stealthbox`) by a recreate cut short was not: compose ran it under that name, and every command then said Stealthbox was not running (found updating v2.0.0 to v2.0.1 on a fresh Debian machine). `compose up` now carries on in the background like the image download, the command says the box is still starting, and the next `stealthbox start` picks it up. A copy of the box left under another name by an earlier version is removed first; the profile, data and settings are kept. macOS, Linux and Windows. Operators: if a box says "not running" after updating to v2.0.1, run `stealthbox start` once on v2.0.2. No cost.
+- `stealthbox start`, `stealthbox update` and the installers no longer stop `docker compose up` halfway (PR #8). When an image download used most of a command's time, compose was stopped partway through, and left a copy of the box behind. A copy that was created and never started was handled in v2.0.1. A box left under a temporary name (`<id>_stealthbox`) by a recreate cut short was not: compose ran it under that name, and every command then said Stealthbox was not running (found updating v2.0.0 to v2.0.1 on a fresh Debian machine). `compose up` now carries on in the background like the image download, the command says the box is still starting, and the next `stealthbox start` picks it up. A copy of the box left under another name is removed first; the profile, data and settings are kept. macOS, Linux and Windows. Operators: if a box says "not running" after updating to v2.0.1, run `stealthbox start` once on v2.0.2. No cost.
 
 ## v2.0.1 (2026-11-30)
 
@@ -47,10 +49,10 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 ## v2.0.0 (2026-11-30)
 
-The first release of the rewrite (version 2).
+The first release.
 
 **For users.**
-- The first release (2026-11-30, PR #6): install with `curl -fsSL https://raw.githubusercontent.com/jonclegg/stealthbox/main/install.sh | sh` (macOS, Linux) or `install.ps1` (Windows), or tell your coding agent "Install Stealthbox from https://github.com/jonclegg/stealthbox". The image is `ghcr.io/jonclegg/stealthbox:v2.0.0`, built for amd64 and arm64 by `.github/workflows/release.yml`. Nothing to do; no cost.
+- The first release (2026-11-30, PR #6): install with `curl -fsSL https://raw.githubusercontent.com/jonclegg/stealthbox/main/install.sh | sh` (macOS, Linux) or `install.ps1` (Windows), or tell your coding agent "Install Stealthbox from https://github.com/jonclegg/stealthbox". The image is built for amd64 and arm64 by `.github/workflows/release.yml`. Nothing to do; no cost.
 - Onboarding, tested on fresh machines (2026-11-29, PR #5): Debian 13 with Docker, Ubuntu 24.04 and Fedora 41 with Docker installed by the installer, macOS with OrbStack, and Windows Server 2022 with Docker Desktop on WSL 2, each run as an agent following `AGENTS.md` from "Install Stealthbox" to driving a browser. What changed:
   - Windows: Docker Desktop puts `docker.exe` and an extensionless `docker` script on the PATH, and the installer and the launcher ran both as one program, so every docker call failed; they use `docker.exe`. `stealthbox` typed in PowerShell runs as its own process, so `$s = stealthbox status --json` gets the answer (it got nothing). An out-of-date WSL (Windows Server's, "kernel file is not found") is updated with `wsl --update` instead of installed again, which asked for one restart after another. Docker Desktop's minutes-long first start is "still starting" (exit 0), not a setup step for the owner. With no winget, the installer says the owner must install Docker Desktop instead of asking consent for winget.
   - Every OS: another program on port 9222 or 8423 stops the start with the owner's step; on a Mac OrbStack published the ports anyway and the console link opened the other program. The installer's consent and re-run commands keep `--json`.
@@ -64,7 +66,7 @@ The first release of the rewrite (version 2).
 - `AGENTS.md` and `examples/drive_it_yourself.py` now say which page a bot works in: the one its browser opened with (`pages[0]`), with a new window (never a tab) for a second page. The example used to open a page of its own. `AGENTS.md` also names the `origin` and `zoom` in `/input`'s answer. Found by Grok Bot following the documents, 2026-11-26. Nothing to do; no cost.
 - Settings is a dialog over the console, closed with its ×, Escape or a click outside; the browser you were watching stays behind it. The password is one line with a **Change…** button that opens the form in place. Devices show when they signed in (no address and port). "Browser: Ready", "Share link" and "Model key: Set" are gone: the model key is mentioned only when it is missing. Nothing to do; no cost.
 - The console gives the browser most of the window (2026-11-29). One bar along the top holds every open browser as a tab (a small preview and its site), the picked one's address, Live, **Take over** / **Hand back**, full screen and Settings (both now icons); the live screen fills the rest, edge to edge. The strip of large previews along the bottom and the heading row are gone. On an upright phone the tabs and the picked browser's controls take a row each; on a phone on its side the bar is one short row and Keyboard and Paste stand beside the screen, so the screen gets nearly all the height. Nothing to do; no cost.
-- The console has **Full screen** again, as Stealthbox 1 had: the picked browser fills the screen, with Take over and Hand back in a bar under it. **Exit full screen**, or Escape, brings the console back. Where the browser cannot make an element full screen (iPhone Safari), the view covers the window instead. Nothing to do; no cost.
+- The console has **Full screen**: the picked browser fills the screen, with Take over and Hand back in a bar under it. **Exit full screen**, or Escape, brings the console back. Where the browser cannot make an element full screen (iPhone Safari), the view covers the window instead. Nothing to do; no cost.
 - Tell your coding agent "Install Stealthbox from <repository>". It reads `AGENTS.md`, runs the installer, asks you before it installs a container engine, and then uses the `stealthbox` command.
 - **A browser per bot** (2026-11-26, `docs/design/browsers.md`). Every bot opens a browser of its own (`stealthbox open [--site <site>]`, or `POST /v1/browsers` with the API token) and names it by its id (`b_` and 22 letters and digits) in every call: its own Chrome, display, keyboard, mouse and CDP (`http://127.0.0.1:9222/sessions/<id>`). Two bots on one computer can no longer type into each other's pages (on 2026-11-26 a bot's script brought its tab forward while a sign-in waited in another tab of the one shared browser). `POST /input` takes `"browser"` and goes only to a page of that browser. `stealthbox browsers` lists them, `stealthbox close <id>` closes one; one nothing has used for 30 minutes closes by itself. A browser starts signed in where the owner is, and its cookies go back to the saved profile every minute and when it closes, so a sign-in made in one is in every browser opened after it. The box's list of browsers (`GET /` on 9222) and opening, closing or holding them are the API's too (the token); a bot reaches its own browser only by its id. When all are in use, a bot is told to close a browser it opened itself or wait. A browser where the agent asked a question stays open until the task is answered or closed, and an owner's takeover survives a restart of the API. The main browser on port 9222 is Stealthbox's own: its CDP answers only the API token, so a script that connected to `http://127.0.0.1:9222` must open a browser first and connect to its `cdp`.
 - Getting unstuck: `stealthbox chat --browser <id> "<what you need>"` works in that browser's front page, where the bot left it, following windows it opens, and leaves it open where it stopped; the answer says where. A new task needs `--browser`; follow-ups do not. One task works in a browser at a time. A dialog open in the page is answered as the request needs, never just dismissed; a page that hangs ends the task without closing it. Gone: tasks with a browser of their own, `--tab` and the task field `tab` (now `browser`), and `stealthbox close <task>` (now `close-task`).
@@ -73,7 +75,6 @@ The first release of the rewrite (version 2).
 - One vocabulary: a task is `working`, `waiting` (on your agent) or `stopped`.
 - The command is the same on macOS, Linux and Windows. Every command takes `--json` and prints one JSON object; every failure says what to do next. `stealthbox start`, `stop` and `update` run on the computer; every other command goes into the box.
 - A command that would take longer than about 90 seconds (the first image download, an update) returns within that time, says it is still going, and says which command checks again.
-- Not carried over from Stealthbox 1: site tools, MCP servers, wallet and profiles, recordings, Google sign-in to the console, agent keys, the hosted tunnel.
 - Saved logins are gone: no `logins`, `login-link` or `forget-login` commands, no Saved logins card in Settings, no `/v1/logins` and no `login` kind of one-time link. Stealthbox never types a password: when a site wants one, you sign in in the console in your agent's browser, and every browser opened after is signed in.
 - Set up from anywhere: `stealthbox share` works before there is a console password and gives a one-time link through the share to choose one; the model key's link opens through the share too.
 - `chat`, `wait` and `smoke` wait 75 seconds unless told. `key` has no `--wait`: run `stealthbox status` to see the key is set.
@@ -92,7 +93,7 @@ The first release of the rewrite (version 2).
 
 **Operators.**
 - Install: `curl -fsSL https://raw.githubusercontent.com/jonclegg/stealthbox/main/install.sh | sh` (macOS, Linux) or `install.ps1` (Windows). Without a container engine the installer changes nothing and exits 3 until `STEALTHBOX_INSTALL_DOCKER=yes` is set.
-- The image is `ghcr.io/jonclegg/stealthbox:<release>` (amd64 and arm64), about 2 GB, downloaded once per release. A copy of the repository with no release builds the image on the computer instead.
+- The image (amd64 and arm64) is about 2 GB, downloaded once per release. A copy of the repository with no release builds the image on the computer instead.
 - `/input` moving like a person needs nothing from an operator and costs nothing.
 - An install without a release (built on this computer) now builds its image at every `stealthbox start`, so `update` or a pull of a clone runs the new code; before, start kept the image that was there. With nothing changed the build is Docker's cache, about a second; after a change it rebuilds only the changed layers (a minute or two for a code change), and the box is recreated, cutting off any task at work. Nothing to do.
 - Saved logins removed: an install that saved any keeps `logins.enc` and `logins.key` in `~/.stealthbox/data`; nothing reads them any more, and they can be deleted. Sites already signed in stay signed in through the browser profile. No cost.
@@ -103,5 +104,5 @@ The first release of the rewrite (version 2).
 - The egress table no longer learns from runs: the report a task's run sent when its page settled on a site went with the move to another way out mid-run. A browser keeps the way out it opened on (`stealthbox open --site <site>` picks the site's). Nothing to do.
 - `STEALTHBOX_CONTAINER` may be set in `box/.env` as well as the environment; compose and both launchers read it alike. Nothing to do on an existing install.
 - Not yet verified on real machines: the Windows launcher and installer, a first release and its image, the PCI device copy the launcher makes for the `linux` host kind.
-- First real-site run of this version, on 2026-11-21, on a test box with no proxy and fresh notes: the twelve nightly tasks were run twice. 11 of 12 finished in each pass. The ticketing site blocked the box's address both times and the task asked for a person. Answers were checked against the final screenshot: 10 of 12 right in the first pass (the hotel task returned today's price because the model was not told the date; since fixed) and 11 of 12 in the second. Model cost was $0.10 for the first pass and $0.25 for the second; five steps on the stronger model made up $0.12 of the second total. The previous version finished 130 of 144 over twelve nights, with a proxy available for two of the sites and notes kept between nights.
+- First real-site run of this version, on 2026-11-21, on a test box with no proxy and fresh notes: the twelve nightly tasks were run twice. 11 of 12 finished in each pass. The ticketing site blocked the box's address both times and the task asked for a person. Answers were checked against the final screenshot: 10 of 12 right in the first pass (the hotel task returned today's price because the model was not told the date; since fixed) and 11 of 12 in the second. Model cost was $0.10 for the first pass and $0.25 for the second; five steps on the stronger model made up $0.12 of the second total.
 - Not run at all: anything on Windows; a Mac host; a host with a GPU; the proxy way out; the console in iOS Safari. A public install is not possible until the prebuilt release files, which today sit in a private repository, can be downloaded by anyone.

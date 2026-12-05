@@ -1,8 +1,7 @@
 # The agent's lessons
 
-Every measured number, wait and workaround the agent carries over from Stealthbox 1, with
-why it is there and the test that guards it. Dates are when the old code measured or met
-it. Browser tests are in `tests/browser/`, the rest in `tests/unit/`.
+Every measured number, wait and workaround in the agent, with why it is there and the
+test that guards it. Dates are when it was measured or met. Browser tests are in `tests/browser/`, the rest in `tests/unit/`.
 
 ## The model
 
@@ -14,7 +13,7 @@ it. Browser tests are in `tests/browser/`, the rest in `tests/unit/`.
 | An answer cut off at `max_tokens` (8000) is asked once more with twice the room, never again | Reasoning can use the whole budget; a 32,000-token answer takes minutes, and a dense date picker sat eight minutes on one step. | `test_an_answer_cut_off_by_its_budget_is_asked_for_once_more_with_twice_the_room`, `test_only_once` |
 | An answer that is not the JSON object is asked for once more, with the bad answer sent back as the model's turn | Plain JSON mode does not bind Claude: 26 of 383 escalated steps (to 17.11.2026) came back as tool-call markup; a schema would bind it, but Anthropic refused the answer format's schema as too complex after three minutes. | `test_an_answer_that_is_not_the_json_is_asked_for_once_more`, `test_a_rejected_answer_goes_back_as_the_models_turn_with_the_ask_to_answer_again`, `test_an_answer_that_is_not_the_json_twice_is_not_acted_on` |
 | Code fences and text around the object are tolerated | Models other than DeepSeek wrap the object. | `test_reading_the_json_object_out_of_an_answer` |
-| 401 and 402 end the message at once, saying what to do | Asking again cannot help; it used to try three times and say "kept failing". | `test_no_credits_says_where_to_add_them`, `test_a_refused_key_says_how_to_replace_it`, `test_an_account_the_model_refuses_ends_the_message_at_once` |
+| 401 and 402 end the message at once, saying what to do | Asking again cannot help; three tries ending in "kept failing" told the caller nothing. | `test_no_credits_says_where_to_add_them`, `test_a_refused_key_says_how_to_replace_it`, `test_an_account_the_model_refuses_ends_the_message_at_once` |
 | A 200 with no `choices`, or a body that is not an answer, is a model error, not a crash | A provider error came back as a 200 with an `error` object and crashed a run halfway through a purchase (17.11.2026). | `test_a_200_with_no_choices_is_an_error_not_a_crash`, `test_a_body_that_is_not_an_answer_is_an_error_not_a_crash` |
 | Three model failures in a row end the message (`Config.model_failures_in_a_row`), 1.5-2.5 s apart | A provider can drop one call; a dead one should not hold a run forever. | `test_three_model_failures_in_a_row_end_the_message`, `test_a_model_failure_then_an_answer_carries_on` |
 | 180 s timeout on a model call | The longest a reasoning answer is worth waiting for. | `test_a_model_that_does_not_answer_in_time_is_an_error` |

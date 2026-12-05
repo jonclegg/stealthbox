@@ -50,10 +50,10 @@ BROWSER_GONE = ("Your browser {browser} is gone, and a task stays in the browser
                 "<new-task-id> --message-id <new-message-id> \"<message>\"`.")
 NO_PAGE_OPEN = ("Your browser {browser} has no page open: open one in it and bring it to the front, then send the "
                 "message again with {send}.")
-# A task from before browsers per bot names none, and takes no message.
-OLD_TASK = ("Task {id} is from before browsers per bot and cannot go on: close it with `stealthbox close-task {id}`, "
-            "open a browser with `stealthbox open`, and start a new task in it with `stealthbox chat --browser <id> "
-            "--task <new-task-id> --message-id <new-message-id> \"<message>\"`.")
+# A task whose log names no browser takes no message.
+NO_BROWSER_TASK = ("Task {id} has no browser and cannot go on: close it with `stealthbox close-task {id}`, "
+                   "open a browser with `stealthbox open`, and start a new task in it with `stealthbox chat --browser <id> "
+                   "--task <new-task-id> --message-id <new-message-id> \"<message>\"`.")
 BROWSER_MAYBE_GONE = ("Stealthbox has stopped working in your browser {browser}; task.result.text says whether its "
                       "page is still open.")
 
@@ -68,7 +68,7 @@ def task_next(task: dict) -> str:
     """One instruction for the task as it stands, after what to do with the caller's browser."""
     state = task["state"]
     if task["browser"] is None and state != "working":
-        return OLD_TASK.format(id=task["id"])
+        return NO_BROWSER_TASK.format(id=task["id"])
     if state == "working":
         return in_browser(task, LEAVE_THE_BROWSER) + working(task)
     if state == "waiting":
