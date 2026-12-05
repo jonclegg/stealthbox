@@ -424,7 +424,7 @@ def test_a_run_in_a_browser_with_no_page_says_to_open_one_and_send_again(run, ap
         f"again with `stealthbox chat --task nopage --message-id <new-message-id> \"<message>\"`.")
 
 
-def test_a_task_from_before_browsers_per_bot_waiting_for_the_owner_says_it_cannot_go_on(run, api):
+def test_a_task_with_no_browser_waiting_for_the_owner_says_it_cannot_go_on(run, api):
     """Its log names no browser and its question is for the user: read, never a crash."""
     log = TaskLog(api.data.task("oldtask") / "log.jsonl")
     log.append("created", "caller", 1_700_000_000.0)
@@ -437,7 +437,7 @@ def test_a_task_from_before_browsers_per_bot_waiting_for_the_owner_says_it_canno
     assert result.code == 0, result.out
     assert result.json["task"]["waiting"]["url"] == "http://127.0.0.1:8423/console#oldtask", "never #None"
     assert result.json["next"] == (
-        "Task oldtask is from before browsers per bot and cannot go on: close it with `stealthbox close-task "
+        "Task oldtask has no browser and cannot go on: close it with `stealthbox close-task "
         "oldtask`, open a browser with `stealthbox open`, and start a new task in it with `stealthbox chat "
         "--browser <id> --task <new-task-id> --message-id <new-message-id> \"<message>\"`.")
     assert "Question for the owner:" in run("task", "oldtask").out

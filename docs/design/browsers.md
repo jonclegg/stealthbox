@@ -130,4 +130,4 @@ Where the build had to choose, or the design could not work exactly as written:
   way out it opened on.
 - A dialog left open while a task waited is put to the model when the run carries on, as
   any dialog in a bot's page is, instead of being dismissed.
-- Tasks from before this change named no browser and take no new message.
+- A task whose log names no browser takes no new message.

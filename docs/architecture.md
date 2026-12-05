@@ -22,8 +22,8 @@ what is written here.
 - **Seams where tests need them, nowhere else.** The model, the screen and input, the
   browser pool and the box are each behind a small protocol. The product has one
   implementation of each; tests have a fake. No other indirection.
-- **Every lesson has a test.** A number, a wait or a workaround carried over from
-  Stealthbox 1 goes in `docs/lessons/<area>.md` with the test that guards it.
+- **Every lesson has a test.** A measured number, a wait or a workaround goes in
+  `docs/lessons/<area>.md` with the test that guards it.
 - **Fail fast.** No silent fallbacks. `try/except` only where the outside world comes in
   (HTTP, the model, the browser, the disk at startup).
 - Full words in names. Imports at the top. Settings and limits live in `config.py` and
@@ -35,7 +35,7 @@ In: the box, a browser per bot, the agent, tasks, the CLI, the console (watch, t
 `stealthbox share` (a Cloudflare quick tunnel), the installers, the smoke test, one
 document for bots.
 
-Out (they stay in Stealthbox 1): site tools and the `/mcp` endpoint, MCP servers the agent
+Out: site tools and the `/mcp` endpoint, MCP servers the agent
 calls, wallet and profiles, recordings, Google sign-in to the console, agent keys, the
 hosted tunnel, the main-browser tab manager.
 
@@ -296,7 +296,7 @@ POST /console/sign-in  form `password` (and `task`): 303 to `/console` or `/cons
 Long waits stop at 25 seconds: a Cloudflare tunnel ends a request at 100, and it holds
 server-sent events back, so there is no event stream.
 
-Console sign-in keeps Stealthbox 1's rules: scrypt password, 5 wrong tries lock a visitor
+Console sign-in rules: scrypt password, 5 wrong tries lock a visitor
 out for 15 minutes, 30 across all visitors lock everyone, a device cookie lasts 30 days
 and is bound to the Host it was made for, a POST with a foreign Origin is refused. Setting
 a new password signs every device out.
@@ -464,7 +464,7 @@ One image. A supervisor (PID 1 is tini) starts the display, the window manager, 
 control server and the API, restarts the API when it exits, and reports ready only when
 the browser answers.
 
-The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because the agent,
+The control server (`stealthbox.box`) keeps a fixed interface, because the agent,
 `examples/` and outside CDP clients depend on it:
 
 - CDP on 9222, byte for byte, with the socket address rewritten: a session browser's at
@@ -499,7 +499,7 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
   WebSocket to it.
 - `GET /egress`, `POST /egress/report`: which way out a site gets, from the bot-check module.
 
-What decides how the browser looks to a site is carried over exactly, as data and as
+What decides how the browser looks to a site is pinned, as data and as
 tested code: the persona assembly, the Chrome flags per persona, the fonts, the window
 model, the input timing, GeoIP timezone and locale, WebRTC and TCP handling, the
 Patchright driver patches. `docs/lessons/box.md` lists each with its test.

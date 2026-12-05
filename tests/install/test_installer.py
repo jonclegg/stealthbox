@@ -492,23 +492,15 @@ def test_run_from_its_own_folder_the_consent_line_runs_that_file_again(published
     assert "If they agree, run: STEALTHBOX_INSTALL_DOCKER=yes sh install.sh --json  " in outcome.json()["next"]
 
 
-def test_an_install_from_before_the_rename_stops_with_the_owners_steps(published):
-    (published.home / ".stealthbox2" / "app").mkdir(parents=True)
-    outcome = published.installer("--json")
-    assert outcome.code == 4 and outcome.needs_line() == "user"
-    body = outcome.json()
-    assert "before Stealthbox's rename" in body["error"] and "docker rm -f stealthbox2" in body["next"]
-    assert not (published.home / ".stealthbox" / "app").exists()
-
-
-def test_a_stealthbox_1_install_stops_with_the_owners_steps(published):
+def test_an_app_folder_that_is_not_stealthbox_stops_with_the_owners_steps(published):
     (published.home / ".stealthbox" / "app" / "agent").mkdir(parents=True)
     outcome = published.installer("--json")
-    assert outcome.code == 4 and "version 1" in outcome.json()["error"]
+    assert outcome.code == 4 and outcome.needs_line() == "user"
+    assert "holds something that is not Stealthbox" in outcome.json()["error"]
     assert (published.home / ".stealthbox" / "app" / "agent").is_dir()
 
 
-def test_another_home_is_not_held_up_by_earlier_installs(published):
-    (published.home / ".stealthbox2" / "app").mkdir(parents=True)
+def test_another_home_is_not_held_up_by_the_default_folder(published):
+    (published.home / ".stealthbox" / "app" / "agent").mkdir(parents=True)
     outcome = published.installer("--json", extra_environment={"STEALTHBOX_HOME": str(published.home / "elsewhere")})
     assert outcome.code == 0, outcome.stderr

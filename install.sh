@@ -567,17 +567,12 @@ start_box() {
   exit "$code"
 }
 
-# Installs this one must not land on, in the default folder only (STEALTHBOX_HOME picks another):
-# v2.0.0-v2.0.2 lived in ~/.stealthbox2 with a box named stealthbox2, which would hold the ports;
-# Stealthbox 1 lived in ~/.stealthbox, whose app this would replace. Only the owner can move them.
-check_earlier_installs() {
+# In the default folder only (STEALTHBOX_HOME picks another): an app folder that is not
+# Stealthbox's would be replaced. Only the owner can move it.
+check_home_is_free() {
   [ -z "${STEALTHBOX_HOME:-}" ] || return 0
-  if [ -d "$HOME/.stealthbox2" ]; then
-    needs_user "an install from before Stealthbox's rename is on this computer, in $HOME/.stealthbox2 (its box is the container stealthbox2)" \
-      "Ask the owner to remove it: $HOME/.stealthbox2/app/bin/stealthbox stop  then: docker rm -f stealthbox2  then move $HOME/.stealthbox2 out of the way (its data folder is in it). Then run the installer again. Its sign-ins are in the volume stealthbox2_profile; https://github.com/jonclegg/stealthbox/blob/main/docs/release.md (v2.1.0) says how to keep them."
-  fi
   if [ -d "$HOME_DIR/app" ] && [ ! -f "$HOME_DIR/app/box/compose.yml" ]; then
-    needs_user "an older Stealthbox (version 1) is installed in $HOME_DIR" \
+    needs_user "$HOME_DIR/app holds something that is not Stealthbox" \
       "Ask the owner to stop it (in $HOME_DIR/app: docker compose down) and move $HOME_DIR out of the way, then run the installer again."
   fi
 }
@@ -593,7 +588,7 @@ main() {
     esac
   done
   preflight
-  check_earlier_installs
+  check_home_is_free
   case "$(uname -s)" in
     Darwin) ensure_mac_engine ;;
     Linux) ensure_linux_engine ;;

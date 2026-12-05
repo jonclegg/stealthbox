@@ -570,7 +570,7 @@ class BoxBrowser:
     def cut_off(self) -> None:
         """For the watchdog, on its own thread, when a call in the bot's page is still stuck
         after its script was stopped: the run's Patchright driver is killed, so the blocked
-        call fails and the worker is free, as Stealthbox 1 killed its driver. The bot's page
+        call fails and the worker is free. The bot's page
         and its browser stay as they are. The worker starts a new driver after the run."""
         self.cut.set()
         os.kill(driver_process_id(self.playwright), signal.SIGKILL)

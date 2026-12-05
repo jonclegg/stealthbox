@@ -35,7 +35,7 @@ def test_settings_opens_over_the_console_and_closes_three_ways(console, server, 
     expect(page.locator("#strip")).to_be_visible()
     # Nothing to fill in until it is asked for.
     expect(page.locator("#password-form")).to_be_hidden()
-    expect(dialog.locator("#version")).to_have_text(re.compile(r"^Stealthbox \S+$"))
+    expect(dialog.locator("#version")).to_have_text(re.compile(r"^Version \S+$"))
     console.assert_fits()
     console.tap(dialog.get_by_role("button", name="Close"))
     expect(dialog).to_be_hidden()

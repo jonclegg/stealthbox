@@ -1,5 +1,5 @@
 """The persona and Chrome's command line are what websites measure: for a table of
-seeds, display sizes and hosts they must equal what Stealthbox 1's launch chain gave
+seeds, display sizes and hosts they must equal what the reference launch chain gave
 Chrome. The expectations were made by running that code
 (tests/support/box/make_persona_fixtures.py) and are stored in box_fixtures/."""
 
@@ -83,7 +83,7 @@ def test_the_profile_preferences_and_gpu_cache_marker_equal_the_old_ones(entry, 
     marker = tmp_path / "VulkanBackend"
     assert (marker.read_text() if marker.exists() else None) == entry["vulkan_backend"]
     if platform == "linux":
-        # Stealthbox 1 left Chrome's password manager on for the Linux persona: fixed.
+        # The reference left Chrome's password manager on for the Linux persona: fixed.
         assert entry["preferences"] is None
         assert preferences == {"credentials_enable_service": False, "credentials_enable_autosignin": False,
                                "profile": {"password_manager_enabled": False}}

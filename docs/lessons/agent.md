@@ -1,8 +1,7 @@
 # The agent's lessons
 
-Every measured number, wait and workaround the agent carries over from Stealthbox 1, with
-why it is there and the test that guards it. Dates are when the old code measured or met
-it. Browser tests are in `tests/browser/`, the rest in `tests/unit/`.
+Every measured number, wait and workaround in the agent, with why it is there and the
+test that guards it. Dates are when it was measured or met. Browser tests are in `tests/browser/`, the rest in `tests/unit/`.
 
 ## The model
 
