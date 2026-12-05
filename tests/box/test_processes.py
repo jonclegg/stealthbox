@@ -54,7 +54,9 @@ def paste_over_rfb(path: str, text: str) -> None:
         def receive(size: int) -> bytes:
             data = b""
             while len(data) < size:
-                data += connection.recv(size - len(data))
+                chunk = connection.recv(size - len(data))
+                assert chunk, "x11vnc closed the connection"
+                data += chunk
             return data
 
         receive(12)
@@ -116,8 +118,8 @@ def test_a_session_browser_runs_on_its_own_display_with_its_own_rfb_server(playw
 def test_a_paste_from_a_viewer_that_just_connected_reaches_the_page(playwright):
     """x11vnc used to own the clipboard only 8 to 45 seconds after its first viewer came."""
     opened = box_post(f"/sessions/{TASK}/open")
+    browser = playwright.chromium.connect_over_cdp(f"{BOX}/sessions/{TASK}")
     try:
-        browser = playwright.chromium.connect_over_cdp(f"{BOX}/sessions/{TASK}")
         page = browser.contexts[0].new_page()
         page.set_content("<textarea id=field style='width:400px;height:200px'></textarea>")
         page.bring_to_front()
@@ -125,9 +127,10 @@ def test_a_paste_from_a_viewer_that_just_connected_reaches_the_page(playwright):
         send_input(page, [{"type": "click", "x": box["x"] + 20, "y": box["y"] + 20}], browser=TASK)
         page.wait_for_function("document.activeElement.id === 'field'")
         paste_over_rfb(opened["rfb_socket"], "pasted from the console")
-        page.wait_for_function("document.querySelector('#field').value === 'pasted from the console'", timeout=5000)
-        browser.close()
+        page.wait_for_function("document.querySelector('#field').value === 'pasted from the console'",
+                               timeout=5000)
     finally:
+        browser.close()
         box_post(f"/sessions/{TASK}/close")
 
 

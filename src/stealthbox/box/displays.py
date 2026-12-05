@@ -128,7 +128,8 @@ def start(number: int, size: str, on_gpu: bool, seconds: float, screens: Path) -
     environment = {**os.environ, "DISPLAY": display.name}
     # Window manager first: Chrome's --start-maximized is a no-op without one.
     display.processes.insert(0, processes.start(["openbox"], environment))
-    display.processes.insert(0, processes.start(rfb_server_command(number, socket_path), rfb_server_environment()))
+    rfb_server = processes.start(rfb_server_command(number, socket_path), rfb_server_environment())
+    display.processes.insert(0, rfb_server)
     return display
 
 
