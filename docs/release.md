@@ -4,7 +4,7 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
-## Unreleased
+## v2.1.3 (2026-12-05)
 
 **For users.**
 - Pasting into the browser from the console works (2026-12-05). The text never reached the remote browser: x11vnc, which serves each browser's screen, takes 8 to 45 seconds after a viewer connects before it can own the clipboard, and a paste in that time left the clipboard empty for as long as the console stayed open. The Paste button and Ctrl+V / ⌘V on the screen now paste at once.
