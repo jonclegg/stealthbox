@@ -269,6 +269,7 @@ class BoxConfig:
 
     # Limits
     browser_start_seconds: float = 45.0      # several browsers starting at once took over 10 s
+    openbox_reconfigure_seconds: float = 10.0  # openbox denies EWMH desktops while it reloads
     hang_check_seconds: float = 30.0
     hang_check_timeout_seconds: float = 10.0
     hung_seconds: float = 120.0

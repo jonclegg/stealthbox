@@ -4,6 +4,13 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
+## Unreleased
+
+**For users.**
+- Opening a browser no longer fails now and then with a 500 when bots open several at once (2026-12-05). Stealthbox sets the new browser's desktop count right after openbox reloads its settings, and openbox refuses that until it has finished reloading: 16 of 80 opens failed so in a benchmark run with two bots. The open now waits up to 10 seconds for openbox, and fails with the reason if it still refuses.
+
+**For operators.** Nothing to do beyond the update that carries it. No cost.
+
 ## v2.1.3 (2026-12-05)
 
 **For users.**

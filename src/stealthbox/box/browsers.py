@@ -299,8 +299,18 @@ class Launcher:
                                                            env={**os.environ, "DISPLAY": display})
         if await reconfigure.wait() != 0:
             raise BrowserError(f"openbox on {display} did not take its new desktop", 500)
-        # The desktop count in rc.xml is read only when openbox starts; set it now.
-        await native_input.run_xdotool(["set_num_desktops", "1"], display)
+        # The desktop count in rc.xml is read only when openbox starts; set it now. While
+        # openbox reloads it does not yet claim _NET_NUMBER_OF_DESKTOPS, and xdotool refuses:
+        # 16 of 80 opens failed so with two browsers opening at once (2026-12-05).
+        deadline = time.monotonic() + self.config.openbox_reconfigure_seconds
+        while True:
+            try:
+                await native_input.run_xdotool(["set_num_desktops", "1"], display)
+                return
+            except RuntimeError as error:
+                if "_NET_NUMBER_OF_DESKTOPS" not in str(error) or time.monotonic() >= deadline:
+                    raise BrowserError(f"openbox on {display} did not take one desktop: {error}", 500) from error
+            await asyncio.sleep(0.1)
 
     async def wait_for_cdp(self, process: Process, port: int) -> bool:
         deadline = time.monotonic() + self.config.browser_start_seconds
