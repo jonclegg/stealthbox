@@ -226,3 +226,65 @@ def test_openbox_configs_written_at_once_from_threads_are_each_whole(tmp_path):
         thread.join()
     assert failures == [] and path.read_text() in contents
     assert [file.name for file in path.parent.iterdir()] == ["rc.xml"]
+
+
+class Reconfigure:
+    async def wait(self):
+        return 0
+
+
+@pytest.fixture
+def desktop_setup(tmp_path, monkeypatch):
+    config = BoxConfig(data_dir=tmp_path, persona="windows", display_size="1920x1080", openbox_reconfigure_seconds=0.5)
+    found = Launcher(config, SimpleNamespace(), Egress(tmp_path / "egress-table.json", None, lambda proxy: "81.2.69.142"),
+                     Host("x86_64", None, frozenset({"Liberation Sans"})), Catalogue.load())
+    monkeypatch.setattr(browsers_module, "OPENBOX_SYSTEM_CONFIG", SimpleNamespace(read_text=lambda: "<openbox_config/>"))
+    monkeypatch.setattr(browsers_module, "OPENBOX_CONFIG", tmp_path / "rc.xml")
+    monkeypatch.setattr(browsers_module.chrome, "openbox_config", lambda system, desktop: system)
+
+    async def reconfigure(*argv, env=None):
+        return Reconfigure()
+
+    monkeypatch.setattr(browsers_module.asyncio, "create_subprocess_exec", reconfigure)
+    return found
+
+
+RELOADING = RuntimeError("xdotool set_num_desktops 1 failed: Your windowmanager claims not to support "
+                         "_NET_NUMBER_OF_DESKTOPS, so the attempt to change the number of desktops was aborted.")
+
+
+async def test_one_desktop_waits_for_openbox_to_finish_reloading(desktop_setup, monkeypatch):
+    calls = []
+
+    async def run_xdotool(argv, display):
+        calls.append(argv)
+        if len(calls) < 3:
+            raise RELOADING
+        return ""
+
+    monkeypatch.setattr(browsers_module.native_input, "run_xdotool", run_xdotool)
+    await desktop_setup.reserve_desktop({}, ":100")
+    assert calls == [["set_num_desktops", "1"]] * 3
+
+
+async def test_an_openbox_that_never_takes_one_desktop_fails_the_open(desktop_setup, monkeypatch):
+    async def run_xdotool(argv, display):
+        raise RELOADING
+
+    monkeypatch.setattr(browsers_module.native_input, "run_xdotool", run_xdotool)
+    with pytest.raises(BrowserError, match="did not take one desktop") as raised:
+        await desktop_setup.reserve_desktop({}, ":100")
+    assert raised.value.status == 500
+
+
+async def test_another_xdotool_failure_is_not_waited_out(desktop_setup, monkeypatch):
+    calls = []
+
+    async def run_xdotool(argv, display):
+        calls.append(argv)
+        raise RuntimeError("xdotool set_num_desktops 1 failed: Can't open display")
+
+    monkeypatch.setattr(browsers_module.native_input, "run_xdotool", run_xdotool)
+    with pytest.raises(BrowserError):
+        await desktop_setup.reserve_desktop({}, ":100")
+    assert len(calls) == 1
