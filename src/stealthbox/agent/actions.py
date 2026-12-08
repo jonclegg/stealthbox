@@ -250,11 +250,13 @@ def press(run: Run, decision: Decision) -> str:
 
 def hold(run: Run, decision: Decision) -> str:
     ms = decision.hold_ms or HOLD_MS
+    page = facts(run.page)
     started = time.monotonic()
-    run.send(input.hold(run.cursor(), decision.x, decision.y, ms, run.platform))
-    held = round((time.monotonic() - started) * 1000)
+    run.send(input.hold(run.cursor(), decision.x, decision.y, ms, run.platform, (page["width"], page["height"])))
+    took = time.monotonic() - started
     run.pause(input.AFTER_HOLD)
-    return f"hold ({decision.x},{decision.y}) {held}ms"
+    # The press is ms long; the rest of the time went on looking over the page and reaching.
+    return f"hold ({decision.x},{decision.y}) {ms}ms, {took:.1f} s with the look over the page"
 
 
 def drag(run: Run, decision: Decision) -> str:

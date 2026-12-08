@@ -73,6 +73,7 @@ HOLD_SETTLE_MS = (150, 300)
 # on the second hold) (08.12.2026, stealthbox-bench HOLD-LAB.md).
 HOLD_LOOK_REACHES = (4, 8)
 HOLD_LOOK_SPREAD = (200.0, 150.0)       # how far from the button, across and down, at most
+HOLD_LOOK_EDGE = 12.0                   # and never nearer the page's edge than this
 HOLD_LOOK_PAUSE_MS = (300, 1100)
 # Slider checks score the path, not the endpoints: eased, jittered, overshooting, settling.
 DRAG_SETTLE_MS = (120, 250)
@@ -232,19 +233,28 @@ def click(start: Cursor, x: float, y: float, platform: str, steady_hand: bool = 
     return move(start, x, y, platform, steady_hand) + [sleep(CLICK_SETTLE_MS), {"type": "click"}]
 
 
-def look_over(start: Cursor, x: float, y: float, platform: str) -> tuple[list[dict], Cursor]:
-    """Reaches to points around (x, y), each followed by a pause, and where the hand ends."""
+def around(centre: float, spread: float, size: float) -> float:
+    """A point within spread of centre and inside the page (0..size) by HOLD_LOOK_EDGE: on
+    the page, never piled up on its edge."""
+    low = max(HOLD_LOOK_EDGE, centre - spread)
+    high = min(size - HOLD_LOOK_EDGE, centre + spread)
+    return random.uniform(low, high) if low < high else centre
+
+
+def look_over(start: Cursor, x: float, y: float, platform: str,
+              view: tuple[float, float]) -> tuple[list[dict], Cursor]:
+    """Reaches to points around (x, y) on a page view = (width, height), each followed by a
+    pause, and where the hand ends."""
     actions, here = [], start
     for _ in range(random.randint(*HOLD_LOOK_REACHES)):
-        there = Cursor(max(0.0, x + random.uniform(-HOLD_LOOK_SPREAD[0], HOLD_LOOK_SPREAD[0])),
-                       max(0.0, y + random.uniform(-HOLD_LOOK_SPREAD[1], HOLD_LOOK_SPREAD[1])))
+        there = Cursor(around(x, HOLD_LOOK_SPREAD[0], view[0]), around(y, HOLD_LOOK_SPREAD[1], view[1]))
         actions += move(here, there.x, there.y, platform) + [sleep(HOLD_LOOK_PAUSE_MS)]
         here = there
     return actions, here
 
 
-def hold(start: Cursor, x: float, y: float, ms: int, platform: str) -> list[dict]:
-    looking, here = look_over(start, x, y, platform)
+def hold(start: Cursor, x: float, y: float, ms: int, platform: str, view: tuple[float, float]) -> list[dict]:
+    looking, here = look_over(start, x, y, platform, view)
     return looking + move(here, x, y, platform) + [
         sleep(HOLD_SETTLE_MS), {"type": "down"}, {"type": "path", "points": drift(x, y, ms)}, {"type": "up"}]
 

@@ -19,6 +19,7 @@ from stealthbox.box.input import (
 )
 
 ORIGIN = (0, 0)
+VIEW = (1280.0, 720.0)
 
 
 def timeline(steps):
@@ -41,7 +42,7 @@ def test_page_zoom_scales_css_pixels():
 
 
 def steps_by_hand(actions, start=Cursor(0, 0), platform="Win32"):
-    return timeline([step for action in by_hand(check_actions(actions), start, platform)
+    return timeline([step for action in by_hand(check_actions(actions), start, platform, VIEW)
                      for step in xdotool_steps(action, ORIGIN)])
 
 
@@ -76,7 +77,7 @@ def test_a_reach_starts_where_the_pointer_really_is():
 def test_the_next_reach_starts_where_the_last_one_ended():
     random.seed(6)
     actions = by_hand(check_actions([{"type": "click", "x": 500, "y": 300}, {"type": "move", "x": 520, "y": 310}]),
-                      Cursor(0, 0), "Win32")
+                      Cursor(0, 0), "Win32", VIEW)
     second = [action for action in actions if action["type"] == "path"][-1]["points"]
     assert math.dist(second[0][:2], (500, 300)) < 25
 
@@ -84,7 +85,7 @@ def test_the_next_reach_starts_where_the_last_one_ended():
 @pytest.mark.parametrize("platform, poll_ms", [("MacIntel", 16.7), ("Win32", 8.0), ("Linux x86_64", 8.0)])
 def test_a_reach_reports_at_the_platforms_mouse_rate(platform, poll_ms):
     random.seed(8)
-    gaps = [ms for action in by_hand([{"type": "move", "x": 600, "y": 400}], Cursor(0, 0), platform)
+    gaps = [ms for action in by_hand([{"type": "move", "x": 600, "y": 400}], Cursor(0, 0), platform, VIEW)
             if action["type"] == "path" for _x, _y, ms in action["points"]]
     at_rate = [gap for gap in gaps if abs(gap - poll_ms) <= human.POLL_JITTER_MS + 1e-9]
     assert len(at_rate) / len(gaps) > 0.6
@@ -94,7 +95,7 @@ def test_a_reach_reports_at_the_platforms_mouse_rate(platform, poll_ms):
 def test_a_steady_click_has_no_corrections():
     random.seed(10)
     for _ in range(30):
-        actions = by_hand(check_actions([{"type": "click", "x": 700, "y": 100, "steady": True}]), Cursor(0, 0), "Win32")
+        actions = by_hand(check_actions([{"type": "click", "x": 700, "y": 100, "steady": True}]), Cursor(0, 0), "Win32", VIEW)
         points = [point for action in actions if action["type"] == "path" for point in action["points"]]
         assert all(ms < 30 for _x, _y, ms in points), "no near-stop before a correction"
 
@@ -104,16 +105,16 @@ def test_a_click_where_the_pointer_already_is_presses_without_a_reach():
     already is, after a person's moment, with no reach (a reach adds 120 ms or more)."""
     random.seed(13)
     for start in (Cursor(500, 300), Cursor(501.5, 299)):
-        actions = by_hand(check_actions([{"type": "click", "x": 500, "y": 300}]), start, "Win32")
+        actions = by_hand(check_actions([{"type": "click", "x": 500, "y": 300}]), start, "Win32", VIEW)
         assert [action["type"] for action in actions] == ["sleep", "click"]
         assert human.CLICK_SETTLE_MS[0] <= actions[0]["ms"] <= human.CLICK_SETTLE_MS[1]
-    assert by_hand([{"type": "move", "x": 500, "y": 300}], Cursor(500, 301), "Win32") == []
-    assert len(by_hand([{"type": "click", "x": 500, "y": 300}], Cursor(504, 300), "Win32")) == 3
+    assert by_hand([{"type": "move", "x": 500, "y": 300}], Cursor(500, 301), "Win32", VIEW) == []
+    assert len(by_hand([{"type": "click", "x": 500, "y": 300}], Cursor(504, 300), "Win32", VIEW)) == 3
 
 
 def test_a_path_is_passed_through_untouched():
     path = {"type": "path", "points": [[10, 20, 0], [15.4, 22.6, 16], [400, 300, 1]]}
-    assert by_hand([path], Cursor(0, 0), "Win32") == [path]
+    assert by_hand([path], Cursor(0, 0), "Win32", VIEW) == [path]
 
 
 def test_a_click_names_its_button():

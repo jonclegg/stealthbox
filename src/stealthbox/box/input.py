@@ -155,7 +155,7 @@ def check_duration(steps: list[Step], limits: Limits) -> None:
         raise InputError(f"the input would take {planned:.1f} s; one request is at most {limits.seconds:g} seconds")
 
 
-def by_hand(actions: list[dict], start: Cursor, platform: str) -> list[dict]:
+def by_hand(actions: list[dict], start: Cursor, platform: str, view: tuple[float, float]) -> list[dict]:
     """The actions with every move to a point made as a hand makes it (agent/input.py, the
     agent's own), from where the pointer is, at platform's (navigator.platform) mouse
     rate: click at a point, move, hold and drag become paths, settles, presses. The rest
@@ -175,7 +175,7 @@ def by_hand(actions: list[dict], start: Cursor, platform: str) -> list[dict]:
         elif kind == "move":
             reached = [] if there else human.move(cursor, action["x"], action["y"], platform, steady_hand=steady)
         elif kind == "hold":
-            reached = human.hold(cursor, action["x"], action["y"], action["ms"], platform)
+            reached = human.hold(cursor, action["x"], action["y"], action["ms"], platform, view)
         elif kind == "drag":
             reached = human.drag(cursor, action["x"], action["y"], action["x2"], action["y2"], platform)
         else:
