@@ -116,10 +116,10 @@ def window_manager_answers(number: int) -> bool:
 
 
 def start(number: int, size: str, on_gpu: bool, seconds: float, screens: Path) -> Display:
-    """Start display :number and wait until it answers, then its window manager, until it
-    has claimed the display, and RFB server. Polled rather than slept: openbox started before X was ready failed to
-    connect and never retried, and --start-maximized was then a silent no-op for the
-    container's whole life."""
+    """Start display :number and wait until it answers, then its window manager and wait
+    until it has claimed the display, then its RFB server. Polled rather than slept:
+    openbox started before X was ready failed to connect and never retried, and
+    --start-maximized was then a silent no-op for the container's whole life."""
     remove_stale_locks(number)
     socket_path = rfb_socket(screens, number)
     # Left by an RFB server that was killed: x11vnc cannot listen over it.
@@ -135,7 +135,9 @@ def start(number: int, size: str, on_gpu: bool, seconds: float, screens: Path) -
     environment = {**os.environ, "DISPLAY": display.name}
     # Window manager first: Chrome's --start-maximized is a no-op without one.
     window_manager_log = Path(f"/tmp/openbox-{number}.log")
-    window_manager = processes.start(["openbox"], environment, log=window_manager_log)
+    # This display's openbox only: an earlier one's lines would mislead.
+    window_manager_log.unlink(missing_ok=True)
+    window_manager =processes.start(["openbox"], environment, log=window_manager_log)
     display.processes.insert(0, window_manager)
     # Polled too: a browser launched before openbox had claimed the display could not set
     # one desktop ("Your windowmanager claims not to support _NET_NUMBER_OF_DESKTOPS"), and
