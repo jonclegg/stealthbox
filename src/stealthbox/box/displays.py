@@ -141,7 +141,7 @@ def start(number: int, size: str, on_gpu: bool, seconds: float, screens: Path) -
     display.processes.insert(0, window_manager)
     # Polled too: a browser launched before openbox had claimed the display could not set
     # one desktop ("Your windowmanager claims not to support _NET_NUMBER_OF_DESKTOPS"), and
-    # 12 of 20 session browsers failed to open so on the Dell (2026-12-07).
+    # 12 of 20 session browsers failed to open so on a mac-linux-gpu host (2026-12-07).
     deadline = time.monotonic() + seconds
     while not window_manager_answers(number):
         if time.monotonic() > deadline or window_manager.poll() is not None:

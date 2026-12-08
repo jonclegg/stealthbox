@@ -117,7 +117,7 @@ def test_a_session_browser_runs_on_its_own_display_with_its_own_rfb_server(playw
 
 def test_session_browsers_opened_one_after_another_each_open():
     """Each opens on a new display; one launched before that display's openbox had claimed it
-    failed to set one desktop, and 12 of 20 opens failed so on the Dell (2026-12-07)."""
+    failed to set one desktop, and 12 of 20 opens failed so on a mac-linux-gpu host (2026-12-07)."""
     for _ in range(10):
         opened = box_post(f"/sessions/{TASK}/open")
         try:
