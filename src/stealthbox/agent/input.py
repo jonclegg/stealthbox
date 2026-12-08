@@ -68,9 +68,9 @@ DRIFT_STEP_MS = (40, 160)
 CLICK_SETTLE_MS = (80, 220)             # from arriving to pressing
 HOLD_SETTLE_MS = (150, 300)
 # Before a hold the hand wanders over the page for a few seconds, as a person reads the
-# check first. PerimeterX refused every hold that only reached the button and held (Fiverr,
-# fresh profile each: 0 of 8 holds) and passed one after this wandering every time (4 of 4,
-# on the second hold) (08.12.2026, stealthbox-bench HOLD-LAB.md).
+# check first. A press-and-hold check refused every hold that only reached the button and
+# held (a marketplace's check, fresh profile each: 0 of 8 holds) and passed one after this
+# wandering every time (4 of 4, on the second hold) (08.12.2026).
 HOLD_LOOK_REACHES = (4, 8)
 HOLD_LOOK_SPREAD = (200.0, 150.0)       # how far from the button, across and down, at most
 HOLD_LOOK_EDGE = 12.0                   # and never nearer the page's edge than this
