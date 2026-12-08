@@ -67,6 +67,13 @@ DRIFT_STEP_MS = (40, 160)
 
 CLICK_SETTLE_MS = (80, 220)             # from arriving to pressing
 HOLD_SETTLE_MS = (150, 300)
+# Before a hold the hand wanders over the page for a few seconds, as a person reads the
+# check first. PerimeterX refused every hold that only reached the button and held (Fiverr,
+# fresh profile each: 0 of 8 holds) and passed one after this wandering every time (4 of 4,
+# on the second hold) (08.12.2026, stealthbox-bench HOLD-LAB.md).
+HOLD_LOOK_REACHES = (4, 8)
+HOLD_LOOK_SPREAD = (200.0, 150.0)       # how far from the button, across and down, at most
+HOLD_LOOK_PAUSE_MS = (300, 1100)
 # Slider checks score the path, not the endpoints: eased, jittered, overshooting, settling.
 DRAG_SETTLE_MS = (120, 250)
 DRAG_GRIP_MS = (50, 150)
@@ -225,8 +232,20 @@ def click(start: Cursor, x: float, y: float, platform: str, steady_hand: bool = 
     return move(start, x, y, platform, steady_hand) + [sleep(CLICK_SETTLE_MS), {"type": "click"}]
 
 
+def look_over(start: Cursor, x: float, y: float, platform: str) -> tuple[list[dict], Cursor]:
+    """Reaches to points around (x, y), each followed by a pause, and where the hand ends."""
+    actions, here = [], start
+    for _ in range(random.randint(*HOLD_LOOK_REACHES)):
+        there = Cursor(max(0.0, x + random.uniform(-HOLD_LOOK_SPREAD[0], HOLD_LOOK_SPREAD[0])),
+                       max(0.0, y + random.uniform(-HOLD_LOOK_SPREAD[1], HOLD_LOOK_SPREAD[1])))
+        actions += move(here, there.x, there.y, platform) + [sleep(HOLD_LOOK_PAUSE_MS)]
+        here = there
+    return actions, here
+
+
 def hold(start: Cursor, x: float, y: float, ms: int, platform: str) -> list[dict]:
-    return move(start, x, y, platform) + [
+    looking, here = look_over(start, x, y, platform)
+    return looking + move(here, x, y, platform) + [
         sleep(HOLD_SETTLE_MS), {"type": "down"}, {"type": "path", "points": drift(x, y, ms)}, {"type": "up"}]
 
 

@@ -87,13 +87,29 @@ def test_a_click_waits_a_moment_on_the_target_then_clicks():
 
 def test_a_held_mouse_drifts_within_its_reach_for_the_hold():
     for _ in range(SAMPLES):
-        actions = human.hold(START, 300, 200, 8000, "Linux x86_64")
+        actions = human.hold(START, 300, 200, 8000, "Linux x86_64")[-5:]
         assert [action["type"] for action in actions] == ["path", "sleep", "down", "path", "up"]
+        assert actions[0]["points"][-1][:2] == [300, 200]
         assert 150 <= actions[1]["ms"] <= 300
         drift = actions[3]["points"]
         assert sum(ms for _x, _y, ms in drift) == 8000
         assert all(abs(x - 300) <= 2.5 and abs(y - 200) <= 2.5 for x, y, _ms in drift)
         assert len({(x, y) for x, y, _ms in drift}) > 10, "a held mouse is never still"
+
+
+def test_a_hold_wanders_over_the_page_for_a_few_seconds_first():
+    for _ in range(SAMPLES):
+        actions = human.hold(START, 300, 200, 8000, "Linux x86_64")
+        looking = actions[:-5]
+        assert [action["type"] for action in looking] == ["path", "sleep"] * (len(looking) // 2)
+        assert 4 <= len(looking) // 2 <= 8
+        assert all(300 <= action["ms"] <= 1100 for action in looking if action["type"] == "sleep")
+        ends = [action["points"][-1] for action in looking if action["type"] == "path"]
+        assert all(abs(x - 300) <= 200 and abs(y - 200) <= 150 for x, y, _ms in ends)
+        assert len({(round(x), round(y)) for x, y, _ms in ends}) == len(ends), "a different place each time"
+        seconds = sum(action["ms"] for action in looking if action["type"] == "sleep") / 1000 + sum(
+            ms for action in looking if action["type"] == "path" for _x, _y, ms in action["points"]) / 1000
+        assert 2.5 <= seconds <= 16
 
 
 def test_a_drag_eases_overshoots_and_settles():

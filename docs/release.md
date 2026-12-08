@@ -4,6 +4,13 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
+## Unreleased
+
+**For users.**
+- Press-and-hold checks (PerimeterX) pass more often (2026-12-08). Before a hold, the pointer now wanders over the page for a few seconds, 4 to 8 short moves near the button, as a person reads the check first; then it reaches the button and holds as before. On Fiverr's check, fresh profiles each time from a home connection, holds that only reached and held were refused 8 times out of 8; with the wandering the second hold passed in 4 tries out of 4. This applies to the helper's holds and to every `hold` a caller sends to `/input`. A hold takes about 3 to 9 seconds longer.
+
+**For operators.** Nothing to do once released (`stealthbox update`). No cost.
+
 ## v2.1.5 (2026-12-08)
 
 **For users.**
