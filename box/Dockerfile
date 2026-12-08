@@ -140,10 +140,10 @@ RUN mkdir -p /opt/stealthbox/llvmpipe-intel && if [ "$TARGETARCH" = amd64 ]; the
 # How the agent finds and works bot checks, and which egress a site gets: a compiled
 # module, closed source, from the release unless BOTCHECK_URL names a folder of its files.
 ARG BOTCHECK_REPO=jonclegg/stealthbox
-ARG BOTCHECK_TAG=botcheck-2
+ARG BOTCHECK_TAG=botcheck-3
 ARG BOTCHECK_URL=
-ARG BOTCHECK_SHA256_AMD64=419ee4ef6d613bbf96335a941818e07fd0994fdd5295463e93cfdcd8ce57e663
-ARG BOTCHECK_SHA256_ARM64=0b7e79e0b0442fc9e5a40977a5721b021baaf22df645349b5cb58dd0ef2d6d24
+ARG BOTCHECK_SHA256_AMD64=10d548793c0859abc1773afacb8ec66149b77fde8b521e2bfa05f61841ece147
+ARG BOTCHECK_SHA256_ARM64=a8df79855e477636eb21dd6dd0630dbcd94c54fa4d5073505ce3325891e46eb3
 RUN case "$TARGETARCH" in \
          amd64) arch=x86_64; sha="$BOTCHECK_SHA256_AMD64" ;; \
          arm64) arch=aarch64; sha="$BOTCHECK_SHA256_ARM64" ;; \
