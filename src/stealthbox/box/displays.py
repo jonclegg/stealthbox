@@ -108,9 +108,16 @@ def answers(number: int) -> bool:
                           capture_output=True).returncode == 0
 
 
+def window_manager_answers(number: int) -> bool:
+    """openbox has claimed display :number and says it supports EWMH desktops, which
+    `xdotool get_num_desktops` checks before it reads them."""
+    return subprocess.run(["xdotool", "get_num_desktops"], env={**os.environ, "DISPLAY": f":{number}"},
+                          capture_output=True).returncode == 0
+
+
 def start(number: int, size: str, on_gpu: bool, seconds: float, screens: Path) -> Display:
-    """Start display :number and wait until it answers, then its window manager and RFB
-    server. Polled rather than slept: openbox started before X was ready failed to
+    """Start display :number and wait until it answers, then its window manager, until it
+    has claimed the display, and RFB server. Polled rather than slept: openbox started before X was ready failed to
     connect and never retried, and --start-maximized was then a silent no-op for the
     container's whole life."""
     remove_stale_locks(number)
@@ -127,7 +134,18 @@ def start(number: int, size: str, on_gpu: bool, seconds: float, screens: Path) -
         time.sleep(0.2)
     environment = {**os.environ, "DISPLAY": display.name}
     # Window manager first: Chrome's --start-maximized is a no-op without one.
-    display.processes.insert(0, processes.start(["openbox"], environment))
+    window_manager_log = Path(f"/tmp/openbox-{number}.log")
+    window_manager = processes.start(["openbox"], environment, log=window_manager_log)
+    display.processes.insert(0, window_manager)
+    # Polled too: a browser launched before openbox had claimed the display could not set
+    # one desktop ("Your windowmanager claims not to support _NET_NUMBER_OF_DESKTOPS"), and
+    # 12 of 20 session browsers failed to open so on the Dell (2026-12-07).
+    deadline = time.monotonic() + seconds
+    while not window_manager_answers(number):
+        if time.monotonic() > deadline or window_manager.poll() is not None:
+            stop(display)
+            raise DisplayError(f"openbox on :{number} did not start ({window_manager_log})")
+        time.sleep(0.05)
     rfb_server = processes.start(rfb_server_command(number, socket_path), rfb_server_environment())
     display.processes.insert(0, rfb_server)
     return display

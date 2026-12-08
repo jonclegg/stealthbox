@@ -115,6 +115,19 @@ def test_a_session_browser_runs_on_its_own_display_with_its_own_rfb_server(playw
     assert not (box_config.browsers_dir / TASK).exists()
 
 
+def test_session_browsers_opened_one_after_another_each_open():
+    """Each opens on a new display; one launched before that display's openbox had claimed it
+    failed to set one desktop, and 12 of 20 opens failed so on the Dell (2026-12-07)."""
+    for _ in range(10):
+        opened = box_post(f"/sessions/{TASK}/open")
+        try:
+            desktops = subprocess.run(["xdotool", "get_num_desktops"], env={**os.environ, "DISPLAY": opened["display"]},
+                                      capture_output=True, text=True, check=True).stdout.strip()
+            assert desktops == "1"
+        finally:
+            box_post(f"/sessions/{TASK}/close")
+
+
 def test_a_paste_from_a_viewer_that_just_connected_reaches_the_page(playwright):
     """x11vnc used to own the clipboard only 8 to 45 seconds after its first viewer came."""
     opened = box_post(f"/sessions/{TASK}/open")
