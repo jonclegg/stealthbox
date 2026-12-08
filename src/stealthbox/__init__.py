@@ -1,3 +1,3 @@
 """Stealthbox: a browser with its own agent, in a box on the owner's computer."""
 
-VERSION = "2.1.3"
+VERSION = "2.1.4"

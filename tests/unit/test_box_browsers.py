@@ -122,6 +122,50 @@ def test_stale_x_locks_are_removed(tmp_path, monkeypatch):
     assert not lock.exists() and not (sockets / "X100").exists()
 
 
+class TestDisplayStart:
+    """A display is handed to its browser only once openbox has claimed it: launched before
+    that, the browser could not set one desktop and its open failed (2026-12-07)."""
+
+    @pytest.fixture
+    def started(self, monkeypatch):
+        started: list[FakeProcess] = []
+
+        def start(args, environment=None, log=None):
+            started.append(FakeProcess(args))
+            return started[-1]
+
+        monkeypatch.setattr(displays.processes, "start", start)
+        monkeypatch.setattr(displays.processes, "stop", lambda process: process.terminate())
+        monkeypatch.setattr(displays, "remove_stale_locks", lambda number: None)
+        monkeypatch.setattr(displays, "answers", lambda number: True)
+        return started
+
+    def test_the_display_waits_for_openbox_to_claim_it(self, started, monkeypatch, tmp_path):
+        claims = iter([False, False, True])
+        monkeypatch.setattr(displays, "window_manager_answers", lambda number: next(claims))
+        display = displays.start(100, "1440x900", False, 5.0, tmp_path)
+        assert next(claims, "asked no more") == "asked no more"
+        assert [process.args[0] for process in display.processes] == ["x11vnc", "openbox", "Xvfb"]
+
+    def test_an_openbox_that_never_claims_the_display_fails_it_and_stops_it(self, started, monkeypatch, tmp_path):
+        monkeypatch.setattr(displays, "window_manager_answers", lambda number: False)
+        with pytest.raises(displays.DisplayError, match="openbox on :100 did not start"):
+            displays.start(100, "1440x900", False, 0.2, tmp_path)
+        assert [process.args[0] for process in started] == ["Xvfb", "openbox"]
+        assert all(process.signals == ["terminate"] for process in started)
+
+    def test_an_openbox_that_exits_fails_the_display_at_once(self, started, monkeypatch, tmp_path):
+        def exited(number):
+            started[-1].returncode = 1
+            return False
+
+        monkeypatch.setattr(displays, "window_manager_answers", exited)
+        began = time.monotonic()
+        with pytest.raises(displays.DisplayError, match="openbox on :100 did not start"):
+            displays.start(100, "1440x900", False, 30.0, tmp_path)
+        assert time.monotonic() - began < 1
+
+
 class TestHangWatch:
     async def test_a_silent_browser_is_killed_once_hung_long_enough(self, config):
         silent = await FakeChrome().start()
