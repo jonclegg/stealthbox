@@ -52,7 +52,18 @@ class Display:
 
 
 def x_server_command(number: int, size: str) -> list[str]:
-    return ["Xvfb", f":{number}", "-screen", "0", f"{size}x24", "-nolisten", "tcp"]
+    """-noreset, for this X server and Xwayland: by default an X server resets when its last
+    client disconnects, and refuses new clients for that moment. The check that the display
+    answers was its first client, so it reset as openbox connected, and openbox exited
+    ("Failed to open the display"): about one session browser in twenty failed to open
+    (2026-12-07)."""
+    return ["Xvfb", f":{number}", "-screen", "0", f"{size}x24", "-nolisten", "tcp", "-noreset"]
+
+
+def xwayland_command(number: int, size: str) -> list[str]:
+    """-ac: any local client, as Xvfb lets in. Rootful Xwayland otherwise admits only its
+    own user, and refused the API ("Authorization required": no screenshots)."""
+    return ["Xwayland", f":{number}", "-geometry", size, "-nolisten", "tcp", "-ac", "-noreset"]
 
 
 def rfb_server_command(number: int, socket_path: Path) -> list[str]:
@@ -96,10 +107,7 @@ def start_gpu_x_server(number: int, size: str, seconds: float) -> list[Process]:
             processes.stop(weston)
             raise DisplayError(f"weston for :{number} did not start (/tmp/weston-{number}.log)")
         time.sleep(0.2)
-    # -ac: any local client, as Xvfb lets in. Rootful Xwayland otherwise admits only its
-    # own user, and refused the API ("Authorization required": no screenshots).
-    xwayland = processes.start(["Xwayland", f":{number}", "-geometry", size, "-nolisten", "tcp", "-ac"],
-                               {**environment, "WAYLAND_DISPLAY": socket})
+    xwayland = processes.start(xwayland_command(number, size), {**environment, "WAYLAND_DISPLAY": socket})
     return [xwayland, weston]
 
 
@@ -137,7 +145,7 @@ def start(number: int, size: str, on_gpu: bool, seconds: float, screens: Path) -
     window_manager_log = Path(f"/tmp/openbox-{number}.log")
     # This display's openbox only: an earlier one's lines would mislead.
     window_manager_log.unlink(missing_ok=True)
-    window_manager =processes.start(["openbox"], environment, log=window_manager_log)
+    window_manager = processes.start(["openbox"], environment, log=window_manager_log)
     display.processes.insert(0, window_manager)
     # Polled too: a browser launched before openbox had claimed the display could not set
     # one desktop ("Your windowmanager claims not to support _NET_NUMBER_OF_DESKTOPS"), and
@@ -146,7 +154,9 @@ def start(number: int, size: str, on_gpu: bool, seconds: float, screens: Path) -
     while not window_manager_answers(number):
         if time.monotonic() > deadline or window_manager.poll() is not None:
             stop(display)
-            raise DisplayError(f"openbox on :{number} did not start ({window_manager_log})")
+            # Its own words, in the box's log: the next display of that number empties the file.
+            said = window_manager_log.read_text(errors="replace").strip()[-500:] if window_manager_log.exists() else ""
+            raise DisplayError(f"openbox on :{number} did not start: {said or 'it said nothing'}")
         time.sleep(0.05)
     rfb_server = processes.start(rfb_server_command(number, socket_path), rfb_server_environment())
     display.processes.insert(0, rfb_server)
