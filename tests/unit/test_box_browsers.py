@@ -104,7 +104,15 @@ def test_each_display_serves_its_screen_on_a_unix_socket_of_its_own_and_no_port(
         "x11vnc", "-display", ":101", "-forever", "-shared", "-nopw", "-unixsock", str(SCREENS / "101"),
         "-rfbport", "0", "-rfbportv6", "0", "-quiet"]
     assert displays.x_server_command(100, "2880x1800") == ["Xvfb", ":100", "-screen", "0", "2880x1800x24",
-                                                           "-nolisten", "tcp"]
+                                                           "-nolisten", "tcp", "-noreset"]
+
+
+def test_an_x_server_does_not_reset_when_its_last_client_leaves():
+    """The check that a display answers was its first client: the X server reset as it left,
+    and openbox, connecting then, exited with "Failed to open the display" (2026-12-07)."""
+    assert "-noreset" in displays.x_server_command(100, "2880x1800")
+    assert displays.xwayland_command(100, "2880x1800") == ["Xwayland", ":100", "-geometry", "2880x1800",
+                                                           "-nolisten", "tcp", "-ac", "-noreset"]
 
 
 def test_the_rfb_server_owns_the_clipboard_from_its_first_viewer():
@@ -127,17 +135,20 @@ class TestDisplayStart:
     that, the browser could not set one desktop and its open failed (2026-12-07)."""
 
     @pytest.fixture
-    def started(self, monkeypatch):
+    def started(self, monkeypatch, tmp_path):
         started: list[FakeProcess] = []
 
         def start(args, environment=None, log=None):
             started.append(FakeProcess(args))
+            if log is not None:
+                log.write_text("")
             return started[-1]
 
         monkeypatch.setattr(displays.processes, "start", start)
         monkeypatch.setattr(displays.processes, "stop", lambda process: process.terminate())
         monkeypatch.setattr(displays, "remove_stale_locks", lambda number: None)
         monkeypatch.setattr(displays, "answers", lambda number: True)
+        monkeypatch.setattr(displays, "Path", lambda path: tmp_path / Path(path).name)
         return started
 
     def test_the_display_waits_for_openbox_to_claim_it(self, started, monkeypatch, tmp_path):
@@ -149,19 +160,22 @@ class TestDisplayStart:
 
     def test_an_openbox_that_never_claims_the_display_fails_it_and_stops_it(self, started, monkeypatch, tmp_path):
         monkeypatch.setattr(displays, "window_manager_answers", lambda number: False)
-        with pytest.raises(displays.DisplayError, match="openbox on :100 did not start"):
+        with pytest.raises(displays.DisplayError, match="openbox on :100 did not start: it said nothing"):
             displays.start(100, "1440x900", False, 0.2, tmp_path)
         assert [process.args[0] for process in started] == ["Xvfb", "openbox"]
         assert all(process.signals == ["terminate"] for process in started)
 
-    def test_an_openbox_that_exits_fails_the_display_at_once(self, started, monkeypatch, tmp_path):
+    def test_an_openbox_that_exits_fails_the_display_at_once_with_its_words(self, started, monkeypatch, tmp_path):
+        """Its words go into the error, so into the box's log: the next display :100 empties
+        its log file, and the reason for a failure seen there had gone."""
         def exited(number):
+            (tmp_path / "openbox-100.log").write_text("Openbox-Message: Failed to open the display\n")
             started[-1].returncode = 1
             return False
 
         monkeypatch.setattr(displays, "window_manager_answers", exited)
         began = time.monotonic()
-        with pytest.raises(displays.DisplayError, match="openbox on :100 did not start"):
+        with pytest.raises(displays.DisplayError, match="openbox on :100 did not start: Openbox-Message: Failed to open"):
             displays.start(100, "1440x900", False, 30.0, tmp_path)
         assert time.monotonic() - began < 1
 
