@@ -4,7 +4,7 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
-## Unreleased
+## v2.1.5 (2026-12-08)
 
 **For users.**
 - Opening a browser no longer fails about one time in twenty with a 502, "the browser could not be opened" (2026-12-07), as it still did in v2.1.4. Each browser's screen restarted itself the moment Stealthbox finished checking that it was up, and the window manager (openbox), starting just then, could not reach it and quit. The screen no longer restarts itself. If the window manager still fails, the error now says what it reported.
