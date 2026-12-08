@@ -8,7 +8,7 @@ from tests.support.fake_pool import browser_for
 
 GOLDEN = {
     ('status',): (
-        'Stealthbox 2.1.5',
+        'Stealthbox 2.1.6',
         'Ready: yes',
         'Model key: set',
         'Console password: set',

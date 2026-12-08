@@ -262,7 +262,8 @@ async def handle_input(request: web.Request) -> web.Response:
     native_input.check_limits(actions, limits)
     # A reach starts where the pointer really is, as the hand's last one left it.
     start = Cursor(*await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name))
-    steps = [step for action in native_input.by_hand(actions, start, page["platform"])
+    view = (page["innerWidth"], page["innerHeight"])
+    steps = [step for action in native_input.by_hand(actions, start, page["platform"], view)
              for step in native_input.xdotool_steps(action, viewport.origin, viewport.zoom)]
     native_input.check_duration(steps, limits)
     await native_input.run_script(steps, browser.display.name, config.input_seconds + config.input_grace_seconds)
