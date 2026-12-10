@@ -77,6 +77,8 @@ class Run:
     cost_usd: float = 0.0
     escalations: int = 0
     model_failures: int = 0                               # model calls in a row that failed
+    step_notice: str | None = None                        # one-step note shown on the next step only
+    visual_handoff_refusals: int = 0                      # consecutive early visual-puzzle hand-offs refused
 
     def send(self, actions: list[dict]) -> Cursor:
         return self.job.surface.send(actions)

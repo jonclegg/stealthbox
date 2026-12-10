@@ -63,6 +63,22 @@ class OpenRouter:
         if request.image_jpeg is not None:
             image = base64.b64encode(request.image_jpeg).decode()
             content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image}"}})
+        if request.closeup_jpeg is not None:
+            region = ""
+            if request.closeup_box is not None:
+                left, top, right, bottom = request.closeup_box
+                region = f" (page CSS region x={left}..{right}, y={top}..{bottom})"
+            content.append({
+                "type": "text",
+                "text": (
+                    f"Zoomed close-up of the challenge widget{region} with exact page-CSS x and y "
+                    "coordinate rulers along the top and left edges (50 px grid lines). Use this close-up "
+                    "to read small symbols, rotated characters, pipe openings, or slider gaps clearly, and "
+                    "read your action x, y coordinates directly from its ruler numbers."
+                ),
+            })
+            closeup = base64.b64encode(request.closeup_jpeg).decode()
+            content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{closeup}"}})
         messages: list[dict] = [{"role": "user", "content": content}]
         if request.rejected is not None:
             # Plain JSON mode does not bind Claude: 26 of its 383 escalated steps (to

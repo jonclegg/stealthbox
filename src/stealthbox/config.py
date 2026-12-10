@@ -43,7 +43,7 @@ class Config:
 
     # The model
     model: str = "deepseek/deepseek-v4.1-flash"
-    escalation_model: str = "anthropic/claude-sonnet-5.5"
+    escalation_model: str = "google/gemini-4-neon"
     model_api_url: str = "https://openrouter.ai/api/v1/chat/completions"
     model_timeout_seconds: float = 180.0
     model_failures_in_a_row: int = 3
@@ -55,7 +55,7 @@ class Config:
     # One message's limits
     stuck_steps: int = 12                    # steps in a row that change nothing on the page
     step_cap: int = 400
-    escalation_steps: int = 8                # steps a message may give to the stronger model
+    escalation_steps: int = 12               # steps a message may give to the stronger model
     message_cost_limit_usd: float = 0.50
     watchdog_seconds: float = 120.0          # the longest one browser call may take
     # In the caller's page, how long a call may stay stuck after the watchdog stopped the page's

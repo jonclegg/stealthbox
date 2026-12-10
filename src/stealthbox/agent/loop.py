@@ -24,8 +24,8 @@ from stealthbox.agent.actions import BY_NAME, KEPT_ASIDE, PASSWORD_FIELD_REFUSED
 from stealthbox.agent.model import parse_answer
 from stealthbox.agent.notebook import Notebook, note_site, reflect
 from stealthbox.agent.page import (
-    Scan, TabLost, Tabs, Watchdog, Watcher, cdp, deliver_events, facts, page_url, save_downloads, scan,
-    screen_frames, script, site_of, target_id, zoom,
+    Scan, TabLost, Tabs, Watchdog, Watcher, cdp, challenge_closeup, deliver_events, facts, page_url, save_downloads,
+    scan, screen_frames, script, site_of, target_id, zoom,
 )
 from stealthbox.agent.progress import Screens, Taken
 from stealthbox.agent.types import (
@@ -310,6 +310,36 @@ def _wait_after_check(run: Run) -> float:
     return time.monotonic() - started
 
 
+MIN_VISUAL_ATTEMPTS_BEFORE_HANDOFF = 4
+MAX_VISUAL_HANDOFF_REFUSALS = 2
+
+
+def _refuse_early_visual_handoff(
+    run: Run,
+    url: str,
+    closeup: tuple[bytes, tuple[int, int, int, int]] | None,
+    decision: Decision,
+) -> bool:
+    """True when the model asks for `needs_user` on an active visual verification widget before
+    making enough drag/click/hold attempts to solve it itself."""
+    if decision.action != REPLY or decision.status != "needs_user" or closeup is None:
+        return False
+    if run.visual_handoff_refusals >= MAX_VISUAL_HANDOFF_REFUSALS:
+        return False
+    if not progress.has_visual_block(run.scan.blocks):
+        return False
+    if run.scan.has_password:
+        return False
+    current_site = site_of(url)
+    attempts = sum(
+        1 for earlier in run.history
+        if (site_of(earlier.url) == current_site if current_site else earlier.url == url)
+        and progress.has_interactive_block(earlier.blocks)
+        and earlier.action in ("click", "drag", "hold")
+    )
+    return attempts < MIN_VISUAL_ATTEMPTS_BEFORE_HANDOFF
+
+
 def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcome | None:
     """One step; its outcome when it ends the message."""
     job, config = run.job, run.job.config
@@ -353,16 +383,28 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     url = page_url(run.page)
     scan_done = time.time()
     still = progress.still_waits(run.history, screen)
-    escalated = progress.escalates(run.history, still, config.still_waits, run.escalations, config.escalation_steps,
-                                   current_url=url, current_blocks=run.scan.blocks)
+    closeup = (
+        challenge_closeup(run.page, shot.jpeg, shot.width, shot.height)
+        if progress.has_visual_block(run.scan.blocks)
+        else None
+    )
+    if closeup is None:
+        run.visual_handoff_refusals = 0
+    escalated = progress.escalates(
+        run.history, still, config.still_waits, run.escalations, config.escalation_steps,
+        current_url=url, current_blocks=run.scan.blocks, has_visual_challenge=closeup is not None,
+    )
     model_name = config.escalation_model if escalated else config.model
     run.escalations += int(escalated)
     viewport = facts(run.page)
     run.platform = viewport["platform"]
+    step_notice = run.step_notice
+    run.step_notice = None
+    step_memory = [*job.remembered, *run.memory, *notices, *([step_notice] if step_notice else [])]
     text = prompt.build(prompt.Situation(
         message=job.message, sender=job.sender, today=datetime.date(*viewport["today"]).strftime(TODAY),
         conversation=job.conversation,
-        notebook=job.notebook.context_for(site_of(url)), memory=[*job.remembered, *run.memory, *notices],
+        notebook=job.notebook.context_for(site_of(url)), memory=step_memory,
         step=len(run.history) + 1, stuck_steps=config.stuck_steps, recent=run.history[-config.recent_steps_shown:],
         last_read=run.last_read if run.history and run.history[-1].action == "read" else None,
         still=still, still_limit=config.still_waits, stuck=progress.stuck(run.history), url=url,
@@ -387,7 +429,7 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     model_started = time.time()
     try:
         with run.watchdog.paused():
-            answer, cost, thinking = _decide(run, model_name, text, shot.jpeg)
+            answer, cost, thinking = _decide(run, model_name, text, shot.jpeg, closeup)
     except ModelAccountError as error:
         record(None, f"the model call failed: {error}", 0.0)
         return _outcome(run, FAILED, str(error), MODEL)
@@ -416,6 +458,16 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     if decision.action in KEPT_ASIDE:
         taken.text = decision.text
         record(decision, f"{decision.action}: kept", cost, thinking)
+        return None
+    if _refuse_early_visual_handoff(run, url, closeup, decision):
+        run.visual_handoff_refusals += 1
+        taken.action, taken.text = decision.action, decision.text
+        record(decision, "refused early hand-off: attempt the visual puzzle before asking the user", cost, thinking)
+        run.step_notice = (
+            "Do NOT reply needs_user yet on this visual verification puzzle: use the zoomed close-up "
+            "coordinate ruler to trace the complete solution and perform the required drag/click/hold "
+            "actions yourself."
+        )
         return None
     action_started = time.time()
     try:
@@ -457,11 +509,24 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     return None
 
 
-def _decide(run: Run, model_name: str, text: str, jpeg: bytes) -> tuple[dict | None, float, str]:
+def _decide(
+    run: Run,
+    model_name: str,
+    text: str,
+    jpeg: bytes,
+    closeup: tuple[bytes, tuple[int, int, int, int]] | None = None,
+) -> tuple[dict | None, float, str]:
     """The model's answer as JSON (or None), its cost and its reasoning. An answer that is
     not the JSON object is asked for once more, cost cap allowing."""
     config = run.job.config
-    request = ModelRequest(model=model_name, text=text, image_jpeg=jpeg, max_tokens=config.model_max_tokens)
+    request = ModelRequest(
+        model=model_name,
+        text=text,
+        image_jpeg=jpeg,
+        max_tokens=config.model_max_tokens,
+        closeup_jpeg=closeup[0] if closeup else None,
+        closeup_box=closeup[1] if closeup else None,
+    )
     answer = run.job.model.complete(request)
     run.cost_usd += answer.cost_usd
     cost, parsed, reasoning = answer.cost_usd, parse_answer(answer.content), answer.reasoning

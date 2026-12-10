@@ -41,5 +41,12 @@
       box: [box.left, box.top, box.right, box.bottom],
     });
   }
-  return {found, hints};
+  const hasPassword = all('input').some((el) => {
+    const box = el.getBoundingClientRect();
+    if (box.width < 4 || box.height < 4 || !inView(box) || !shown(el)) return false;
+    if ((el.type || '').toLowerCase() === 'password') return true;
+    const descriptor = `${el.name || ''} ${el.id || ''} ${el.getAttribute('aria-label') || ''} ${el.getAttribute('placeholder') || ''}`;
+    return /\bpass(?:word|code)\b/i.test(descriptor);
+  });
+  return {found, hints, has_password: hasPassword};
 }
