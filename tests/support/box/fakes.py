@@ -95,6 +95,8 @@ class FakeChrome:
                 continue
             command = json.loads(message.data)
             self.received.append(command)
+            if not isinstance(command, dict):
+                continue
             if command.get("method") == "Browser.close":
                 self.closed_by_browser_close.set()
                 self.on_close()

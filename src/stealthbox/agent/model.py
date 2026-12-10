@@ -19,6 +19,8 @@ from stealthbox.agent.types import ModelAccountError, ModelAnswer, ModelError, M
 from stealthbox.config import Config
 
 TEMPERATURE = 0.1
+REASONING_DEFAULT = {"effort": "low"}
+REASONING_RETRY = {"effort": "none"}
 ASK_AGAIN = "That was not the JSON object. Reply with ONLY the JSON object, as the format above says."
 REJECTED_CHARACTERS = 2000
 DETAIL_CHARACTERS = 500
@@ -39,15 +41,16 @@ class OpenRouter:
         self.key_path = Path(key_path)
 
     def complete(self, request: ModelRequest) -> ModelAnswer:
-        payload = self._post(self._body(request, request.max_tokens))
+        payload = self._post(self._body(request, request.max_tokens, REASONING_DEFAULT))
         choice = payload["choices"][0]
         content = choice["message"].get("content")
         cost = float((payload.get("usage") or {}).get("cost") or 0.0)
         if not content and choice.get("finish_reason") == "length":
-            # The reasoning used the whole budget before the answer; the same request with
-            # room to finish answers. Once: a 32,000-token answer takes minutes, and a dense
-            # date picker can spend them all (a travel site sat eight minutes on one step).
-            payload = self._post(self._body(request, request.max_tokens * 2))
+            # The reasoning used the whole budget before the answer: doubling max_tokens
+            # fed the same reasoning loop for over a minute (Temu, 08.12.2026), and DeepSeek
+            # on OpenRouter ignores reasoning.max_tokens (10.12.2026). Retry once with
+            # reasoning off so the JSON answer comes back in ~1 s.
+            payload = self._post(self._body(request, request.max_tokens, REASONING_RETRY))
             choice = payload["choices"][0]
             content = choice["message"].get("content")
             cost += float((payload.get("usage") or {}).get("cost") or 0.0)
@@ -55,7 +58,7 @@ class OpenRouter:
             raise ModelError(f"OpenRouter returned no answer (finish_reason {choice.get('finish_reason')})")
         return ModelAnswer(content=content, cost_usd=cost, reasoning=choice["message"].get("reasoning") or "")
 
-    def _body(self, request: ModelRequest, max_tokens: int) -> dict:
+    def _body(self, request: ModelRequest, max_tokens: int, reasoning: dict) -> dict:
         content: list[dict] = [{"type": "text", "text": request.text}]
         if request.image_jpeg is not None:
             image = base64.b64encode(request.image_jpeg).decode()
@@ -73,7 +76,7 @@ class OpenRouter:
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": TEMPERATURE,
-            "reasoning": {"effort": "low"},
+            "reasoning": reasoning,
             # The fastest provider, and the same one step after step, so the prompt cache
             # holds. Load-balanced, 15 replayed steps went to seven providers, 8% of the
             # prompt was cached and a call took a 2.6 s median, 15 s at worst; sorted by

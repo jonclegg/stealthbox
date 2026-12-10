@@ -46,9 +46,10 @@ def test_only_frames_in_view_are_read_and_hidden_ones_are_never_asked(frames_pag
 
     monkeypatch.setattr(frame_class, "frame_element", counting)
     frames = screen_frames(frames_page, time.monotonic() + 10)
-    # The frame in the open shadow root, and the cross-origin one, are listed and in view.
+    # The frame in the open shadow root, and the cross-origin one, are listed and in view,
+    # and reuse the boxes iframes.js already read without calling frame_element() for them.
     assert frame_names(frames) == ["page", "shadow.html", "shown.html", "shown.html?other"]
-    assert sorted(asked) == ["shadow.html", "shown.html", "shown.html?other"]
+    assert asked == []
 
 
 def test_wording_in_a_frame_out_of_view_is_not_a_block(frames_page, config):

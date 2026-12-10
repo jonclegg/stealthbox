@@ -132,3 +132,29 @@ def test_a_screen_still_through_twice_the_wait_limit_escalates():
     history = [taken("wait")]
     assert escalates(history, still=6, still_limit=3, escalations=0, escalation_limit=8)
     assert not escalates(history, still=5, still_limit=3, escalations=0, escalation_limit=8)
+
+
+def test_a_persistent_bot_check_escalates_consecutively_up_to_the_limit():
+    blocked = [Taken(number=i, url="https://a.example/captcha", screen=Screen(False, False),
+                     action="click", x=100 + i * 30, y=200, blocks=["captcha"])
+               for i in range(1, 7)]
+    assert not escalates(blocked[:5], still=0, still_limit=3, escalations=0, escalation_limit=8,
+                         current_url="https://a.example/captcha", current_blocks=["captcha"])
+    assert escalates(blocked, still=0, still_limit=3, escalations=0, escalation_limit=8,
+                     current_url="https://a.example/captcha", current_blocks=["captcha"])
+    # Consecutive steps stay escalated while the same check remains up, until the cap is hit.
+    blocked[-1].escalated = True
+    assert escalates(blocked, still=0, still_limit=3, escalations=1, escalation_limit=8,
+                     current_url="https://a.example/captcha", current_blocks=["captcha"])
+    assert not escalates(blocked, still=0, still_limit=3, escalations=8, escalation_limit=8,
+                         current_url="https://a.example/captcha", current_blocks=["captcha"])
+    assert not escalates(blocked, still=0, still_limit=3, escalations=1, escalation_limit=8,
+                         current_url="https://a.example/captcha", current_blocks=[])
+    # Non-interactive hard bans and pure-wait histories do not trigger consecutive escalation.
+    assert not escalates(blocked, still=0, still_limit=3, escalations=0, escalation_limit=8,
+                         current_url="https://a.example/captcha", current_blocks=["access_denied"])
+    waits = [Taken(number=i, url="https://a.example/captcha", screen=Screen(False, False),
+                   action="wait", blocks=["captcha"])
+             for i in range(1, 7)]
+    assert not escalates(waits, still=0, still_limit=3, escalations=0, escalation_limit=8,
+                         current_url="https://a.example/captcha", current_blocks=["captcha"])

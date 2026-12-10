@@ -103,13 +103,13 @@ def test_a_hold_wanders_over_the_page_for_a_few_seconds_first():
         actions = human.hold(START, 300, 200, 8000, "Linux x86_64", VIEW)
         looking = actions[:-5]
         assert [action["type"] for action in looking] == ["path", "sleep"] * (len(looking) // 2)
-        assert 4 <= len(looking) // 2 <= 8
-        assert all(300 <= action["ms"] <= 1100 for action in looking if action["type"] == "sleep")
+        assert 4 <= len(looking) // 2 <= 6
+        assert all(300 <= action["ms"] <= 850 for action in looking if action["type"] == "sleep")
         ends = [action["points"][-1] for action in looking if action["type"] == "path"]
         assert all(abs(x - 300) <= 200 and abs(y - 200) <= 150 for x, y, _ms in ends)
         seconds = sum(action["ms"] for action in looking if action["type"] == "sleep") / 1000 + sum(
             ms for action in looking if action["type"] == "path" for _x, _y, ms in action["points"]) / 1000
-        assert 1.5 <= seconds <= 16
+        assert 1.5 <= seconds <= 14
 
 
 def test_a_hold_near_the_page_edge_looks_over_the_page_not_past_or_onto_its_edge():
@@ -121,17 +121,19 @@ def test_a_hold_near_the_page_edge_looks_over_the_page_not_past_or_onto_its_edge
 
 
 def test_a_drag_eases_overshoots_and_settles():
-    for _ in range(SAMPLES):
-        actions = human.drag(START, 50, 300, 350, 300, "Linux x86_64")
-        assert [action["type"] for action in actions] == ["path", "sleep", "down", "sleep", "path", "sleep", "up"]
-        assert 120 <= actions[1]["ms"] <= 250 and 50 <= actions[3]["ms"] <= 150 and 100 <= actions[5]["ms"] <= 200
-        points = actions[4]["points"]
-        assert 28 + 4 <= len(points) <= 45 + 4
-        eased, settle = points[:-4], points[-4:]
-        assert 3 - 1.2 <= eased[-1][0] - 350 <= 9 + 1.2
-        assert settle[-1][:2] == [350, 300]
-        assert all(8 <= ms <= 22 for _x, _y, ms in eased) and all(30 <= ms <= 70 for _x, _y, ms in settle)
-        assert all(abs(y - 300) <= 1.2 for _x, y, _ms in eased)
+    for platform, rate in (("MacIntel", 16.7), ("Linux x86_64", 8.0)):
+        for _ in range(SAMPLES):
+            actions = human.drag(START, 50, 300, 350, 300, platform)
+            assert [action["type"] for action in actions] == ["path", "sleep", "down", "sleep", "path", "sleep", "up"]
+            assert 120 <= actions[1]["ms"] <= 250 and 50 <= actions[3]["ms"] <= 140 and 60 <= actions[5]["ms"] <= 150
+            points = actions[4]["points"]
+            assert points[-1][:2] == pytest.approx([350, 300], abs=1e-6)
+            assert 353.0 <= max(px for px, _py, _ms in points) <= 359.5
+            total_ms = sum(ms for _x, _y, ms in points)
+            assert 500 <= total_ms <= 1600
+            # Nearly all intervals match the platform's mouse poll rate (the last point of each stroke takes the remainder).
+            on_rate = sum(1 for _x, _y, ms in points if abs(ms - rate) <= 0.25)
+            assert on_rate >= len(points) - 2
 
 
 def test_typing_is_one_action_at_a_typists_pace():

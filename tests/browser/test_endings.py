@@ -184,7 +184,7 @@ def test_the_watchdog_never_closes_the_tab_the_user_has_taken_over(harness, answ
     assert not any("stopped answering" in did for did in harness.did())
 
 
-def test_cancel_ends_the_run_after_the_step_in_progress(harness):
+def test_cancel_ends_the_run_before_acting_on_a_cancelled_step(harness):
     harness.open("/shop/")
 
     def cancel(request):
@@ -192,7 +192,7 @@ def test_cancel_ends_the_run_after_the_step_in_progress(harness):
         return {"action": "wait"}
     outcome = harness.run(cancel, reply())
     assert outcome.kind == CANCELLED and len(harness.requests) == 1
-    assert harness.did() == ["wait"]
+    assert harness.did() == ["cancelled during model call"]
 
 
 def test_cancel_while_paused_ends_the_run(harness):

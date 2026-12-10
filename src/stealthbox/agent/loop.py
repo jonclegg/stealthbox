@@ -24,8 +24,8 @@ from stealthbox.agent.actions import BY_NAME, KEPT_ASIDE, PASSWORD_FIELD_REFUSED
 from stealthbox.agent.model import parse_answer
 from stealthbox.agent.notebook import Notebook, note_site, reflect
 from stealthbox.agent.page import (
-    Scan, TabLost, Tabs, Watchdog, Watcher, cdp, deliver_events, facts, page_url, save_downloads, scan, script, site_of,
-    target_id, zoom,
+    Scan, TabLost, Tabs, Watchdog, Watcher, cdp, deliver_events, facts, page_url, save_downloads, scan,
+    screen_frames, script, site_of, target_id, zoom,
 )
 from stealthbox.agent.progress import Screens, Taken
 from stealthbox.agent.types import (
@@ -268,6 +268,48 @@ def _screenshot(run: Run) -> Screenshot | None:
     return None
 
 
+# After a hold or drag succeeds, challenge widgets ("Human Challenge completed, please wait"
+# or a green checkmark) take a few seconds to redirect; wait it out without spending a
+# model step that might reload or act on the completed widget.
+POST_CHECK_WAIT_SECONDS = 8.0
+POST_CHECK_POLL_MS = 500
+
+
+def _wait_after_check(run: Run) -> float:
+    """Wait briefly after a hold or drag while a completed check redirects."""
+    if not run.history or run.history[-1].action not in ("hold", "drag"):
+        return 0.0
+    scale = run.job.config.pause_scale
+    wait_seconds = POST_CHECK_WAIT_SECONDS * scale
+    poll_ms = max(1, round(POST_CHECK_POLL_MS * scale))
+    if wait_seconds <= 0:
+        return 0.0
+    previous_url = run.history[-1].url
+    started = time.monotonic()
+    while (time.monotonic() - started < wait_seconds
+           and not run.job.controls.cancelled and not run.job.controls.paused):
+        try:
+            if page_url(run.page) != previous_url:
+                break
+            pending = False
+            frame_deadline = min(started + wait_seconds, time.monotonic() + 1.0)
+            for frame, _ in screen_frames(run.page, frame_deadline):
+                if botcheck.skip_frame(frame):
+                    continue
+                try:
+                    if frame.evaluate(script("post_check_pending")):
+                        pending = True
+                        break
+                except PlaywrightError:
+                    continue
+            if not pending:
+                break
+            run.page.wait_for_timeout(poll_ms)
+        except PlaywrightError:
+            break
+    return time.monotonic() - started
+
+
 def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcome | None:
     """One step; its outcome when it ends the message."""
     job, config = run.job, run.job.config
@@ -282,6 +324,7 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
         run.pause(input.AFTER_ZOOM_RESET)
         repairs.append("the page was zoomed; reset it to 100%")
     check_waited = botcheck.wait_out_check(run.page, cdp, lambda: job.controls.cancelled)
+    check_waited += _wait_after_check(run)
     started = time.time()
     shot = _screenshot(run)
     if shot is None:
@@ -310,7 +353,8 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     url = page_url(run.page)
     scan_done = time.time()
     still = progress.still_waits(run.history, screen)
-    escalated = progress.escalates(run.history, still, config.still_waits, run.escalations, config.escalation_steps)
+    escalated = progress.escalates(run.history, still, config.still_waits, run.escalations, config.escalation_steps,
+                                   current_url=url, current_blocks=run.scan.blocks)
     model_name = config.escalation_model if escalated else config.model
     run.escalations += int(escalated)
     viewport = facts(run.page)
@@ -356,6 +400,9 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
         return None
     run.model_failures = 0
     seconds["model"] = round(time.time() - model_started, 1)
+    if job.controls.cancelled:
+        record(None, "cancelled during model call", cost, thinking)
+        return _outcome(run, CANCELLED, "Stopped before it was done.")
     decision = check(answer) if answer is not None else "the answer held no JSON object, twice"
     if isinstance(decision, str):
         taken.action = answer.get("action") if isinstance(answer, dict) and isinstance(answer.get("action"), str) else None
@@ -418,7 +465,7 @@ def _decide(run: Run, model_name: str, text: str, jpeg: bytes) -> tuple[dict | N
     answer = run.job.model.complete(request)
     run.cost_usd += answer.cost_usd
     cost, parsed, reasoning = answer.cost_usd, parse_answer(answer.content), answer.reasoning
-    if parsed is None and run.cost_usd < config.message_cost_limit_usd:
+    if parsed is None and not run.job.controls.cancelled and run.cost_usd < config.message_cost_limit_usd:
         again = run.job.model.complete(dataclasses.replace(request, rejected=answer.content))
         run.cost_usd += again.cost_usd
         cost, parsed, reasoning = cost + again.cost_usd, parse_answer(again.content), again.reasoning
@@ -438,8 +485,9 @@ def _target(run: Run, decision: Decision) -> str | None:
 def _after_action(run: Run, decision: Decision) -> list[str]:
     """What the pages did besides: downloads saved and dialogs answered, as log lines."""
     page, config = run.page, run.job.config
-    can_download = decision.action != REPLY and (BY_NAME[decision.action].downloads
-                                                 and (decision.action != "type" or decision.submit))
+    can_download = (decision.action != REPLY and not run.scan.blocks
+                    and BY_NAME[decision.action].downloads
+                    and (decision.action != "type" or decision.submit))
     # Patchright hands over a download only during a later call of its own, and clicks go
     # through the box: waiting on the page delivers the events, and gives a download the
     # action asked for time to start.

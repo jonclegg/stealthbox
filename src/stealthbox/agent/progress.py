@@ -22,6 +22,8 @@ STUCK_WINDOW = 6
 SIGNATURE_GRID = 20
 # Two points this close are one place for `repeats`.
 REPEAT_REACH = 12
+# Consecutive steps on one blocked URL before the stronger vision model takes over.
+BLOCK_ESCALATE_STEPS = 6
 # Actions that are not going round in circles when repeated.
 PATIENT = ("wait", "hold")
 
@@ -147,14 +149,47 @@ def repeats(history: list[Taken], taken: Taken) -> bool:
     return same(history[-1]) and same(history[-2])
 
 
-def escalates(history: list[Taken], still: int, still_limit: int, escalations: int, escalation_limit: int) -> bool:
+NON_INTERACTIVE_BLOCKS = frozenset({
+    "access_denied",
+    "access_restricted",
+    "device_check",
+    "too_many_requests",
+    "error_page",
+})
+
+
+def _stalled_on_block(history: list[Taken], current_url: str, current_blocks: list[str]) -> bool:
+    """True when the last BLOCK_ESCALATE_STEPS steps stayed on the same interactively blocked URL.
+
+    Multi-click or drag visual puzzles (character-order or drag-and-drop checks) change pixels
+    on each step so `stuck` never fires; once the default model fails its first pass, consecutive
+    escalated steps let the stronger vision model finish the whole sequence. Hard bans and
+    passive waits do not trigger consecutive escalation.
+    """
+    if len(history) < BLOCK_ESCALATE_STEPS:
+        return False
+    if not any(block not in NON_INTERACTIVE_BLOCKS for block in current_blocks):
+        return False
+    recent = history[-BLOCK_ESCALATE_STEPS:]
+    if not all(taken.url == current_url and taken.blocks for taken in recent):
+        return False
+    return any(taken.action not in (*PATIENT, None) for taken in recent)
+
+
+def escalates(history: list[Taken], still: int, still_limit: int, escalations: int, escalation_limit: int,
+              current_url: str = "", current_blocks: list[str] | tuple[str, ...] = ()) -> bool:
     """Whether this step goes to the stronger model: the run is going round in circles or the
-    screen has not changed through twice `still_limit` waits, the step before was not
-    escalated, and the message has escalated steps left. One at a time: in 455 runs (to
-    17.11.2026), 348 of 372 escalated steps left the page as it was, and once a run
-    escalated it stayed so (81 steps in a row on one, $2.94)."""
+    screen has not changed through twice `still_limit` waits, or a bot check has stayed up on
+    one URL for BLOCK_ESCALATE_STEPS steps, and the message has escalated steps left. Outside
+    an active multi-step bot check, escalate one step at a time: in 455 runs (to 17.11.2026),
+    348 of 372 escalated steps left the page as it was, and once a run escalated it stayed so
+    (81 steps in a row on one, $2.94)."""
+    if escalations >= escalation_limit:
+        return False
+    if _stalled_on_block(history, current_url, list(current_blocks)):
+        return True
     if not (stuck(history) or still >= 2 * still_limit):
         return False
     if history and history[-1].escalated:
         return False
-    return escalations < escalation_limit
+    return True

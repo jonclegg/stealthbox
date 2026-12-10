@@ -7,7 +7,9 @@ import pytest
 import threading
 import time
 
-from stealthbox.agent.page import TabLost, Tabs, Watchdog, hidden_frames, site_of, unique_file_name
+from stealthbox.agent.page import (
+    TabLost, Tabs, Watchdog, _refine_challenge_button_hints, _unique_boxes, hidden_frames, site_of, unique_file_name,
+)
 
 
 class Frame:
@@ -35,6 +37,59 @@ def test_an_iframe_in_view_whose_frame_renamed_itself_keeps_its_address_in_play(
     renamed = Frame("gptm-WX_Top", "about:blank")
     elements = [element("google_ads_iframe_1", "about:blank", True), element("", "about:blank", False)]
     assert hidden_frames([renamed], elements) == set()
+
+
+def test_unique_boxes_keeps_only_unique_shown_iframes():
+    first_box = {"x": 10, "y": 20, "width": 300, "height": 50}
+    second_box = {"x": 40, "y": 80, "width": 300, "height": 50}
+    elements = [
+        {"name": "unique_frame", "src": "about:blank", "shown": True, "box": first_box},
+        {"name": "dup_name", "src": "https://a.example/1#frag", "shown": True, "box": first_box},
+        {"name": "dup_name", "src": "https://a.example/2", "shown": True, "box": second_box},
+        {"name": "shared_hidden", "src": "https://shared.example/frame", "shown": True, "box": first_box},
+        {"name": "shared_hidden", "src": "https://shared.example/frame", "shown": False, "box": None},
+        {"name": "hidden", "src": "https://h.example/", "shown": False, "box": None},
+    ]
+    by_name, by_src = _unique_boxes(elements)
+    assert by_name == {"unique_frame": first_box}
+    assert by_src == {"https://a.example/1": first_box, "https://a.example/2": second_box}
+
+
+def test_refine_challenge_button_hints_only_applies_to_press_and_hold_and_deduplicates():
+    class FakeFrame:
+        def __init__(self, wrappers):
+            self.wrappers = wrappers
+            self.called = False
+
+        def evaluate(self, _script):
+            self.called = True
+            return self.wrappers
+
+    class FakePage:
+        def __init__(self, wrappers):
+            self.main_frame = FakeFrame(wrappers)
+
+    wrappers = [{
+        "wrapper": {"x": 100, "y": 100, "width": 600, "height": 100},
+        "visible": [{"x": 120, "y": 120, "width": 200, "height": 50}],
+    }]
+    wide_hint = {"tag": "div", "text": "", "label": "", "x": 400, "y": 150, "box": (100, 100, 700, 200)}
+    # Non-press-and-hold blocks do not trigger synthetic "Press & Hold" hints.
+    checkbox_page = FakePage(wrappers)
+    assert _refine_challenge_button_hints(checkbox_page, [wide_hint], ["cloudflare_challenge"]) == [wide_hint]
+    assert not checkbox_page.main_frame.called
+
+    # Press-and-hold drops the wide wrapper and exposes the visible inner iframe button.
+    hold_page = FakePage(wrappers)
+    refined = _refine_challenge_button_hints(hold_page, [wide_hint], ["press_and_hold"])
+    assert len(refined) == 1
+    assert refined[0]["text"] == "Press & Hold"
+    assert (refined[0]["x"], refined[0]["y"]) == (220, 145)
+
+    # An existing button filling 100% of the inner iframe is kept without adding a duplicate.
+    real_button = {"tag": "button", "text": "Hold me", "label": "", "x": 220, "y": 145, "box": (120, 120, 320, 170)}
+    deduped = _refine_challenge_button_hints(FakePage(wrappers), [wide_hint, real_button], ["press_and_hold"])
+    assert deduped == [real_button]
 
 
 def test_a_site_is_its_host_without_www():

@@ -553,3 +553,86 @@ async def test_only_the_api_lists_opens_closes_and_holds_browsers_awake(box):
     # The bot's own CDP and readiness take no token.
     assert (await box.client.get("/ready")).status == 200
     assert (await box.client.get("/sessions/s_one/json/list")).status == 200
+
+
+async def test_cdp_proxy_blocks_runtime_enable_without_reaching_chrome(box):
+    async with box.client.ws_connect("/devtools/browser/browser-guid", headers=AUTH) as socket:
+        await socket.send_json({"id": 1, "method": "Runtime.enable"})
+        assert await socket.receive_json() == {"id": 1, "result": {}}
+        await socket.send_json({"id": 2, "method": "Runtime.enable", "sessionId": "session-1"})
+        assert await socket.receive_json() == {"id": 2, "result": {}, "sessionId": "session-1"}
+        await socket.send_json({"id": 3, "method": "Page.enable", "sessionId": "session-1"})
+        assert (await socket.receive_json())["id"] == 3
+    assert "Runtime.enable" not in box.main_chrome.methods()
+    assert box.main_chrome.methods() == ["Page.enable"]
+
+
+async def test_cdp_proxy_routes_main_world_runtime_evaluate_into_isolated_world(box):
+    box.main_chrome.answers["Page.getFrameTree"] = {"frameTree": {"frame": {"id": "frame-root"}}}
+    box.main_chrome.answers["Page.createIsolatedWorld"] = {"executionContextId": 42}
+    box.main_chrome.answers["Runtime.evaluate"] = lambda params: {"result": {"value": params.get("contextId")}}
+
+    async with box.client.ws_connect("/devtools/browser/browser-guid", headers=AUTH) as socket:
+        # Session-scoped Runtime.evaluate without contextId gets routed into isolated world 42.
+        await socket.send_json(
+            {"id": 10, "method": "Runtime.evaluate", "params": {"expression": "1+1"}, "sessionId": "session-1"}
+        )
+        assert await socket.receive_json() == {"id": 10, "result": {"result": {"value": 42}}}
+        # Second call reuses cached frameId without calling Page.getFrameTree again.
+        await socket.send_json(
+            {"id": 11, "method": "Runtime.evaluate", "params": {"expression": "2+2"}, "sessionId": "session-1"}
+        )
+        assert await socket.receive_json() == {"id": 11, "result": {"result": {"value": 42}}}
+        # Explicit contextId passes through untouched.
+        await socket.send_json(
+            {
+                "id": 12,
+                "method": "Runtime.evaluate",
+                "params": {"expression": "3+3", "contextId": 99},
+                "sessionId": "session-1",
+            }
+        )
+        assert await socket.receive_json() == {"id": 12, "result": {"result": {"value": 99}}}
+
+    assert box.main_chrome.methods().count("Page.getFrameTree") == 1
+    assert box.main_chrome.methods().count("Page.createIsolatedWorld") == 2
+    evaluates = [
+        message for message in box.main_chrome.received
+        if isinstance(message, dict) and message.get("method") == "Runtime.evaluate"
+    ]
+    assert [message["params"].get("contextId") for message in evaluates] == [42, 42, 99]
+
+
+async def test_cdp_proxy_handles_non_dict_json_and_unique_context_id_passthrough(box):
+    box.main_chrome.answers["Runtime.evaluate"] = lambda params: {"result": {"value": params.get("uniqueContextId")}}
+
+    async with box.client.ws_connect("/devtools/browser/browser-guid", headers=AUTH) as socket:
+        await socket.send_str('["Runtime.enable"]')
+        await socket.send_json(
+            {
+                "id": 20,
+                "method": "Runtime.evaluate",
+                "params": {"expression": "1+1", "uniqueContextId": "ctx-unique"},
+                "sessionId": "session-1",
+            }
+        )
+        assert await socket.receive_json() == {"id": 20, "result": {"result": {"value": "ctx-unique"}}}
+    assert "Page.getFrameTree" not in box.main_chrome.methods()
+
+
+async def test_cdp_proxy_isolates_page_socket_and_falls_back_on_non_page_targets(box):
+    box.main_chrome.answers["Page.getFrameTree"] = {"frameTree": {"frame": {"id": "frame-page"}}}
+    box.main_chrome.answers["Page.createIsolatedWorld"] = {"executionContextId": 77}
+    box.main_chrome.answers["Runtime.evaluate"] = lambda params: {"result": {"value": params.get("contextId")}}
+
+    async with box.client.ws_connect("/devtools/page/AAAA1111", headers=AUTH) as socket:
+        await socket.send_json({"id": 1, "method": "Runtime.evaluate", "params": {"expression": "document.title"}})
+        assert await socket.receive_json() == {"id": 1, "result": {"result": {"value": 77}}}
+
+    # If Page.getFrameTree errors (e.g., a worker session), fall back to forwarding unchanged.
+    box.main_chrome.answers["Page.getFrameTree"] = RuntimeError("not a page")
+    async with box.client.ws_connect("/devtools/browser/browser-guid", headers=AUTH) as socket:
+        await socket.send_json(
+            {"id": 2, "method": "Runtime.evaluate", "params": {"expression": "self.name"}, "sessionId": "worker-1"}
+        )
+        assert await socket.receive_json() == {"id": 2, "result": {"result": {"value": None}}}
