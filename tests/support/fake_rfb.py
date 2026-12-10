@@ -23,6 +23,7 @@ from pathlib import Path
 from PIL import Image
 
 SECURITY_NONE = 1
+CONTROL_L, CONTROL_R, LETTER_C = 0xFFE3, 0xFFE4, 0x63
 RAW, RRE = 0, 2
 
 
@@ -39,6 +40,9 @@ class FakeScreen:
         self.colour = colour
         self.image = image.convert("RGB").resize((width, height)) if image is not None else None
         self.events: list[tuple] = []
+        # What a Ctrl+C copies: sent back as the server's cut text, as x11vnc does when the
+        # remote browser's clipboard changes.
+        self.copies = "Copied in the browser"
         self.errors: list[str] = []             # what went wrong serving a connection, for the test to see
         self.connections = 0
         self.lock = threading.Lock()
@@ -120,6 +124,8 @@ class FakeScreen:
         connection.sendall(struct.pack(">HH", self.width, self.height) + pixel_format + struct.pack(">I", len(name)) + name)
         shifts = (16, 8, 0)
         sent = False
+        control = False
+        sent_copy = None
         while True:
             kind = _read(connection, 1)[0]
             if kind == 0:                                             # SetPixelFormat
@@ -136,6 +142,13 @@ class FakeScreen:
             elif kind == 4:                                           # KeyEvent
                 down, key = struct.unpack(">B2xI", _read(connection, 7))
                 self._record(("key", bool(down), key))
+                if key in (CONTROL_L, CONTROL_R):
+                    control = bool(down)
+                elif down and control and key == LETTER_C and self.copies != sent_copy:
+                    # Like x11vnc, only a change: a copy of the same text again sends nothing.
+                    sent_copy = self.copies
+                    text = self.copies.encode("latin-1")
+                    connection.sendall(struct.pack(">B3xI", 3, len(text)) + text)   # ServerCutText
             elif kind == 5:                                           # PointerEvent
                 mask, x, y = struct.unpack(">BHH", _read(connection, 5))
                 self._record(("pointer", mask, x, y))

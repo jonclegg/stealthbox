@@ -253,12 +253,12 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
                            padding-bottom: max(8px, env(safe-area-inset-bottom)); }
 .app:fullscreen .keys-bar { padding-bottom: 6px; }
 .app:fullscreen .strip, .app:fullscreen .brand, .app:fullscreen .settings-button { display: none; }
-.app:fullscreen .browser-head { order: 0; flex-basis: auto; padding-left: 0; border-left: 0; }
+.app:fullscreen .browser-head { order: 0; flex-basis: auto; flex-shrink: 1; padding-left: 0; border-left: 0; }
 body.expanded .topbar { order: 2; border-bottom: 0; border-top: 1px solid var(--line);
                         padding-bottom: max(8px, env(safe-area-inset-bottom)); }
 body.expanded .strip, body.expanded .brand, body.expanded .settings-button { display: none; }
 body.expanded .keys-bar { padding-bottom: 6px; }
-body.expanded .browser-head { order: 0; flex-basis: auto; padding-left: 0; border-left: 0; }
+body.expanded .browser-head { order: 0; flex-basis: auto; flex-shrink: 1; padding-left: 0; border-left: 0; }
 
 /* ---------- settings: a dialog over the console ---------- */
 /* Its height leaves its top margin and as much again below, so its last line is never under the window's edge. */

@@ -4,6 +4,9 @@
 // shows a keyboard only for a text field, so the Keyboard button focuses an invisible one
 // over the view, and what is typed there is sent as key presses. Paste puts the text on
 // the remote clipboard and presses Ctrl+V there: the remote browser runs on Linux.
+// Copy goes the other way: what the remote browser copies arrives as the RFB server's cut
+// text, and after a copy key it is put on this computer's clipboard (or, where the browser
+// refuses that, the Copy button does it).
 
 import KeyTable from './novnc/core/input/keysym.js';
 import keysyms from './novnc/core/input/keysymdef.js';
@@ -15,6 +18,13 @@ const SPECIAL = {
   End: [KeyTable.XK_End, 'End'], ArrowLeft: [KeyTable.XK_Left, 'ArrowLeft'], ArrowRight: [KeyTable.XK_Right, 'ArrowRight'],
   ArrowUp: [KeyTable.XK_Up, 'ArrowUp'], ArrowDown: [KeyTable.XK_Down, 'ArrowDown'],
 };
+// A Mac's Command shortcuts are Control ones on the remote's Linux: Command with one of
+// these is sent as Control with it (select all, copy, cut, undo, redo).
+const COMMAND_AS_CONTROL = new Set(['a', 'c', 'x', 'z', 'y']);
+// The remote clipboard's text that arrives this soon after a copy key is that copy; when
+// none has come this soon, the copy left the remote clipboard unchanged.
+const COPY_WINDOW_MS = 3000;
+const UNCHANGED_AFTER_MS = 1500;
 // The field always holds this, so a phone keyboard's backspace has something to delete
 // (Android's keyboards report most keys as "Unidentified" and only the input says what happened).
 const KEEP = '··';
@@ -26,18 +36,32 @@ export function typeText(rfb, text) {
   }
 }
 
+// On a Mac noVNC sends the left Command key as Alt and the right one as Super (as RealVNC
+// and TigerVNC do); either one held turns Control+V into no shortcut on the remote.
+function releaseCommand(rfb) {
+  rfb.sendKey(KeyTable.XK_Alt_L, 'MetaLeft', false);
+  rfb.sendKey(KeyTable.XK_Super_L, 'MetaRight', false);
+}
+
 export function pasteText(rfb, text, commandHeld = false) {
   rfb.clipboardPasteFrom(text);
-  // A Mac's Command key reached the remote as Super; Super+Ctrl+V is not a paste there.
-  if (commandHeld) rfb.sendKey(KeyTable.XK_Super_L, 'MetaLeft', false);
+  if (commandHeld) releaseCommand(rfb);
   rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', true);
   rfb.sendKey(KeyTable.XK_v, 'KeyV');
   rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', false);
 }
 
+function pressAsControl(rfb, key) {
+  releaseCommand(rfb);
+  rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', true);
+  rfb.sendKey(keysyms.lookup(key.codePointAt(0)), `Key${key.toUpperCase()}`);
+  rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', false);
+}
+
 export function wireKeyboard(live) {
   const view = byId('view'), field = byId('view-keys'), keyboardButton = byId('keyboard-button');
-  const pasteButton = byId('paste-button'), error = byId('view-error'), note = byId('view-note');
+  const pasteButton = byId('paste-button'), copyButton = byId('copy-button');
+  const error = byId('view-error'), note = byId('view-note');
   const app = byId('app');
   const touch = matchMedia('(pointer: coarse)');
   let allowed = false;
@@ -55,7 +79,9 @@ export function wireKeyboard(live) {
 
   // A press on either button leaves the focus in the typing field: its blur would bring back
   // the bars hidden while typing and move the button out from under the finger.
-  for (const button of [keyboardButton, pasteButton]) button.addEventListener('mousedown', (event) => event.preventDefault());
+  for (const button of [keyboardButton, pasteButton, copyButton]) {
+    button.addEventListener('mousedown', (event) => event.preventDefault());
+  }
   keyboardButton.addEventListener('click', () => {
     if (document.activeElement === field) {
       field.blur();
@@ -116,6 +142,55 @@ export function wireKeyboard(live) {
     tell('Pasted into the browser.');
   });
 
+  // What the remote browser last copied (the RFB server's cut text), and when a copy key
+  // was last pressed in the view.
+  let remoteText = '';
+  let copyPressedAt = 0;
+  const copyHere = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      return false;
+    }
+    tell('Copied to this computer.');
+    return true;
+  };
+  const deliver = async (text) => {
+    copyPressedAt = 0;
+    if (!await copyHere(text)) tell('Copied in the browser. Press Copy to bring it to this computer.');
+  };
+  copyButton.addEventListener('click', async () => {
+    error.replaceChildren();
+    note.textContent = '';
+    if (!remoteText) {
+      tell('Nothing copied in the browser yet. Select text there and press Ctrl+C (⌘C on a Mac).');
+      return;
+    }
+    if (!await copyHere(remoteText)) {
+      error.replaceChildren('This browser did not let the console write to the clipboard.');
+    }
+  });
+
+  // Command shortcuts from a Mac, sent as Control shortcuts; a copy key starts the wait for
+  // the copied text.
+  view.addEventListener('keydown', (event) => {
+    if (!usable() || event.target.tagName !== 'CANVAS') return;
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && (key === 'c' || key === 'x')) {
+      const pressedAt = copyPressedAt = Date.now();
+      // x11vnc sends nothing when a copy leaves the remote clipboard as it was (the same text
+      // again): then what it holds is the text last sent, and that goes here instead.
+      setTimeout(() => {
+        if (copyPressedAt === pressedAt && remoteText && usable()) deliver(remoteText);
+      }, UNCHANGED_AFTER_MS);
+    }
+    if (event.metaKey && !event.ctrlKey && COMMAND_AS_CONTROL.has(key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      pressAsControl(live.rfb, key);
+    }
+  }, true);
+
   // Cmd or Ctrl+V on the canvas: the page's own clipboard text, pasted remotely. The key
   // press is kept from noVNC (which would paste the remote clipboard's old text) and the
   // browser then fires its paste event, which carries what the person copied.
@@ -145,10 +220,16 @@ export function wireKeyboard(live) {
   }, true);
 
   return {
+    // The remote clipboard changed: right after a copy key, onto this computer's clipboard.
+    async copied(text) {
+      remoteText = text;
+      if (usable() && Date.now() - copyPressedAt <= COPY_WINDOW_MS) await deliver(text);
+    },
     allow(on) {
       allowed = on;
       keyboardButton.hidden = !on || !touch.matches;
       pasteButton.hidden = !on;
+      copyButton.hidden = !on;
       // The bar goes with its buttons, set here rather than by a :has() rule, so the screen's
       // size is settled in the same moment the tag says the owner has control.
       pasteButton.parentElement.hidden = !on;

@@ -75,6 +75,9 @@ export class LiveView {
       this.setMode('live');
       this.applyInteractive();
     });
+    rfb.addEventListener('clipboard', (event) => {
+      if (this.rfb === rfb) this.keyboard.copied(event.detail.text);
+    });
     rfb.addEventListener('disconnect', () => {
       if (this.rfb !== rfb || leaving) return;
       this.rfb = null;
