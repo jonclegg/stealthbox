@@ -25,6 +25,8 @@ const COMMAND_AS_CONTROL = new Set(['a', 'c', 'x', 'z', 'y']);
 // none has come this soon, the copy left the remote clipboard unchanged.
 const COPY_WINDOW_MS = 3000;
 const UNCHANGED_AFTER_MS = 1500;
+// How long what Copy or Paste did stays on screen.
+const NOTE_SECONDS = 4;
 // The field always holds this, so a phone keyboard's backspace has something to delete
 // (Android's keyboards report most keys as "Unidentified" and only the input says what happened).
 const KEEP = '··';
@@ -72,9 +74,12 @@ export function wireKeyboard(live) {
   };
   const usable = () => allowed && live.rfb !== null;
   const sendSpecial = (key) => live.rfb.sendKey(...SPECIAL[key]);
+  let noteTimer = null;
   const tell = (text) => {
     note.textContent = text;
     error.replaceChildren();
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => { if (note.textContent === text) note.textContent = ''; }, NOTE_SECONDS * 1000);
   };
 
   // A press on either button leaves the focus in the typing field: its blur would bring back

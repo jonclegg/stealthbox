@@ -134,10 +134,18 @@ class Console:
 
     def assert_fits(self) -> None:
         """Nothing is wider than the screen: no sideways scrolling, of the page or any part of it
-        but the strip of previews, which is made to scroll sideways."""
+        but the strip of previews, which is made to scroll sideways. What a box that fits cuts off
+        (the long address's site name) is not seen, so it does not count."""
         wide = self.page.evaluate("""() => {
             const root = document.documentElement;
             const out = [];
+            const cutOff = (node) => {
+              for (let box = node.parentElement; box; box = box.parentElement) {
+                if (['hidden', 'clip'].includes(getComputedStyle(box).overflowX)
+                    && box.getBoundingClientRect().right <= root.clientWidth + 1) return true;
+              }
+              return false;
+            };
             if (root.scrollWidth > root.clientWidth) out.push(`page ${root.scrollWidth} > ${root.clientWidth}`);
             for (const node of document.querySelectorAll('body *')) {
               if (!node.getClientRects().length || node.closest('#strip')) continue;
@@ -146,7 +154,7 @@ class Console:
                 out.push(`${node.id || node.className} ${node.scrollWidth} > ${node.clientWidth}`);
               }
               const box = node.getBoundingClientRect();
-              if (box.right > root.clientWidth + 1 && style.position !== 'fixed') {
+              if (box.right > root.clientWidth + 1 && style.position !== 'fixed' && !cutOff(node)) {
                 out.push(`${node.tagName}#${node.id}.${node.className} ends at ${box.right}`);
               }
             }

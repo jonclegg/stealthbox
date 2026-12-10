@@ -14,6 +14,11 @@ from stealthbox.api.http import ApiError, context_of, reply
 from stealthbox.pool.types import NoSuchBrowser
 
 READ_BYTES = 65536
+# RFB's ClientCutText: the console sends it, in a frame of its own, only to paste.
+CLIENT_CUT_TEXT = 6
+# For x11vnc to see that it no longer owns the clipboard before the paste's text reaches it:
+# still believing it did, it would not take the clipboard again, and Chrome would not hear.
+RELEASED_SETTLE_SECONDS = 0.15
 
 
 def no_screen() -> ApiError:
@@ -40,7 +45,7 @@ async def view_browser(request: web.Request) -> web.StreamResponse:
         try:
             await socket.prepare(request)
             pumps = [asyncio.ensure_future(pump)
-                     for pump in (browser_to_screen(socket, writer), screen_to_browser(socket, reader))]
+                     for pump in (browser_to_screen(context, key, socket, writer), screen_to_browser(socket, reader))]
             try:
                 await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
             finally:
@@ -78,11 +83,18 @@ async def probe(context: Context, key: str) -> web.Response:
     return reply({"browser_open": True})
 
 
-async def browser_to_screen(socket: web.WebSocketResponse, writer: asyncio.StreamWriter) -> None:
+async def browser_to_screen(context: Context, key: str, socket: web.WebSocketResponse,
+                            writer: asyncio.StreamWriter) -> None:
     try:
         async for message in socket:
             if message.type != WSMsgType.BINARY:
                 break
+            if message.data[:1] == bytes([CLIENT_CUT_TEXT]):
+                # A paste: x11vnc keeps owning the clipboard from one paste to the next, and
+                # Chrome then pastes the text it kept from the first. With no owner, x11vnc
+                # takes it again for this text, and Chrome is told.
+                await asyncio.to_thread(context.pool.release_clipboard, key)
+                await asyncio.sleep(RELEASED_SETTLE_SECONDS)
             writer.write(message.data)
             await writer.drain()
     except ConnectionError:

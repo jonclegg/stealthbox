@@ -15,8 +15,10 @@
   --ok-ink: #2a6e48; --ok-wash: #e6f2ea; --ok-line: #b9d8c5;
   --fair-ink: #8a5c0c;
   --bad-ink: #b3261e; --bad-wash: #fbe9e7; --bad-line: #efc1bc;
-  --screen: #1a1a1c;
+  --screen: #1a1a1c; --stage: #e9e9e6;
   --shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 4px 16px rgba(0, 0, 0, .08);
+  --shadow-bar: 0 1px 2px rgba(0, 0, 0, .05);
+  --shadow-screen: 0 0 0 1px rgba(0, 0, 0, .08), 0 2px 6px rgba(0, 0, 0, .06), 0 12px 32px rgba(0, 0, 0, .12);
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --radius: 8px;
@@ -34,8 +36,10 @@
     --ok-ink: #7fca9c; --ok-wash: #16271d; --ok-line: #28513a;
     --fair-ink: #e0b55a;
     --bad-ink: #f08d83; --bad-wash: #2e1816; --bad-line: #5c2b27;
-    --screen: #050506;
+    --screen: #050506; --stage: #0a0a0b;
     --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 4px 16px rgba(0, 0, 0, .4);
+    --shadow-bar: 0 1px 2px rgba(0, 0, 0, .5);
+    --shadow-screen: 0 0 0 1px rgba(255, 255, 255, .07), 0 2px 8px rgba(0, 0, 0, .5), 0 16px 40px rgba(0, 0, 0, .45);
   }
 }
 
@@ -64,14 +68,15 @@ button, input, textarea, select { font: inherit; color: inherit; }
           cursor: pointer; text-decoration: none; white-space: nowrap; }
 .button:hover { border-color: var(--ink); }
 .button:disabled { opacity: .55; cursor: default; }
-.button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-fill); }
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-fill);
+                  box-shadow: 0 1px 2px rgba(0, 0, 0, .15), inset 0 1px 0 rgba(255, 255, 255, .12); }
 .button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
 .button.needs { background: var(--needs-fill); border-color: var(--needs-fill); color: var(--on-fill); }
 .button.needs:hover:not(:disabled) { background: var(--needs-hover); border-color: var(--needs-hover); }
 .button.danger { color: var(--bad-ink); border-color: var(--bad-line); }
 .button.danger.filled { background: var(--bad-ink); border-color: var(--bad-ink); color: var(--panel); }
 .button.quiet { border-color: transparent; background: transparent; }
-.button.small { min-height: 34px; padding: 0 12px; font-size: 14px; }
+.button.small { min-height: 36px; padding: 0 14px; font-size: 14px; border-radius: 9px; }
 @media (pointer: coarse) { .button.small { min-height: 44px; } }
 .button.quiet:hover { border-color: var(--line); }
 .button[aria-busy="true"]::before { content: ""; width: 14px; height: 14px; border-radius: 50%; flex: none;
@@ -110,15 +115,16 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 .app { height: 100%; display: flex; flex-direction: column; background: var(--ground); }
 .topbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-height: 58px;
           padding: max(8px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) 8px max(18px, env(safe-area-inset-left));
-          background: var(--panel); border-bottom: 1px solid var(--line); }
+          background: var(--panel); border-bottom: 1px solid var(--line); box-shadow: var(--shadow-bar);
+          position: relative; z-index: 6; }
 .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; color: var(--ink);
          font-weight: 700; font-size: 18px; text-decoration: none; }
 .brand img { width: 28px; height: 28px; border-radius: 6px; }
 .topbar .brand { flex: none; justify-content: center; min-width: 44px; margin: 0 -8px; }
 .icon-button { flex: none; display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0;
-               border: 0; border-radius: var(--radius); background: none; color: var(--soft); cursor: pointer; }
+               border: 0; border-radius: 9px; background: none; color: var(--soft); cursor: pointer; }
 .icon-button:hover { background: var(--raised); color: var(--ink); }
-.icon-button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2;
+.icon-button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8;
                    stroke-linecap: round; stroke-linejoin: round; }
 @media (pointer: coarse) { .icon-button { width: 44px; height: 44px; } }
 #full-screen .leave, #full-screen[data-on="true"] .enter { display: none; }
@@ -144,36 +150,39 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 
 /* ---------- the strip: every open browser as a tab, a small preview and its site ---------- */
 .strip { flex: 0 1 auto; min-width: 0; display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain;
-         scrollbar-width: none; }
+         scrollbar-width: none; padding: 2px; margin: -2px; }
 .strip::-webkit-scrollbar { display: none; }
-.preview { flex: none; width: 184px; min-height: 42px; display: flex; align-items: center; gap: 10px; padding: 4px 10px 4px 5px;
-           border-radius: var(--radius); border: 1px solid transparent; color: var(--muted); text-decoration: none; }
+.preview { flex: none; width: 196px; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 4px 10px 4px 5px;
+           border-radius: 10px; border: 1px solid transparent; color: var(--muted); text-decoration: none; position: relative; }
 .preview:hover { background: var(--raised); color: var(--ink); }
-.preview[aria-current="page"] { background: var(--raised); border-color: var(--line); color: var(--ink); }
-.picture { flex: none; position: relative; display: block; width: 48px; height: 30px; border-radius: 5px; overflow: hidden;
+.preview[aria-current="page"] { background: var(--panel); border-color: var(--line); color: var(--ink); box-shadow: var(--shadow-bar); }
+.picture { flex: none; position: relative; display: block; width: 52px; height: 34px; border-radius: 5px; overflow: hidden;
            border: 1px solid var(--line); background: var(--screen); }
 .picture img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
-.preview[aria-current="page"] .picture { border-color: var(--accent); }
+.preview[aria-current="page"] .picture { border-color: var(--accent-line); }
 .caption { display: grid; min-width: 0; font-size: 14px; line-height: 1.25; }
 .caption .site { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .caption .state { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.caption .state::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px;
+                          background: currentColor; vertical-align: 1px; }
 .caption .state.mine { color: var(--accent-ink); }
-.caption .state.helping { color: var(--muted); }
+.caption .state.helping { color: var(--fair-ink); }
 @media (pointer: coarse) { .preview { min-height: 44px; } }
 
 /* ---------- the picked browser: its address and controls in the bar, its screen below ---------- */
 .browser-head { flex: 1 1 380px; min-width: 0; display: flex; align-items: center; gap: 14px;
                 padding-left: 14px; border-left: 1px solid var(--line); }
-.view-tag { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600;
-            color: var(--muted); white-space: nowrap; }
+.view-tag { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border-radius: 999px;
+            font-size: 14px; font-weight: 600; color: var(--muted); background: var(--raised); white-space: nowrap; }
 .view-tag:empty { display: none; }
 .view-tag::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
-.view-tag.live { color: var(--recording); }
+.view-tag.live { color: var(--recording); background: color-mix(in srgb, var(--recording) 10%, transparent); }
 .view-tag.live::before { animation: pulse 1.6s ease-in-out infinite; }
-.view-tag.control { color: var(--accent-ink); }
-.address { flex: 1 1 200px; min-width: 0; font: 14px var(--mono); color: var(--soft); background: var(--field);
-           border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 12px; overflow: hidden;
+.view-tag.control { color: var(--accent-ink); background: var(--accent-wash); }
+.address { flex: 1 1 200px; min-width: 0; font-size: 14px; line-height: 20px; color: var(--muted); background: var(--raised);
+           border: 1px solid transparent; border-radius: 9px; padding: 7px 12px; overflow: hidden;
            text-overflow: ellipsis; white-space: nowrap; }
+.address .host { color: var(--ink); font-weight: 600; }
 .address:empty { visibility: hidden; }
 .actions { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; }
 /* Wide: one row whatever the number of tabs; they scroll sideways. A wrapping row would place
@@ -243,6 +252,36 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
 .keys-bar { flex: none; display: flex; justify-content: flex-end; gap: 8px;
             padding: 6px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) 8px;
             background: var(--raised); border-top: 1px solid var(--line); }
+/* What the clipboard buttons did, over the screen's foot for a moment: it moves nothing. */
+.browser { position: relative; }
+.browser > #view-note { position: absolute; z-index: 7; left: 50%; bottom: 64px; transform: translateX(-50%);
+                        padding: 7px 14px; border-radius: 8px; background: var(--ink); color: var(--panel);
+                        font-size: 14px; box-shadow: var(--shadow); white-space: nowrap; pointer-events: none; }
+.browser > #view-note:not(:empty) { padding-block: 7px; }
+/* A wide window: the screen sits framed on a quiet stage, rounded and lifted, with a blue ring
+   while the owner has it; Copy and Paste sit centred under it. A phone keeps the screen edge
+   to edge and the bar at the thumb. */
+@media (min-width: 900px) and (min-height: 600px) {
+  .frame { background: var(--stage); }
+  .view { background: var(--stage); margin: 4px; }
+  /* noVNC's own box scrolls (overflow: auto) and would cut the lift and the ring; scaled to fit, it never needs to. */
+  .view-frame > div { overflow: visible !important; }
+  .view-frame canvas { border-radius: 10px; box-shadow: var(--shadow-screen); }
+  .frame[data-mine="true"]::after { display: none; }
+  .frame[data-mine="true"] .view-frame canvas { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 20%, transparent),
+                                                            var(--shadow-screen); }
+  .view-frame, .view-poster { inset: 14px; width: auto; height: auto; }
+  .keys-bar { justify-content: center; background: var(--stage); border-top: 0; padding: 2px 8px 12px; }
+  .keys-bar .button { background: var(--panel); border-color: var(--line); box-shadow: var(--shadow-bar); }
+  .keys-bar .button:hover { border-color: var(--line-strong); }
+  .app:fullscreen .view, body.expanded .view { margin: 0; background: var(--screen); }
+  .app:fullscreen .view-frame, .app:fullscreen .view-poster, body.expanded .view-frame, body.expanded .view-poster { inset: 0; width: 100%; height: 100%; }
+  .app:fullscreen .frame, body.expanded .frame { background: var(--screen); }
+  .app:fullscreen .view-frame canvas, body.expanded .view-frame canvas { border-radius: 0; box-shadow: none; }
+  .app:fullscreen .view-frame > div, body.expanded .view-frame > div { overflow: hidden !important; }
+  .app:fullscreen .frame[data-mine="true"]::after, body.expanded .frame[data-mine="true"]::after { display: block; }
+  .app:fullscreen .keys-bar, body.expanded .keys-bar { background: var(--raised); }
+}
 /* While the owner types on a phone, the screen gets the room: the whole bar steps aside. */
 .app[data-typing] .topbar, .app[data-typing] .browser > .helping { display: none; }
 /* Full screen: the browser's own (:fullscreen), or, where an element cannot have it (iPhone

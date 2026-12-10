@@ -110,15 +110,16 @@ def test_dark_mode_has_its_own_colours(devices, server):
 
 @pytest.mark.parametrize("size", ["desktop"])
 def test_the_live_screen_gets_most_of_the_window(console, server):
-    """One bar for the tabs and the controls, and the screen edge to edge under it: before, the
-    bar, a heading row, the frame's margins and a strip of large previews took about a third."""
+    """One bar for the tabs and the controls, and the screen under it with only a thin margin
+    round it: before, the bar, a heading row, the frame's margins and a strip of large previews
+    took about a third."""
     server.open_browser("https://shop.example/", "Shop")
     page = console.sign_in(server.open_browser("https://bank.example/", "Bank"))
     view = page.locator("#view").bounding_box()
     size = page.viewport_size
-    assert view["x"] <= 0.5 and view["width"] >= size["width"] - 1, view
-    assert view["y"] + view["height"] >= size["height"] - 1, view
-    assert view["y"] <= 64, view
+    assert view["x"] <= 6 and view["width"] >= size["width"] - 12, view
+    assert view["y"] + view["height"] >= size["height"] - 6, view
+    assert view["y"] <= 70, view
 
 
 @pytest.mark.parametrize("size", ["desktop"])

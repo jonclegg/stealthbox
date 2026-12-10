@@ -28,6 +28,23 @@ export function siteOf(browser) {
   return browser.title || 'New browser';
 }
 
+// The whole address, its site's name made to stand out.
+function showAddress(slot, url) {
+  let parsed = null;
+  try {
+    parsed = new URL(url);
+  } catch {
+    // about:blank, or no page yet
+  }
+  const at = parsed && parsed.host ? url.indexOf(parsed.host) : -1;
+  if (at < 0) {
+    slot.textContent = url;
+    return;
+  }
+  slot.replaceChildren(url.slice(0, at), element('span', { className: 'host', text: parsed.host }),
+                       url.slice(at + parsed.host.length));
+}
+
 export class Browsers {
   constructor() {
     this.live = new LiveView();
@@ -163,7 +180,7 @@ export class Browsers {
       this.live.open(browser.id);
     }
     byId('browser-title').textContent = siteOf(browser);
-    byId('browser-address').textContent = browser.url || '';
+    showAddress(byId('browser-address'), browser.url || '');
     document.title = `${siteOf(browser)} · Stealthbox console`;
     byId('take-over').hidden = browser.held;
     byId('hand-back').hidden = !browser.held;

@@ -13,6 +13,9 @@ page's viewport, placed from the window's real bounds as the box places input
 from __future__ import annotations
 
 import base64
+import ctypes
+import ctypes.util
+import functools
 import io
 import random
 from typing import Protocol
@@ -73,6 +76,37 @@ def to_css_pixels(image: Image.Image, size: tuple[int, int]) -> Image.Image:
 def flat(image: Image.Image, most_stddev: float) -> bool:
     """Whether the image is essentially one colour: no channel varies more than most_stddev."""
     return max(ImageStat.Stat(image).stddev) <= most_stddev
+
+
+@functools.cache
+def _x11() -> ctypes.CDLL:
+    name = ctypes.util.find_library("X11")
+    if name is None:
+        raise SurfaceError("libX11 is not installed")
+    x11 = ctypes.CDLL(name)
+    x11.XOpenDisplay.argtypes, x11.XOpenDisplay.restype = [ctypes.c_char_p], ctypes.c_void_p
+    x11.XInternAtom.argtypes, x11.XInternAtom.restype = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int], ctypes.c_ulong
+    x11.XSetSelectionOwner.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+    x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    return x11
+
+
+def release_clipboard(display: str) -> None:
+    """Leave the display's clipboard (CLIPBOARD and PRIMARY) with no owner. The console's next
+    paste then makes the RFB server its owner afresh, and Chrome hears of the new owner and
+    reads the new text. While x11vnc stayed the owner from one paste to the next, Chrome
+    pasted the text it had kept from the first paste, every time."""
+    x11 = _x11()
+    connection = x11.XOpenDisplay(display.encode())
+    if not connection:
+        raise SurfaceError(f"the display {display} could not be opened")
+    try:
+        for name in (b"CLIPBOARD", b"PRIMARY"):
+            x11.XSetSelectionOwner(connection, x11.XInternAtom(connection, name, 0), 0, 0)   # no owner, now
+        x11.XSync(connection, 0)
+    finally:
+        x11.XCloseDisplay(connection)
 
 
 def display_shot(display: str, most_width: int) -> bytes:

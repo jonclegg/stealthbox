@@ -103,6 +103,9 @@ class FakePool:
     def shot(self, key: str) -> bytes:
         return self._browser(key).shot
 
+    def release_clipboard(self, key: str) -> None:
+        self.calls.append(("release_clipboard", key))
+
     def viewer(self, key: str) -> str | None:
         self.calls.append(("viewer", key))
         browser = self.browsers.get(key)
