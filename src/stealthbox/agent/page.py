@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import io
 import ipaddress
 import logging
 import os
@@ -26,6 +27,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import stealthbox_botcheck as botcheck
+from PIL import Image, ImageDraw, ImageFont
 from patchright.sync_api import Browser, BrowserContext, Dialog, Download, ElementHandle, Frame, Page
 from patchright.sync_api import Error as PlaywrightError
 
@@ -327,10 +329,113 @@ def _refine_challenge_button_hints(page: Page, hints: list[dict], active_blocks:
     return filtered
 
 
+def _annotate_closeup_rulers(
+    crop: Image.Image,
+    left: int,
+    top: int,
+    right: int,
+    bottom: int,
+) -> Image.Image:
+    """Add top and left page-CSS coordinate rulers (every 50 CSS px) plus faint hairlines so
+    the vision model can read exact page-CSS x, y coordinates directly from the zoomed crop."""
+    margin_left, margin_top = 42, 24
+    grid_step = 50
+    crop_rgba = crop.convert("RGBA")
+    overlay = Image.new("RGBA", crop_rgba.size, (0, 0, 0, 0))
+    overlay_draw = ImageDraw.Draw(overlay)
+    canvas = Image.new("RGB", (crop.width + margin_left, crop.height + margin_top), (255, 255, 255))
+    draw = ImageDraw.Draw(canvas)
+    font = ImageFont.load_default()
+    scale_x = crop.width / max(1, right - left)
+    scale_y = crop.height / max(1, bottom - top)
+
+    first_x = ((left + grid_step - 1) // grid_step) * grid_step
+    for css_x in range(first_x, right + 1, grid_step):
+        px = round((css_x - left) * scale_x)
+        if 0 <= px < crop.width:
+            overlay_draw.line([(px, 0), (px, crop.height)], fill=(0, 120, 255, 55), width=1)
+            canvas_x = margin_left + px
+            draw.line([(canvas_x, margin_top - 5), (canvas_x, margin_top)], fill=(20, 60, 140), width=1)
+            draw.text((max(margin_left, canvas_x - 12), 5), str(css_x), fill=(20, 60, 140), font=font)
+
+    first_y = ((top + grid_step - 1) // grid_step) * grid_step
+    for css_y in range(first_y, bottom + 1, grid_step):
+        py = round((css_y - top) * scale_y)
+        if 0 <= py < crop.height:
+            overlay_draw.line([(0, py), (crop.width, py)], fill=(0, 120, 255, 55), width=1)
+            canvas_y = margin_top + py
+            draw.line([(margin_left - 5, canvas_y), (margin_left, canvas_y)], fill=(20, 60, 140), width=1)
+            draw.text((4, max(margin_top, canvas_y - 6)), str(css_y), fill=(20, 60, 140), font=font)
+
+    composited = Image.alpha_composite(crop_rgba, overlay).convert("RGB")
+    canvas.paste(composited, (margin_left, margin_top))
+    draw.rectangle(
+        [(margin_left, margin_top), (margin_left + crop.width - 1, margin_top + crop.height - 1)],
+        outline=(20, 60, 140),
+        width=1,
+    )
+    return canvas
+
+
+def challenge_closeup(
+    page: Page,
+    screenshot_jpeg: bytes,
+    viewport_width: int,
+    viewport_height: int,
+) -> tuple[bytes, tuple[int, int, int, int]] | None:
+    """Return a 2x zoomed JPEG close-up of a visible compact challenge widget (e.g., slider or
+    click-in-order puzzle) with page-CSS coordinate rulers along its top and left borders, along
+    with its page CSS bounds (left, top, right, bottom)."""
+    if viewport_width <= 0 or viewport_height <= 0:
+        return None
+    try:
+        box = page.main_frame.evaluate(script("challenge_box"))
+    except PlaywrightError:
+        return None
+    if not box:
+        return None
+    padding = 16
+    left = max(0, round(box["x"] - padding))
+    top = max(0, round(box["y"] - padding))
+    right = min(viewport_width, round(box["x"] + box["width"] + padding))
+    bottom = min(viewport_height, round(box["y"] + box["height"] + padding))
+    if right - left < 120 or bottom - top < 100:
+        return None
+    image = Image.open(io.BytesIO(screenshot_jpeg))
+    scale_x = image.width / viewport_width
+    scale_y = image.height / viewport_height
+    crop = image.crop((
+        round(left * scale_x),
+        round(top * scale_y),
+        round(right * scale_x),
+        round(bottom * scale_y),
+    ))
+    zoom_factor = min(2.0, 1000.0 / max(crop.width, crop.height))
+    if zoom_factor > 1.05:
+        crop = crop.resize(
+            (round(crop.width * zoom_factor), round(crop.height * zoom_factor)),
+            Image.Resampling.LANCZOS,
+        )
+    annotated = _annotate_closeup_rulers(crop, left, top, right, bottom)
+    buffer = io.BytesIO()
+    annotated.save(buffer, format="JPEG", quality=92)
+    return buffer.getvalue(), (left, top, right, bottom)
+
+
 @dataclass(frozen=True)
 class Scan:
     blocks: list[str]       # bot checks the page shows, by the bot-check module's names
     hints: list[dict]       # visible interactive elements: tag, text, label, x, y (page CSS pixels)
+
+
+EXTRA_VERIFICATION_PATTERNS = [
+    [
+        "visual_verification",
+        r"complete the verification to continue|"
+        r"security verification[\s\S]{0,200}(?:drag|slide|select|puzzle|complete)|"
+        r"additional security check is required",
+    ],
+]
 
 
 def scan(page: Page, config: Config) -> Scan:
@@ -342,7 +447,7 @@ def scan(page: Page, config: Config) -> Scan:
     in view counts: a listings site ships a hidden captcha frame on its normal homepage.
     """
     found = botcheck.url_blocks(page_url(page).lower())
-    arguments = [botcheck.WIDGETS, botcheck.PAGE_PATTERNS, HINT_SELECTOR, config.hints_shown]
+    arguments = [botcheck.WIDGETS, [*botcheck.PAGE_PATTERNS, *EXTRA_VERIFICATION_PATTERNS], HINT_SELECTOR, config.hints_shown]
     hints = []
     deadline = time.monotonic() + config.scan_seconds
     for frame, (left, top) in screen_frames(page, deadline):

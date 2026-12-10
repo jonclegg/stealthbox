@@ -137,8 +137,8 @@ def test_a_screen_still_through_twice_the_wait_limit_escalates():
 def test_a_persistent_bot_check_escalates_consecutively_up_to_the_limit():
     blocked = [Taken(number=i, url="https://a.example/captcha", screen=Screen(False, False),
                      action="click", x=100 + i * 30, y=200, blocks=["captcha"])
-               for i in range(1, 7)]
-    assert not escalates(blocked[:5], still=0, still_limit=3, escalations=0, escalation_limit=8,
+               for i in range(1, 5)]
+    assert not escalates(blocked[:3], still=0, still_limit=3, escalations=0, escalation_limit=8,
                          current_url="https://a.example/captcha", current_blocks=["captcha"])
     assert escalates(blocked, still=0, still_limit=3, escalations=0, escalation_limit=8,
                      current_url="https://a.example/captcha", current_blocks=["captcha"])
@@ -155,6 +155,27 @@ def test_a_persistent_bot_check_escalates_consecutively_up_to_the_limit():
                          current_url="https://a.example/captcha", current_blocks=["access_denied"])
     waits = [Taken(number=i, url="https://a.example/captcha", screen=Screen(False, False),
                    action="wait", blocks=["captcha"])
-             for i in range(1, 7)]
+             for i in range(1, 5)]
     assert not escalates(waits, still=0, still_limit=3, escalations=0, escalation_limit=8,
                          current_url="https://a.example/captcha", current_blocks=["captcha"])
+
+
+def test_an_interactive_visual_challenge_escalates_immediately_up_to_the_limit():
+    assert escalates([], still=0, still_limit=3, escalations=0, escalation_limit=12,
+                     current_url="https://a.example/verify", current_blocks=["visual_verification"],
+                     has_visual_challenge=True)
+    # Consecutive steps stay escalated while the visual challenge is active, up to the cap.
+    assert escalates([taken(escalated=True)], still=0, still_limit=3, escalations=11, escalation_limit=12,
+                     current_url="https://a.example/verify", current_blocks=["visual_verification"],
+                     has_visual_challenge=True)
+    assert not escalates([taken(escalated=True)], still=0, still_limit=3, escalations=12, escalation_limit=12,
+                         current_url="https://a.example/verify", current_blocks=["visual_verification"],
+                         has_visual_challenge=True)
+    # Non-blocked pages and non-interactive hard bans never escalate on visual-challenge alone.
+    assert not escalates([], still=0, still_limit=3, escalations=0, escalation_limit=12,
+                         current_url="https://a.example/home", current_blocks=[],
+                         has_visual_challenge=True)
+    assert not escalates([], still=0, still_limit=3, escalations=0, escalation_limit=12,
+                         current_url="https://a.example/denied", current_blocks=["access_denied"],
+                         has_visual_challenge=True)
+

@@ -23,7 +23,7 @@ SIGNATURE_GRID = 20
 # Two points this close are one place for `repeats`.
 REPEAT_REACH = 12
 # Consecutive steps on one blocked URL before the stronger vision model takes over.
-BLOCK_ESCALATE_STEPS = 6
+BLOCK_ESCALATE_STEPS = 4
 # Actions that are not going round in circles when repeated.
 PATIENT = ("wait", "hold")
 
@@ -177,15 +177,19 @@ def _stalled_on_block(history: list[Taken], current_url: str, current_blocks: li
 
 
 def escalates(history: list[Taken], still: int, still_limit: int, escalations: int, escalation_limit: int,
-              current_url: str = "", current_blocks: list[str] | tuple[str, ...] = ()) -> bool:
-    """Whether this step goes to the stronger model: the run is going round in circles or the
-    screen has not changed through twice `still_limit` waits, or a bot check has stayed up on
-    one URL for BLOCK_ESCALATE_STEPS steps, and the message has escalated steps left. Outside
-    an active multi-step bot check, escalate one step at a time: in 455 runs (to 17.11.2026),
-    348 of 372 escalated steps left the page as it was, and once a run escalated it stayed so
-    (81 steps in a row on one, $2.94)."""
+              current_url: str = "", current_blocks: list[str] | tuple[str, ...] = (),
+              has_visual_challenge: bool = False) -> bool:
+    """Whether this step goes to the stronger model: an open visual challenge widget (puzzle,
+    slider, or click-in-order modal), a bot check that has stayed up on one URL for
+    BLOCK_ESCALATE_STEPS steps, or a run going round in circles / unchanged through twice
+    `still_limit` waits, while the message has escalated steps left. Outside an active
+    multi-step bot check, escalate one step at a time: in 455 runs (to 17.11.2026), 348 of
+    372 escalated steps left the page as it was, and once a run escalated it stayed so (81
+    steps in a row on one, $2.94)."""
     if escalations >= escalation_limit:
         return False
+    if has_visual_challenge and any(block not in NON_INTERACTIVE_BLOCKS for block in current_blocks):
+        return True
     if _stalled_on_block(history, current_url, list(current_blocks)):
         return True
     if not (stuck(history) or still >= 2 * still_limit):

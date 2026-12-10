@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import pytest
 
+import io
+import re
 import threading
 import time
 
+from PIL import Image
+from patchright.sync_api import Error as PlaywrightError
+
 from stealthbox.agent.page import (
-    TabLost, Tabs, Watchdog, _refine_challenge_button_hints, _unique_boxes, hidden_frames, site_of, unique_file_name,
+    EXTRA_VERIFICATION_PATTERNS, TabLost, Tabs, Watchdog, _annotate_closeup_rulers,
+    _refine_challenge_button_hints, _unique_boxes, challenge_closeup, hidden_frames, site_of, unique_file_name,
 )
 
 
@@ -183,3 +189,63 @@ def test_a_call_that_returns_after_its_tab_was_freed_is_not_cut_off():
         assert not stuck.is_set()
     finally:
         watchdog.stop()
+
+
+class FakeMainFrame:
+    def __init__(self, result=None, error: Exception | None = None):
+        self.result = result
+        self.error = error
+
+    def evaluate(self, _script):
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+class FakeChallengePage:
+    def __init__(self, result=None, error: Exception | None = None):
+        self.main_frame = FakeMainFrame(result=result, error=error)
+
+
+def _sample_jpeg(width: int = 1280, height: int = 800) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), (240, 240, 240)).save(buffer, format="JPEG", quality=85)
+    return buffer.getvalue()
+
+
+def test_closeup_rulers_add_top_and_left_coordinate_margins():
+    crop = Image.new("RGB", (400, 300), (220, 220, 220))
+    annotated = _annotate_closeup_rulers(crop, 400, 200, 600, 350)
+    assert annotated.mode == "RGB"
+    assert annotated.size == (442, 324)
+
+
+def test_challenge_closeup_crops_zooms_and_returns_clamped_page_css_bounds():
+    screenshot = _sample_jpeg(1280, 800)
+    page = FakeChallengePage({"x": 420, "y": 210, "width": 320, "height": 260})
+    result = challenge_closeup(page, screenshot, 1280, 800)
+    assert result is not None
+    jpeg, box = result
+    assert box == (404, 194, 756, 486)
+    image = Image.open(io.BytesIO(jpeg))
+    # 352x292 crop zoomed 2x = 704x584, plus 42x24 ruler margins.
+    assert image.size == (746, 608)
+
+
+def test_challenge_closeup_returns_none_when_absent_too_small_or_script_fails():
+    screenshot = _sample_jpeg(1280, 800)
+    assert challenge_closeup(FakeChallengePage(None), screenshot, 1280, 800) is None
+    assert challenge_closeup(FakeChallengePage({"x": 10, "y": 10, "width": 50, "height": 40}), screenshot, 1280, 800) is None
+    assert challenge_closeup(FakeChallengePage(error=PlaywrightError("detached")), screenshot, 1280, 800) is None
+    assert challenge_closeup(FakeChallengePage({"x": 100, "y": 100, "width": 300, "height": 300}), screenshot, 0, 800) is None
+
+
+@pytest.mark.parametrize(("text", "matched"), [
+    ("Security Verification. Complete the verification to continue.", True),
+    ("Security Verification: drag the piece into place", True),
+    ("Additional security check is required to proceed.", True),
+    ("Welcome to our store. Add items to your cart.", False),
+])
+def test_extra_verification_patterns_detect_generic_security_verification_modals(text, matched):
+    assert any(re.search(pattern, text, re.IGNORECASE) for _, pattern in EXTRA_VERIFICATION_PATTERNS) is matched
+

@@ -30,6 +30,10 @@ class ModelRequest:
     # An answer of the model's to this same request that held no JSON object: it is sent
     # back as the model's own turn, with a request to answer with the object alone.
     rejected: str | None = None
+    # Optional zoomed close-up crop of an active visual challenge widget, with its
+    # page CSS bounds (left, top, right, bottom) so small symbols and slider gaps read clearly.
+    closeup_jpeg: bytes | None = None
+    closeup_box: tuple[int, int, int, int] | None = None
 
 
 @dataclass(frozen=True)

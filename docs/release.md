@@ -7,6 +7,10 @@ Newest first. Each entry says what changed for its users and what an operator mu
 ## Unreleased (2026-12-10)
 
 **For users.**
+- Interactive visual verification puzzles (click-in-order symbol puzzles and drag-and-drop path/piece puzzles) solve much more reliably:
+  - When a compact interactive visual puzzle modal is visible on a blocked page, the agent automatically sends a 2× zoomed close-up of the widget annotated with top and left page-CSS coordinate rulers alongside the full screenshot, and escalates immediately to the stronger vision model (`google/gemini-4-neon`, up to 12 escalation steps per message; persistent non-visual interactive checks also escalate after 4 steps instead of 6).
+  - Generic security-verification modals are recognized as interactive blocks, and the agent must attempt solving interactive visual puzzles itself before handing off to the owner.
+  - General guidance adds detailed instructions for click-in-order badges and drag-and-drop path/piece alignment (checking target characters, matching connector open ends, distinguishing placed pieces from empty gaps, and nudging slightly offset pieces flush).
 - The CDP proxy now keeps sites from seeing `Runtime.enable` leaks from outside CDP clients: `Runtime.enable` is answered locally (clients that wait for `Runtime.executionContextCreated` events remain unsupported) and main-world `Runtime.evaluate` calls on page targets run in an isolated world.
 - Slider, drag-and-drop, click-in-order, and press-and-hold bot checks pass much more reliably:
   - `drag` now moves along a curved human path at platform pointer cadence instead of uniform linear steps.
@@ -14,10 +18,9 @@ Newest first. Each entry says what changed for its users and what an operator mu
   - General agent guidance covers click-in-order puzzles, piece-fitting drags, and interstitial waits, and click-target inspection stops tagging non-interactive elements as repeated targets on multi-click image puzzles.
 - Faster, more reliable model steps and automatic escalation on hard multi-step puzzles:
   - Default `model_max_tokens` is tightened from 8,000 to 4,000, and length-cutoff retries now ask with `reasoning: {"effort": "none"}` instead of doubling the token cap into a long reasoning loop.
-  - When an interactive bot check stays active on the same URL for 6 consecutive steps (such as multi-click visual puzzles where every click changes the screenshot), the agent now escalates consecutive steps to the stronger escalation model (still capped at 8 escalation steps per task).
   - Tasks stop promptly when cancelled during a model call (recording the spent step cleanly) and skip the post-click download pause while a bot check is active.
 
-**For operators.** Update once released (`stealthbox update`); it recreates the box, so open browsers close. Default per-step model cost stays roughly the same (~$0.0002–$0.001/step on the default model); hard interactive puzzles that stay blocked for 6 steps now spend up to 8 escalation-model steps (~$0.02–$0.03/step, up to ~$0.20/task) instead of timing out.
+**For operators.** Update once released (`stealthbox update`); it recreates the box, so open browsers close. Default per-step model cost stays roughly the same (~$0.0002–$0.001/step on the default model). Interactive visual puzzles now escalate immediately to `google/gemini-4-neon` (up to 12 steps, typically $0.08–$0.24 per solved puzzle, bounded by the $0.50 per-message cost cap).
 
 ## v2.1.6 (2026-12-08)
 

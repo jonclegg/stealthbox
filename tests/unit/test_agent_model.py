@@ -104,6 +104,20 @@ def test_a_request_without_an_image_sends_text_alone(fake, key, tmp_path):
     assert fake.received[0]["messages"] == [{"role": "user", "content": [{"type": "text", "text": "Lessons?"}]}]
 
 
+def test_a_request_with_a_challenge_closeup_appends_the_zoomed_image_and_ruler_note(fake, key, tmp_path):
+    fake.answers = [choice()]
+    client(fake, key, tmp_path).complete(
+        request(closeup_jpeg=b"\xff\xd8crop", closeup_box=(400, 200, 760, 520))
+    )
+    content = fake.received[0]["messages"][0]["content"]
+    assert len(content) == 4
+    assert content[0] == {"type": "text", "text": "What now?"}
+    assert content[1]["image_url"]["url"] == "data:image/jpeg;base64,/9hqcGVn"
+    assert content[2]["type"] == "text"
+    assert "x=400..760, y=200..520" in content[2]["text"]
+    assert content[3]["image_url"]["url"] == "data:image/jpeg;base64,/9hjcm9w"
+
+
 def test_a_rejected_answer_goes_back_as_the_models_turn_with_the_ask_to_answer_again(fake, key, tmp_path):
     fake.answers = [choice()]
     client(fake, key, tmp_path).complete(request(rejected='<invoke name="click"/>' + "x" * 3000))
