@@ -71,7 +71,7 @@ class OpenRouter:
             content.append({
                 "type": "text",
                 "text": (
-                    f"Zoomed 2x close-up of the challenge widget{region} with exact page-CSS x and y "
+                    f"Zoomed close-up of the challenge widget{region} with exact page-CSS x and y "
                     "coordinate rulers along the top and left edges (50 px grid lines). Use this close-up "
                     "to read small symbols, rotated characters, pipe openings, or slider gaps clearly, and "
                     "read your action x, y coordinates directly from its ruler numbers."

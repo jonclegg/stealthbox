@@ -310,7 +310,8 @@ def _wait_after_check(run: Run) -> float:
     return time.monotonic() - started
 
 
-MIN_VISUAL_ATTEMPTS_BEFORE_HANDOFF = 7
+MIN_VISUAL_ATTEMPTS_BEFORE_HANDOFF = 4
+MAX_VISUAL_HANDOFF_REFUSALS = 2
 
 
 def _refuse_early_visual_handoff(
@@ -323,13 +324,18 @@ def _refuse_early_visual_handoff(
     making enough drag/click/hold attempts to solve it itself."""
     if decision.action != REPLY or decision.status != "needs_user" or closeup is None:
         return False
-    if not any(block not in progress.NON_INTERACTIVE_BLOCKS for block in run.scan.blocks):
+    if run.visual_handoff_refusals >= MAX_VISUAL_HANDOFF_REFUSALS:
         return False
-    if any(hint.get("type") == "password" for hint in run.scan.hints):
+    if not progress.has_visual_block(run.scan.blocks):
         return False
+    if run.scan.has_password:
+        return False
+    current_site = site_of(url)
     attempts = sum(
         1 for earlier in run.history
-        if earlier.url == url and earlier.action in ("click", "drag", "hold")
+        if (site_of(earlier.url) == current_site if current_site else earlier.url == url)
+        and progress.has_interactive_block(earlier.blocks)
+        and earlier.action in ("click", "drag", "hold")
     )
     return attempts < MIN_VISUAL_ATTEMPTS_BEFORE_HANDOFF
 
@@ -377,7 +383,13 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     url = page_url(run.page)
     scan_done = time.time()
     still = progress.still_waits(run.history, screen)
-    closeup = challenge_closeup(run.page, shot.jpeg, shot.width, shot.height) if run.scan.blocks else None
+    closeup = (
+        challenge_closeup(run.page, shot.jpeg, shot.width, shot.height)
+        if progress.has_visual_block(run.scan.blocks)
+        else None
+    )
+    if closeup is None:
+        run.visual_handoff_refusals = 0
     escalated = progress.escalates(
         run.history, still, config.still_waits, run.escalations, config.escalation_steps,
         current_url=url, current_blocks=run.scan.blocks, has_visual_challenge=closeup is not None,
@@ -386,10 +398,13 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     run.escalations += int(escalated)
     viewport = facts(run.page)
     run.platform = viewport["platform"]
+    step_notice = run.step_notice
+    run.step_notice = None
+    step_memory = [*job.remembered, *run.memory, *notices, *([step_notice] if step_notice else [])]
     text = prompt.build(prompt.Situation(
         message=job.message, sender=job.sender, today=datetime.date(*viewport["today"]).strftime(TODAY),
         conversation=job.conversation,
-        notebook=job.notebook.context_for(site_of(url)), memory=[*job.remembered, *run.memory, *notices],
+        notebook=job.notebook.context_for(site_of(url)), memory=step_memory,
         step=len(run.history) + 1, stuck_steps=config.stuck_steps, recent=run.history[-config.recent_steps_shown:],
         last_read=run.last_read if run.history and run.history[-1].action == "read" else None,
         still=still, still_limit=config.still_waits, stuck=progress.stuck(run.history), url=url,
@@ -444,6 +459,16 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
         taken.text = decision.text
         record(decision, f"{decision.action}: kept", cost, thinking)
         return None
+    if _refuse_early_visual_handoff(run, url, closeup, decision):
+        run.visual_handoff_refusals += 1
+        taken.action, taken.text = decision.action, decision.text
+        record(decision, "refused early hand-off: attempt the visual puzzle before asking the user", cost, thinking)
+        run.step_notice = (
+            "Do NOT reply needs_user yet on this visual verification puzzle: use the zoomed close-up "
+            "coordinate ruler to trace the complete solution and perform the required drag/click/hold "
+            "actions yourself."
+        )
+        return None
     action_started = time.time()
     try:
         decision = signin.settle(run, decision)
@@ -458,15 +483,6 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
             decision = dataclasses.replace(decision, action=REPLY, status="failed", text=refusal,
                                            reason="the check keeps rejecting holds")
             taken.action, taken.text = REPLY, refusal
-
-    if _refuse_early_visual_handoff(run, url, closeup, decision):
-        record(decision, "refused early hand-off: attempt the visual puzzle before asking the user", cost, thinking)
-        notices.append(
-            "Do NOT reply needs_user yet on this visual verification puzzle: use the zoomed close-up "
-            "coordinate ruler to trace the complete solution and perform the required drag/click/hold "
-            "actions yourself."
-        )
-        return None
 
     if decision.action == REPLY:
         lines = _after_action(run, decision)

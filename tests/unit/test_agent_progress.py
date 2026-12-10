@@ -171,11 +171,9 @@ def test_an_interactive_visual_challenge_escalates_immediately_up_to_the_limit()
     assert not escalates([taken(escalated=True)], still=0, still_limit=3, escalations=12, escalation_limit=12,
                          current_url="https://a.example/verify", current_blocks=["visual_verification"],
                          has_visual_challenge=True)
-    # Non-blocked pages and non-interactive hard bans never escalate on visual-challenge alone.
-    assert not escalates([], still=0, still_limit=3, escalations=0, escalation_limit=12,
-                         current_url="https://a.example/home", current_blocks=[],
-                         has_visual_challenge=True)
-    assert not escalates([], still=0, still_limit=3, escalations=0, escalation_limit=12,
-                         current_url="https://a.example/denied", current_blocks=["access_denied"],
-                         has_visual_challenge=True)
+    # Non-blocked pages, hard bans, and passive/non-visual checks never escalate immediately on visual-challenge alone.
+    for blocks in ([], ["access_denied"], ["interstitial"], ["press_and_hold"], ["blocked"], ["blocked_url"]):
+        assert not escalates([], still=0, still_limit=3, escalations=0, escalation_limit=12,
+                             current_url="https://a.example/check", current_blocks=blocks,
+                             has_visual_challenge=True)
 

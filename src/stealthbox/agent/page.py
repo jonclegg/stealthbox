@@ -351,21 +351,29 @@ def _annotate_closeup_rulers(
 
     first_x = ((left + grid_step - 1) // grid_step) * grid_step
     for css_x in range(first_x, right + 1, grid_step):
-        px = round((css_x - left) * scale_x)
-        if 0 <= px < crop.width:
-            overlay_draw.line([(px, 0), (px, crop.height)], fill=(0, 120, 255, 55), width=1)
-            canvas_x = margin_left + px
+        pixel_x = round((css_x - left) * scale_x)
+        if 0 <= pixel_x < crop.width:
+            overlay_draw.line([(pixel_x, 0), (pixel_x, crop.height)], fill=(0, 120, 255, 55), width=1)
+            canvas_x = margin_left + pixel_x
             draw.line([(canvas_x, margin_top - 5), (canvas_x, margin_top)], fill=(20, 60, 140), width=1)
-            draw.text((max(margin_left, canvas_x - 12), 5), str(css_x), fill=(20, 60, 140), font=font)
+            label = str(css_x)
+            text_left, _, text_right, _ = draw.textbbox((0, 0), label, font=font)
+            text_width = text_right - text_left
+            label_x = min(canvas.width - text_width - 2, max(margin_left, canvas_x - text_width // 2))
+            draw.text((label_x, 5), label, fill=(20, 60, 140), font=font)
 
     first_y = ((top + grid_step - 1) // grid_step) * grid_step
     for css_y in range(first_y, bottom + 1, grid_step):
-        py = round((css_y - top) * scale_y)
-        if 0 <= py < crop.height:
-            overlay_draw.line([(0, py), (crop.width, py)], fill=(0, 120, 255, 55), width=1)
-            canvas_y = margin_top + py
+        pixel_y = round((css_y - top) * scale_y)
+        if 0 <= pixel_y < crop.height:
+            overlay_draw.line([(0, pixel_y), (crop.width, pixel_y)], fill=(0, 120, 255, 55), width=1)
+            canvas_y = margin_top + pixel_y
             draw.line([(margin_left - 5, canvas_y), (margin_left, canvas_y)], fill=(20, 60, 140), width=1)
-            draw.text((4, max(margin_top, canvas_y - 6)), str(css_y), fill=(20, 60, 140), font=font)
+            label = str(css_y)
+            _, text_top, _, text_bottom = draw.textbbox((0, 0), label, font=font)
+            text_height = text_bottom - text_top
+            label_y = min(canvas.height - text_height - 2, max(margin_top, canvas_y - text_height // 2))
+            draw.text((4, label_y), label, fill=(20, 60, 140), font=font)
 
     composited = Image.alpha_composite(crop_rgba, overlay).convert("RGB")
     canvas.paste(composited, (margin_left, margin_top))
@@ -383,7 +391,7 @@ def challenge_closeup(
     viewport_width: int,
     viewport_height: int,
 ) -> tuple[bytes, tuple[int, int, int, int]] | None:
-    """Return a 2x zoomed JPEG close-up of a visible compact challenge widget (e.g., slider or
+    """Return a zoomed JPEG close-up of a visible compact challenge widget (e.g., slider or
     click-in-order puzzle) with page-CSS coordinate rulers along its top and left borders, along
     with its page CSS bounds (left, top, right, bottom)."""
     if viewport_width <= 0 or viewport_height <= 0:
@@ -401,15 +409,16 @@ def challenge_closeup(
     bottom = min(viewport_height, round(box["y"] + box["height"] + padding))
     if right - left < 120 or bottom - top < 100:
         return None
-    image = Image.open(io.BytesIO(screenshot_jpeg))
-    scale_x = image.width / viewport_width
-    scale_y = image.height / viewport_height
-    crop = image.crop((
-        round(left * scale_x),
-        round(top * scale_y),
-        round(right * scale_x),
-        round(bottom * scale_y),
-    ))
+    with Image.open(io.BytesIO(screenshot_jpeg)) as image:
+        scale_x = image.width / viewport_width
+        scale_y = image.height / viewport_height
+        crop_left = round(left * scale_x)
+        crop_top = round(top * scale_y)
+        crop_right = round(right * scale_x)
+        crop_bottom = round(bottom * scale_y)
+        if crop_right <= crop_left or crop_bottom <= crop_top:
+            return None
+        crop = image.crop((crop_left, crop_top, crop_right, crop_bottom))
     zoom_factor = min(2.0, 1000.0 / max(crop.width, crop.height))
     if zoom_factor > 1.05:
         crop = crop.resize(
@@ -426,13 +435,15 @@ def challenge_closeup(
 class Scan:
     blocks: list[str]       # bot checks the page shows, by the bot-check module's names
     hints: list[dict]       # visible interactive elements: tag, text, label, x, y (page CSS pixels)
+    has_password: bool = False
 
 
 EXTRA_VERIFICATION_PATTERNS = [
     [
         "visual_verification",
-        r"complete the verification to continue|"
-        r"security verification[\s\S]{0,200}(?:drag|slide|select|puzzle|complete)|"
+        r"security verification[\s\S]{0,260}(?:drag|slide|puzzle|connect|rotate|select in (?:this )?order|"
+        r"click in order|fit the piece|help the \w+)|"
+        r"drag[\s\S]{0,80}(?:to complete the|into the|to connect|the slider|the puzzle)|"
         r"additional security check is required",
     ],
 ]
@@ -449,6 +460,7 @@ def scan(page: Page, config: Config) -> Scan:
     found = botcheck.url_blocks(page_url(page).lower())
     arguments = [botcheck.WIDGETS, [*botcheck.PAGE_PATTERNS, *EXTRA_VERIFICATION_PATTERNS], HINT_SELECTOR, config.hints_shown]
     hints = []
+    has_password = False
     deadline = time.monotonic() + config.scan_seconds
     for frame, (left, top) in screen_frames(page, deadline):
         if frame is not page.main_frame and time.monotonic() > deadline:
@@ -458,6 +470,7 @@ def scan(page: Page, config: Config) -> Scan:
         except PlaywrightError:  # a frame detached or navigated mid-scan
             continue
         found.extend(result["found"])
+        has_password = has_password or bool(result.get("has_password"))
         for hint in result["hints"]:
             hint["x"] = round(hint["x"] + left)
             hint["y"] = round(hint["y"] + top)
@@ -474,7 +487,7 @@ def scan(page: Page, config: Config) -> Scan:
         if key not in seen:
             seen.add(key)
             unique.append(hint)
-    return Scan(blocks=botcheck.blocks(found), hints=unique[:config.hints_shown])
+    return Scan(blocks=botcheck.blocks(found), hints=unique[:config.hints_shown], has_password=has_password)
 
 
 def read_page(page: Page, config: Config) -> str:

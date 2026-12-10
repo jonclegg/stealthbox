@@ -158,6 +158,24 @@ NON_INTERACTIVE_BLOCKS = frozenset({
 })
 
 
+NON_VISUAL_BLOCKS = NON_INTERACTIVE_BLOCKS | frozenset({
+    "interstitial",
+    "press_and_hold",
+    "blocked",
+    "blocked_url",
+})
+
+
+def has_interactive_block(blocks: list[str] | tuple[str, ...]) -> bool:
+    """True when any detected block is an interactive bot check rather than a hard ban."""
+    return any(block not in NON_INTERACTIVE_BLOCKS for block in blocks)
+
+
+def has_visual_block(blocks: list[str] | tuple[str, ...]) -> bool:
+    """True when any detected block may host an interactive visual verification puzzle."""
+    return any(block not in NON_VISUAL_BLOCKS for block in blocks)
+
+
 def _stalled_on_block(history: list[Taken], current_url: str, current_blocks: list[str]) -> bool:
     """True when the last BLOCK_ESCALATE_STEPS steps stayed on the same interactively blocked URL.
 
@@ -168,7 +186,7 @@ def _stalled_on_block(history: list[Taken], current_url: str, current_blocks: li
     """
     if len(history) < BLOCK_ESCALATE_STEPS:
         return False
-    if not any(block not in NON_INTERACTIVE_BLOCKS for block in current_blocks):
+    if not has_interactive_block(current_blocks):
         return False
     recent = history[-BLOCK_ESCALATE_STEPS:]
     if not all(taken.url == current_url and taken.blocks for taken in recent):
@@ -188,7 +206,7 @@ def escalates(history: list[Taken], still: int, still_limit: int, escalations: i
     steps in a row on one, $2.94)."""
     if escalations >= escalation_limit:
         return False
-    if has_visual_challenge and any(block not in NON_INTERACTIVE_BLOCKS for block in current_blocks):
+    if has_visual_challenge and has_visual_block(current_blocks):
         return True
     if _stalled_on_block(history, current_url, list(current_blocks)):
         return True
