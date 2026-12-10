@@ -268,6 +268,45 @@ def _screenshot(run: Run) -> Screenshot | None:
     return None
 
 
+# After a hold or drag succeeds, challenge widgets ("Human Challenge completed, please wait"
+# or a green checkmark) take a few seconds to redirect; wait it out without spending a
+# model step that might reload or act on the completed widget.
+POST_CHECK_WAIT_SECONDS = 8.0
+POST_CHECK_POLL_MS = 500
+POST_CHECK_PENDING_JS = """() => {
+  const text = (document.body ? document.body.innerText : '').toLowerCase();
+  return /human challenge completed|verification successful|please wait|loading challenge/.test(text);
+}"""
+
+
+def _wait_after_check(run: Run) -> float:
+    """Wait briefly after a hold or drag while a completed check redirects."""
+    if not run.history or run.history[-1].action not in ("hold", "drag"):
+        return 0.0
+    previous_url = run.history[-1].url
+    started = time.monotonic()
+    while time.monotonic() - started < POST_CHECK_WAIT_SECONDS and not run.job.controls.cancelled:
+        try:
+            if page_url(run.page) != previous_url:
+                break
+            pending = False
+            for frame in run.page.frames:
+                if botcheck.skip_frame(frame):
+                    continue
+                try:
+                    if frame.evaluate(POST_CHECK_PENDING_JS):
+                        pending = True
+                        break
+                except PlaywrightError:
+                    continue
+            if not pending:
+                break
+            run.page.wait_for_timeout(POST_CHECK_POLL_MS)
+        except PlaywrightError:
+            break
+    return time.monotonic() - started
+
+
 def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcome | None:
     """One step; its outcome when it ends the message."""
     job, config = run.job, run.job.config
@@ -282,6 +321,7 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
         run.pause(input.AFTER_ZOOM_RESET)
         repairs.append("the page was zoomed; reset it to 100%")
     check_waited = botcheck.wait_out_check(run.page, cdp, lambda: job.controls.cancelled)
+    check_waited += _wait_after_check(run)
     started = time.time()
     shot = _screenshot(run)
     if shot is None:
@@ -310,7 +350,8 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
     url = page_url(run.page)
     scan_done = time.time()
     still = progress.still_waits(run.history, screen)
-    escalated = progress.escalates(run.history, still, config.still_waits, run.escalations, config.escalation_steps)
+    escalated = progress.escalates(run.history, still, config.still_waits, run.escalations, config.escalation_steps,
+                                   current_url=url, current_blocks=run.scan.blocks)
     model_name = config.escalation_model if escalated else config.model
     run.escalations += int(escalated)
     viewport = facts(run.page)
@@ -355,6 +396,8 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
         run.pause(input.AFTER_MODEL_FAILURE)
         return None
     run.model_failures = 0
+    if job.controls.cancelled:
+        return _outcome(run, CANCELLED, "Stopped before it was done.")
     seconds["model"] = round(time.time() - model_started, 1)
     decision = check(answer) if answer is not None else "the answer held no JSON object, twice"
     if isinstance(decision, str):
@@ -438,8 +481,9 @@ def _target(run: Run, decision: Decision) -> str | None:
 def _after_action(run: Run, decision: Decision) -> list[str]:
     """What the pages did besides: downloads saved and dialogs answered, as log lines."""
     page, config = run.page, run.job.config
-    can_download = decision.action != REPLY and (BY_NAME[decision.action].downloads
-                                                 and (decision.action != "type" or decision.submit))
+    can_download = (decision.action != REPLY and not run.scan.blocks
+                    and BY_NAME[decision.action].downloads
+                    and (decision.action != "type" or decision.submit))
     # Patchright hands over a download only during a later call of its own, and clicks go
     # through the box: waiting on the page delivers the events, and gives a download the
     # action asked for time to start.

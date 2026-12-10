@@ -70,21 +70,23 @@ HOLD_SETTLE_MS = (150, 300)
 # Before a hold the hand wanders over the page for a few seconds, as a person reads the
 # check first. A press-and-hold check refused every hold that only reached the button and
 # held (a marketplace's check, fresh profile each: 0 of 8 holds) and passed one after this
-# wandering every time (4 of 4, on the second hold) (08.12.2026).
-HOLD_LOOK_REACHES = (4, 8)
+# wandering every time (4 of 4, on the second hold) (08.12.2026). Shortening the wander on
+# a repeat hold to 1-2 reaches made the second hold fail 6 of 6 times (09.12.2026), because
+# the check starts a fresh sensor window for the replacement button.
+HOLD_LOOK_REACHES = (4, 6)
 HOLD_LOOK_SPREAD = (200.0, 150.0)       # how far from the button, across and down, at most
 HOLD_LOOK_EDGE = 12.0                   # and never nearer the page's edge than this
-HOLD_LOOK_PAUSE_MS = (300, 1100)
-# Slider checks score the path, not the endpoints: eased, jittered, overshooting, settling.
+HOLD_LOOK_PAUSE_MS = (300, 850)
+# Slider checks score the path, not the endpoints: platform poll rate, skewed speed bell,
+# gentle curve, slight overshoot and smooth settle back onto the target.
 DRAG_SETTLE_MS = (120, 250)
-DRAG_GRIP_MS = (50, 150)
-DRAG_POINTS = (28, 45)
-DRAG_POINT_MS = (8, 22)
-DRAG_JITTER = 1.2
-DRAG_OVERSHOOT = (3, 9)
-DRAG_SETTLE_POINTS = (0.6, 0.3, 0.1, 0.0)
-DRAG_SETTLE_POINT_MS = (30, 70)
-DRAG_RELEASE_MS = (100, 200)
+DRAG_GRIP_MS = (50, 140)
+DRAG_MS = (320, 520)
+DRAG_MS_PER_PIXEL = (0.7, 1.3)
+DRAG_BEND = (-0.05, 0.05)
+DRAG_OVERSHOOT = (3.0, 9.0)
+DRAG_SETTLE_STROKE_MS = (90, 180)
+DRAG_RELEASE_MS = (60, 150)
 # Typing is one action, so the box types it on one timeline with keys overlapping as a
 # fluent typist's do; this is the typist's pace, key to key, sent with every `type` (the
 # box's own default is only for callers that name none).
@@ -241,8 +243,7 @@ def around(centre: float, spread: float, size: float) -> float:
     return random.uniform(low, high) if low < high else centre
 
 
-def look_over(start: Cursor, x: float, y: float, platform: str,
-              view: tuple[float, float]) -> tuple[list[dict], Cursor]:
+def look_over(start: Cursor, x: float, y: float, platform: str, view: tuple[float, float]) -> tuple[list[dict], Cursor]:
     """Reaches to points around (x, y) on a page view = (width, height), each followed by a
     pause, and where the hand ends."""
     actions, here = [], start
@@ -260,19 +261,19 @@ def hold(start: Cursor, x: float, y: float, ms: int, platform: str, view: tuple[
 
 
 def drag(start: Cursor, x: float, y: float, x2: float, y2: float, platform: str) -> list[dict]:
-    """Press at (x, y), drag to (x2, y2) eased in and out, overshoot, settle, release."""
+    """Press at (x, y), drag to (x2, y2) at the platform's mouse rate along a slightly curved
+    human stroke that overshoots slightly and settles onto (x2, y2), then release."""
     actions = move(start, x, y, platform) + [sleep(DRAG_SETTLE_MS), {"type": "down"}, sleep(DRAG_GRIP_MS)]
-    count = random.randint(*DRAG_POINTS)
-    overshoot = random.uniform(*DRAG_OVERSHOOT)
-    points = []
-    for index in range(1, count + 1):
-        t = index / count
-        eased = 3 * t * t - 2 * t * t * t
-        px = x + (x2 - x) * eased + (overshoot if index == count else 0) + random.uniform(-DRAG_JITTER, DRAG_JITTER)
-        py = y + (y2 - y) * eased + random.uniform(-DRAG_JITTER, DRAG_JITTER)
-        points.append([px, py, random.randint(*DRAG_POINT_MS)])
-    for settle in DRAG_SETTLE_POINTS:
-        points.append([x2 + overshoot * settle, y2, random.randint(*DRAG_SETTLE_POINT_MS)])
+    poll = poll_ms(platform)
+    distance = math.hypot(x2 - x, y2 - y)
+    duration = random.uniform(*DRAG_MS) + distance * random.uniform(*DRAG_MS_PER_PIXEL)
+    overshoot = random.uniform(*DRAG_OVERSHOOT) if distance >= 20 else 0.0
+    unit_x, unit_y = ((x2 - x) / distance, (y2 - y) / distance) if distance else (0.0, 0.0)
+    over_x, over_y = x2 + unit_x * overshoot, y2 + unit_y * overshoot
+    points = stroke(x, y, over_x, over_y, duration, random.uniform(*DRAG_BEND), poll)
+    if overshoot:
+        points += stroke(over_x, over_y, x2, y2, random.uniform(*DRAG_SETTLE_STROKE_MS),
+                         random.uniform(*CORRECTION_BEND), poll)
     return actions + [{"type": "path", "points": points}, sleep(DRAG_RELEASE_MS), {"type": "up"}]
 
 

@@ -1,11 +1,11 @@
 """The browsers' DevTools protocol: a small client for the box's own commands, and the
 front that callers reach Chrome through.
 
-The front is not a filter: it blocks and rewrites no CDP method. It rewrites the
-socket addresses in /json/version and /json/list to its own, proxies each WebSocket
-frame for frame, and wakes a resting browser before a command that uses it. What makes
-CDP less visible to a page is in Chrome (patches 0300, 0302, 0303) and in the client
-(Patchright, which never sends Runtime.enable).
+The front rewrites socket addresses in /json/version and /json/list to its own, wakes a
+resting browser before a command that uses it, and shields outside CDP clients from two
+bot-check triggers: `Runtime.enable` is answered locally so it never reaches Chrome, and
+main-world `Runtime.evaluate` calls (those with no `contextId`) are routed into an
+isolated world (`Page.createIsolatedWorld`) so page scripts cannot observe them.
 """
 
 from __future__ import annotations
@@ -36,6 +36,10 @@ WAKING_METHOD = re.compile(
 WAKING_METHOD_SPAN = 300
 # The world the box reads page values in, which the page's own scripts cannot see.
 ISOLATED_WORLD = "stealthbox-input"
+# The world outside CDP clients' main-world Runtime.evaluate calls are routed into.
+CLIENT_ISOLATED_WORLD = "stealthbox-client"
+# Proxy-originated CDP command ids sit well above normal client counters so they never collide.
+INTERNAL_ID_START = 900_000_000
 
 
 class CdpError(RuntimeError):
@@ -177,19 +181,117 @@ def rewrite_socket_urls(data: dict | list, base: str) -> dict | list:
     return data
 
 
+class _RuntimeGuard:
+    """Shields Chrome from outside CDP clients' `Runtime.enable` and main-world `Runtime.evaluate`.
+
+    `Runtime.enable` is answered directly to the client without reaching Chrome. Main-world
+    `Runtime.evaluate` calls on a page target (no `contextId` or `uniqueContextId`) are
+    routed into a per-document isolated world created via `Page.createIsolatedWorld` so
+    page scripts cannot observe the evaluation.
+    """
+
+    def __init__(self, client: web.WebSocketResponse, chrome: aiohttp.ClientWebSocketResponse, is_page_socket: bool):
+        self.client = client
+        self.chrome = chrome
+        self.is_page_socket = is_page_socket
+        self.next_internal_id = INTERNAL_ID_START
+        self.pending_internal: dict[int, asyncio.Future[dict]] = {}
+        self.frame_ids: dict[str | None, str] = {}
+
+    async def call_chrome(self, method: str, params: dict, session_id: str | None) -> dict | None:
+        self.next_internal_id += 1
+        command_id = self.next_internal_id
+        future: asyncio.Future[dict] = asyncio.get_running_loop().create_future()
+        self.pending_internal[command_id] = future
+        payload: dict = {"id": command_id, "method": method, "params": params}
+        if session_id is not None:
+            payload["sessionId"] = session_id
+        try:
+            await self.chrome.send_str(json.dumps(payload))
+            reply = await asyncio.wait_for(future, timeout=5.0)
+        except (TimeoutError, asyncio.CancelledError, aiohttp.ClientError, OSError):
+            self.pending_internal.pop(command_id, None)
+            return None
+        return None if "error" in reply else reply.get("result")
+
+    async def isolated_context(self, session_id: str | None) -> int | None:
+        frame_id = self.frame_ids.get(session_id)
+        if frame_id is not None:
+            world = await self.call_chrome(
+                "Page.createIsolatedWorld", {"frameId": frame_id, "worldName": CLIENT_ISOLATED_WORLD}, session_id
+            )
+            if world and "executionContextId" in world:
+                return world["executionContextId"]
+            self.frame_ids.pop(session_id, None)
+        tree = await self.call_chrome("Page.getFrameTree", {}, session_id)
+        frame_id = (tree or {}).get("frameTree", {}).get("frame", {}).get("id")
+        if not frame_id:
+            return None
+        self.frame_ids[session_id] = frame_id
+        world = await self.call_chrome(
+            "Page.createIsolatedWorld", {"frameId": frame_id, "worldName": CLIENT_ISOLATED_WORLD}, session_id
+        )
+        return (world or {}).get("executionContextId")
+
+    async def forward_client_text(self, raw: str) -> None:
+        if "Runtime.enable" not in raw and "Runtime.evaluate" not in raw:
+            await self.chrome.send_str(raw)
+            return
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            await self.chrome.send_str(raw)
+            return
+        method = parsed.get("method")
+        session_id = parsed.get("sessionId")
+        if method == "Runtime.enable":
+            if "id" in parsed:
+                reply: dict = {"id": parsed["id"], "result": {}}
+                if session_id is not None:
+                    reply["sessionId"] = session_id
+                await self.client.send_str(json.dumps(reply))
+            return
+        if method == "Runtime.evaluate" and (session_id is not None or self.is_page_socket):
+            params = parsed.get("params") or {}
+            if params.get("contextId") is None and params.get("uniqueContextId") is None:
+                context_id = await self.isolated_context(session_id)
+                if context_id is not None:
+                    parsed["params"] = {**params, "contextId": context_id}
+                    await self.chrome.send_str(json.dumps(parsed))
+                    return
+        await self.chrome.send_str(raw)
+
+    def consume_internal_reply(self, raw: str) -> bool:
+        if not self.pending_internal:
+            return False
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return False
+        if not isinstance(parsed, dict) or parsed.get("id") not in self.pending_internal:
+            return False
+        future = self.pending_internal.pop(parsed["id"])
+        if not future.done():
+            future.set_result(parsed)
+        return True
+
+
 async def proxy_socket(client: web.WebSocketResponse, target_url: str, wake: Callable[[], Awaitable[None]]) -> None:
-    """Carry frames both ways between a client and Chrome, as they are. `wake` is awaited
-    before a command that uses the browser (WAKING_METHOD) reaches it."""
+    """Carry frames both ways between a client and Chrome, waking a resting browser before a
+    command that uses it, blocking `Runtime.enable`, and routing main-world `Runtime.evaluate`
+    into an isolated world."""
+    is_page_socket = "/devtools/page/" in target_url
     try:
         async with aiohttp.ClientSession() as http:
             async with http.ws_connect(target_url, max_msg_size=0) as chrome:
+                guard = _RuntimeGuard(client, chrome, is_page_socket)
 
                 async def client_to_chrome() -> None:
                     async for message in client:
                         if message.type == aiohttp.WSMsgType.TEXT:
                             if WAKING_METHOD.search(message.data, 0, WAKING_METHOD_SPAN):
                                 await wake()
-                            await chrome.send_str(message.data)
+                            await guard.forward_client_text(message.data)
                         elif message.type == aiohttp.WSMsgType.BINARY:
                             await chrome.send_bytes(message.data)
                         else:
@@ -198,6 +300,8 @@ async def proxy_socket(client: web.WebSocketResponse, target_url: str, wake: Cal
                 async def chrome_to_client() -> None:
                     async for message in chrome:
                         if message.type == aiohttp.WSMsgType.TEXT:
+                            if guard.consume_internal_reply(message.data):
+                                continue
                             await client.send_str(message.data)
                         elif message.type == aiohttp.WSMsgType.BINARY:
                             await client.send_bytes(message.data)

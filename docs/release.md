@@ -4,6 +4,21 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
+## Unreleased (2026-12-10)
+
+**For users.**
+- The CDP proxy now keeps sites from seeing `Runtime.enable` leaks even when a caller connects with a client that enables `Runtime` or evaluates scripts in the main world: `Runtime.enable` is answered locally and main-world `Runtime.evaluate` calls run in a per-document isolated world.
+- Slider, drag-and-drop, click-in-order, and press-and-hold bot checks pass much more reliably:
+  - `drag` now moves along a curved human path at platform pointer cadence instead of uniform linear steps.
+  - Press-and-hold checks run the full pre-hold pointer look on every attempt, narrow wide challenge wrappers down to their visible inner button iframe, and wait out post-completion redirects instead of clicking or reloading too early.
+  - Same-origin iframes (including nested challenge frames) are scanned for visible clickable hints, and general agent guidance covers click-in-order, piece-fitting, and interstitial wait behavior.
+- Faster, more reliable model steps and automatic escalation on hard multi-step puzzles:
+  - The default model now requests low reasoning effort (`effort: "low"`, retrying with `"none"` on empty output) with a 4,000-token output ceiling instead of a reasoning token budget that the provider ignored and exhausted before emitting JSON.
+  - When a bot check stays active on the same URL for 6 consecutive steps (such as multi-click visual puzzles where every click changes the screenshot), the agent now escalates consecutive steps to the stronger escalation model (still capped at 8 escalation steps per task).
+  - Tasks stop promptly when cancelled during a model call and skip the post-click download pause while a bot check is active.
+
+**For operators.** Update once released (`stealthbox update`); it recreates the box, so open browsers close. Default per-step model cost stays roughly the same (~$0.0002–$0.001/step on the default model); hard puzzles that stay blocked for 6 steps now spend up to 8 escalation-model steps (~$0.01–$0.05/task) instead of timing out.
+
 ## v2.1.6 (2026-12-08)
 
 **For users.**

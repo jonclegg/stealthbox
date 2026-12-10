@@ -7,7 +7,7 @@ import pytest
 import threading
 import time
 
-from stealthbox.agent.page import TabLost, Tabs, Watchdog, hidden_frames, site_of, unique_file_name
+from stealthbox.agent.page import TabLost, Tabs, Watchdog, _unique_boxes, hidden_frames, site_of, unique_file_name
 
 
 class Frame:
@@ -35,6 +35,20 @@ def test_an_iframe_in_view_whose_frame_renamed_itself_keeps_its_address_in_play(
     renamed = Frame("gptm-WX_Top", "about:blank")
     elements = [element("google_ads_iframe_1", "about:blank", True), element("", "about:blank", False)]
     assert hidden_frames([renamed], elements) == set()
+
+
+def test_unique_boxes_keeps_only_unique_shown_iframes():
+    b1 = {"x": 10, "y": 20, "width": 300, "height": 50}
+    b2 = {"x": 40, "y": 80, "width": 300, "height": 50}
+    elements = [
+        {"name": "unique_frame", "src": "about:blank", "shown": True, "box": b1},
+        {"name": "dup_name", "src": "https://a.example/1", "shown": True, "box": b1},
+        {"name": "dup_name", "src": "https://a.example/2", "shown": True, "box": b2},
+        {"name": "hidden", "src": "https://h.example/", "shown": False, "box": None},
+    ]
+    by_name, by_src = _unique_boxes(elements)
+    assert by_name == {"unique_frame": b1}
+    assert by_src == {"about:blank": b1, "https://a.example/1": b1, "https://a.example/2": b2}
 
 
 def test_a_site_is_its_host_without_www():

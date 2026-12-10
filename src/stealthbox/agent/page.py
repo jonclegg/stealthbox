@@ -229,6 +229,23 @@ def hidden_frames(frames: list, elements: list[dict]) -> set:
             and (frame.name in hidden_names or _address(frame.url) in hidden_addresses)}
 
 
+def _unique_boxes(elements: list[dict]) -> tuple[dict[str, dict], dict[str, dict]]:
+    """Shown iframe boxes keyed by name or src when unique on the page, avoiding a
+    synchronous CDP bounding_box() call per ad iframe."""
+    by_name: dict[str, dict | None] = {}
+    by_src: dict[str, dict | None] = {}
+    for element in elements:
+        if not element.get("shown") or not element.get("box"):
+            continue
+        name, src, box = element["name"], element["src"], element["box"]
+        if name:
+            by_name[name] = None if name in by_name else box
+        if src:
+            by_src[src] = None if src in by_src else box
+    return ({k: v for k, v in by_name.items() if v is not None},
+            {k: v for k, v in by_src.items() if v is not None})
+
+
 def screen_frames(page: Page, deadline: float) -> list[tuple[Frame, tuple[float, float]]]:
     """The page's main frame and each frame in view at a real size, with where it sits in
     the page. Children of a frame out of view are skipped, and no frame is asked after
@@ -246,6 +263,7 @@ def screen_frames(page: Page, deadline: float) -> list[tuple[Frame, tuple[float,
     except PlaywrightError:  # the page navigated mid-evaluate; the next step looks again
         return frames
     skipped = hidden_frames(page.main_frame.child_frames, elements)
+    by_name, by_src = _unique_boxes(elements)
 
     def visit(parent: Frame) -> None:
         for frame in parent.child_frames:
@@ -253,10 +271,14 @@ def screen_frames(page: Page, deadline: float) -> list[tuple[Frame, tuple[float,
                 return
             if botcheck.skip_frame(frame) or frame in skipped:
                 continue
-            try:
-                box = frame.frame_element().bounding_box()
-            except PlaywrightError:  # the frame detached mid-scan
-                continue
+            box = None
+            if parent is page.main_frame:
+                box = by_name.get(frame.name) or by_src.get(_address(frame.url))
+            if box is None:
+                try:
+                    box = frame.frame_element().bounding_box()
+                except PlaywrightError:  # the frame detached mid-scan
+                    continue
             if not (box and box["width"] >= 4 and box["height"] >= 4 and box["x"] < width and box["y"] < height
                     and box["x"] + box["width"] > 0 and box["y"] + box["height"] > 0):
                 continue
@@ -265,6 +287,55 @@ def screen_frames(page: Page, deadline: float) -> list[tuple[Frame, tuple[float,
 
     visit(page.main_frame)
     return frames
+
+
+def _refine_challenge_button_hints(page: Page, hints: list[dict], active_blocks: list[str]) -> list[dict]:
+    """Replace a wide/tall challenge wrapper div (whose centre can miss an off-centre pill
+    button) with its visible inner button-sized iframe(s). When the inner iframe is hidden
+    while the challenge reloads, dropping the bare wrapper avoids holding empty space."""
+    if not active_blocks:
+        return hints
+    try:
+        wrappers = page.main_frame.evaluate("""() => {
+            const nodes = [...document.querySelectorAll('[id*="captcha" i], [id*="challenge" i]')];
+            return nodes.map(node => {
+                const iframes = [...node.querySelectorAll('iframe')];
+                if (!iframes.length) return null;
+                const pr = node.getBoundingClientRect();
+                const visible = iframes.map(f => {
+                    const r = f.getBoundingClientRect();
+                    const s = getComputedStyle(f);
+                    if (r.width < 60 || r.width > 420 || r.height < 30 || r.height > 90
+                        || s.visibility === 'hidden' || s.display === 'none' || +s.opacity <= 0.05) return null;
+                    return {x: r.x, y: r.y, w: r.width, h: r.height};
+                }).filter(Boolean);
+                return {wrapper: {x: pr.x, y: pr.y, w: pr.width, h: pr.height}, visible};
+            }).filter(Boolean);
+        }""")
+    except PlaywrightError:
+        return hints
+    if not wrappers:
+        return hints
+    filtered = list(hints)
+    for info in wrappers:
+        wrapper = info["wrapper"]
+        wide_wrapper = wrapper["w"] > 420 or wrapper["h"] > 90
+        wx, wy = round(wrapper["x"] + wrapper["w"] / 2), round(wrapper["y"] + wrapper["h"] / 2)
+        if wide_wrapper:
+            filtered = [h for h in filtered if not (
+                abs(h["x"] - wx) <= 4 and abs(h["y"] - wy) <= 4
+                and ((h["box"][2] - h["box"][0]) > 420 or (h["box"][3] - h["box"][1]) > 90)
+            )]
+        for box in info["visible"]:
+            left, top, right, bottom = box["x"], box["y"], box["x"] + box["w"], box["y"] + box["h"]
+            if any(left <= hint["x"] <= right and top <= hint["y"] <= bottom and hint["box"] != (left, top, right, bottom)
+                   and (hint["box"][2] - hint["box"][0]) <= box["w"] + 4
+                   and (hint["box"][3] - hint["box"][1]) <= box["h"] + 4 for hint in filtered):
+                continue
+            filtered.append({"tag": "button", "text": "Press & Hold", "label": "challenge button",
+                             "x": round(left + box["w"] / 2), "y": round(top + box["h"] / 2),
+                             "box": (left, top, right, bottom)})
+    return filtered
 
 
 @dataclass(frozen=True)
@@ -299,6 +370,7 @@ def scan(page: Page, config: Config) -> Scan:
             box_left, box_top, box_right, box_bottom = hint["box"]
             hint["box"] = (box_left + left, box_top + top, box_right + left, box_bottom + top)
             hints.append(hint)
+    hints = _refine_challenge_button_hints(page, hints, found)
     hints = botcheck.without_wrappers(hints)
     for hint in hints:
         del hint["box"]
