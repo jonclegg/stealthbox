@@ -4,7 +4,7 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
-## Unreleased (2026-12-10)
+## v2.1.7 (2026-12-10)
 
 **For users.**
 - Interactive visual verification puzzles (click-in-order symbol puzzles and drag-and-drop path/piece puzzles) solve much more reliably:
