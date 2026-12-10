@@ -149,17 +149,31 @@ def repeats(history: list[Taken], taken: Taken) -> bool:
     return same(history[-1]) and same(history[-2])
 
 
+NON_INTERACTIVE_BLOCKS = frozenset({
+    "access_denied",
+    "access_restricted",
+    "device_check",
+    "too_many_requests",
+    "error_page",
+})
+
+
 def _stalled_on_block(history: list[Taken], current_url: str, current_blocks: list[str]) -> bool:
-    """True when the last BLOCK_ESCALATE_STEPS steps stayed on the same blocked URL.
+    """True when the last BLOCK_ESCALATE_STEPS steps stayed on the same interactively blocked URL.
 
     Multi-click or drag visual puzzles (character-order or drag-and-drop checks) change pixels
     on each step so `stuck` never fires; once the default model fails its first pass, consecutive
-    escalated steps let the stronger vision model finish the whole sequence.
+    escalated steps let the stronger vision model finish the whole sequence. Hard bans and
+    passive waits do not trigger consecutive escalation.
     """
-    if not current_blocks or len(history) < BLOCK_ESCALATE_STEPS:
+    if len(history) < BLOCK_ESCALATE_STEPS:
+        return False
+    if not any(block not in NON_INTERACTIVE_BLOCKS for block in current_blocks):
         return False
     recent = history[-BLOCK_ESCALATE_STEPS:]
-    return all(taken.url == current_url and taken.blocks for taken in recent)
+    if not all(taken.url == current_url and taken.blocks for taken in recent):
+        return False
+    return any(taken.action not in (*PATIENT, None) for taken in recent)
 
 
 def escalates(history: list[Taken], still: int, still_limit: int, escalations: int, escalation_limit: int,

@@ -48,8 +48,8 @@ class Config:
     model_timeout_seconds: float = 180.0
     model_failures_in_a_row: int = 3
     # Reasoning counts against it, so a small budget comes back empty; an answer cut off
-    # there is asked for once more with a tight reasoning budget instead of doubling into a
-    # minute-long reasoning loop.
+    # there is asked for once more with reasoning effort set to "none" instead of doubling
+    # into a minute-long reasoning loop.
     model_max_tokens: int = 4000
 
     # One message's limits

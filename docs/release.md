@@ -7,17 +7,17 @@ Newest first. Each entry says what changed for its users and what an operator mu
 ## Unreleased (2026-12-10)
 
 **For users.**
-- The CDP proxy now keeps sites from seeing `Runtime.enable` leaks even when a caller connects with a client that enables `Runtime` or evaluates scripts in the main world: `Runtime.enable` is answered locally and main-world `Runtime.evaluate` calls run in a per-document isolated world.
+- The CDP proxy now keeps sites from seeing `Runtime.enable` leaks from outside CDP clients: `Runtime.enable` is answered locally (clients that wait for `Runtime.executionContextCreated` events remain unsupported) and main-world `Runtime.evaluate` calls on page targets run in an isolated world.
 - Slider, drag-and-drop, click-in-order, and press-and-hold bot checks pass much more reliably:
   - `drag` now moves along a curved human path at platform pointer cadence instead of uniform linear steps.
   - Press-and-hold checks run the full pre-hold pointer look on every attempt, narrow wide challenge wrappers down to their visible inner button iframe, and wait out post-completion redirects instead of clicking or reloading too early.
-  - Same-origin iframes (including nested challenge frames) are scanned for visible clickable hints, and general agent guidance covers click-in-order, piece-fitting, and interstitial wait behavior.
+  - General agent guidance covers click-in-order puzzles, piece-fitting drags, and interstitial waits, and click-target inspection stops tagging non-interactive elements as repeated targets on multi-click image puzzles.
 - Faster, more reliable model steps and automatic escalation on hard multi-step puzzles:
-  - The default model now requests low reasoning effort (`effort: "low"`, retrying with `"none"` on empty output) with a 4,000-token output ceiling instead of a reasoning token budget that the provider ignored and exhausted before emitting JSON.
-  - When a bot check stays active on the same URL for 6 consecutive steps (such as multi-click visual puzzles where every click changes the screenshot), the agent now escalates consecutive steps to the stronger escalation model (still capped at 8 escalation steps per task).
-  - Tasks stop promptly when cancelled during a model call and skip the post-click download pause while a bot check is active.
+  - Default `model_max_tokens` is tightened from 8,000 to 4,000, and length-cutoff retries now ask with `reasoning: {"effort": "none"}` instead of doubling the token cap into a long reasoning loop.
+  - When an interactive bot check stays active on the same URL for 6 consecutive steps (such as multi-click visual puzzles where every click changes the screenshot), the agent now escalates consecutive steps to the stronger escalation model (still capped at 8 escalation steps per task).
+  - Tasks stop promptly when cancelled during a model call (recording the spent step cleanly) and skip the post-click download pause while a bot check is active.
 
-**For operators.** Update once released (`stealthbox update`); it recreates the box, so open browsers close. Default per-step model cost stays roughly the same (~$0.0002–$0.001/step on the default model); hard puzzles that stay blocked for 6 steps now spend up to 8 escalation-model steps (~$0.01–$0.05/task) instead of timing out.
+**For operators.** Update once released (`stealthbox update`); it recreates the box, so open browsers close. Default per-step model cost stays roughly the same (~$0.0002–$0.001/step on the default model); hard interactive puzzles that stay blocked for 6 steps now spend up to 8 escalation-model steps (~$0.02–$0.03/step, up to ~$0.20/task) instead of timing out.
 
 ## v2.1.6 (2026-12-08)
 

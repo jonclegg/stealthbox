@@ -24,8 +24,8 @@ from stealthbox.agent.actions import BY_NAME, KEPT_ASIDE, PASSWORD_FIELD_REFUSED
 from stealthbox.agent.model import parse_answer
 from stealthbox.agent.notebook import Notebook, note_site, reflect
 from stealthbox.agent.page import (
-    Scan, TabLost, Tabs, Watchdog, Watcher, cdp, deliver_events, facts, page_url, save_downloads, scan, script, site_of,
-    target_id, zoom,
+    Scan, TabLost, Tabs, Watchdog, Watcher, cdp, deliver_events, facts, page_url, save_downloads, scan,
+    screen_frames, script, site_of, target_id, zoom,
 )
 from stealthbox.agent.progress import Screens, Taken
 from stealthbox.agent.types import (
@@ -273,35 +273,38 @@ def _screenshot(run: Run) -> Screenshot | None:
 # model step that might reload or act on the completed widget.
 POST_CHECK_WAIT_SECONDS = 8.0
 POST_CHECK_POLL_MS = 500
-POST_CHECK_PENDING_JS = """() => {
-  const text = (document.body ? document.body.innerText : '').toLowerCase();
-  return /human challenge completed|verification successful|please wait|loading challenge/.test(text);
-}"""
 
 
 def _wait_after_check(run: Run) -> float:
     """Wait briefly after a hold or drag while a completed check redirects."""
     if not run.history or run.history[-1].action not in ("hold", "drag"):
         return 0.0
+    scale = run.job.config.pause_scale
+    wait_seconds = POST_CHECK_WAIT_SECONDS * scale
+    poll_ms = max(1, round(POST_CHECK_POLL_MS * scale))
+    if wait_seconds <= 0:
+        return 0.0
     previous_url = run.history[-1].url
     started = time.monotonic()
-    while time.monotonic() - started < POST_CHECK_WAIT_SECONDS and not run.job.controls.cancelled:
+    while (time.monotonic() - started < wait_seconds
+           and not run.job.controls.cancelled and not run.job.controls.paused):
         try:
             if page_url(run.page) != previous_url:
                 break
             pending = False
-            for frame in run.page.frames:
+            frame_deadline = min(started + wait_seconds, time.monotonic() + 1.0)
+            for frame, _ in screen_frames(run.page, frame_deadline):
                 if botcheck.skip_frame(frame):
                     continue
                 try:
-                    if frame.evaluate(POST_CHECK_PENDING_JS):
+                    if frame.evaluate(script("post_check_pending")):
                         pending = True
                         break
                 except PlaywrightError:
                     continue
             if not pending:
                 break
-            run.page.wait_for_timeout(POST_CHECK_POLL_MS)
+            run.page.wait_for_timeout(poll_ms)
         except PlaywrightError:
             break
     return time.monotonic() - started
@@ -396,9 +399,10 @@ def _step(run: Run, screens: Screens, number: int, notices: list[str]) -> Outcom
         run.pause(input.AFTER_MODEL_FAILURE)
         return None
     run.model_failures = 0
-    if job.controls.cancelled:
-        return _outcome(run, CANCELLED, "Stopped before it was done.")
     seconds["model"] = round(time.time() - model_started, 1)
+    if job.controls.cancelled:
+        record(None, "cancelled during model call", cost, thinking)
+        return _outcome(run, CANCELLED, "Stopped before it was done.")
     decision = check(answer) if answer is not None else "the answer held no JSON object, twice"
     if isinstance(decision, str):
         taken.action = answer.get("action") if isinstance(answer, dict) and isinstance(answer.get("action"), str) else None
@@ -461,7 +465,7 @@ def _decide(run: Run, model_name: str, text: str, jpeg: bytes) -> tuple[dict | N
     answer = run.job.model.complete(request)
     run.cost_usd += answer.cost_usd
     cost, parsed, reasoning = answer.cost_usd, parse_answer(answer.content), answer.reasoning
-    if parsed is None and run.cost_usd < config.message_cost_limit_usd:
+    if parsed is None and not run.job.controls.cancelled and run.cost_usd < config.message_cost_limit_usd:
         again = run.job.model.complete(dataclasses.replace(request, rejected=answer.content))
         run.cost_usd += again.cost_usd
         cost, parsed, reasoning = cost + again.cost_usd, parse_answer(again.content), again.reasoning

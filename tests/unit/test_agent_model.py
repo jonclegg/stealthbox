@@ -112,7 +112,7 @@ def test_a_rejected_answer_goes_back_as_the_models_turn_with_the_ask_to_answer_a
     assert messages[2] == {"role": "user", "content": ASK_AGAIN}
 
 
-def test_an_answer_cut_off_by_its_budget_is_asked_for_once_more_with_capped_reasoning(fake, key, tmp_path):
+def test_an_answer_cut_off_by_its_budget_is_asked_for_once_more_without_reasoning(fake, key, tmp_path):
     fake.answers = [choice(content="", finish_reason="length", cost=0.01), choice(cost=0.02)]
     answer = client(fake, key, tmp_path).complete(request())
     assert answer.content == ANSWER and answer.cost_usd == pytest.approx(0.03)

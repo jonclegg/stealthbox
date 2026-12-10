@@ -184,21 +184,37 @@ def rewrite_socket_urls(data: dict | list, base: str) -> dict | list:
 class _RuntimeGuard:
     """Shields Chrome from outside CDP clients' `Runtime.enable` and main-world `Runtime.evaluate`.
 
-    `Runtime.enable` is answered directly to the client without reaching Chrome. Main-world
+    `Runtime.enable` is answered directly to the client without reaching Chrome (clients that
+    wait for `Runtime.executionContextCreated` events are not supported). Main-world
     `Runtime.evaluate` calls on a page target (no `contextId` or `uniqueContextId`) are
-    routed into a per-document isolated world created via `Page.createIsolatedWorld` so
-    page scripts cannot observe the evaluation.
+    routed into an isolated world created via `Page.createIsolatedWorld` so page scripts
+    cannot observe the evaluation.
     """
 
-    def __init__(self, client: web.WebSocketResponse, chrome: aiohttp.ClientWebSocketResponse, is_page_socket: bool):
+    def __init__(
+        self,
+        client: web.WebSocketResponse,
+        chrome: aiohttp.ClientWebSocketResponse,
+        is_page_socket: bool,
+        client_send_lock: asyncio.Lock,
+    ):
         self.client = client
         self.chrome = chrome
         self.is_page_socket = is_page_socket
+        self.client_send_lock = client_send_lock
         self.next_internal_id = INTERNAL_ID_START
         self.pending_internal: dict[int, asyncio.Future[dict]] = {}
         self.frame_ids: dict[str | None, str] = {}
 
-    async def call_chrome(self, method: str, params: dict, session_id: str | None) -> dict | None:
+    async def send_to_client(self, raw: str) -> None:
+        async with self.client_send_lock:
+            await self.client.send_str(raw)
+
+    async def send_bytes_to_client(self, data: bytes) -> None:
+        async with self.client_send_lock:
+            await self.client.send_bytes(data)
+
+    async def call_chrome(self, method: str, params: dict, session_id: str | None) -> tuple[str, dict | None]:
         self.next_internal_id += 1
         command_id = self.next_internal_id
         future: asyncio.Future[dict] = asyncio.get_running_loop().create_future()
@@ -209,29 +225,40 @@ class _RuntimeGuard:
         try:
             await self.chrome.send_str(json.dumps(payload))
             reply = await asyncio.wait_for(future, timeout=5.0)
-        except (TimeoutError, asyncio.CancelledError, aiohttp.ClientError, OSError):
+        except TimeoutError:
+            return ("timeout", None)
+        except (aiohttp.ClientError, OSError):
+            return ("transport", None)
+        finally:
             self.pending_internal.pop(command_id, None)
-            return None
-        return None if "error" in reply else reply.get("result")
+        if "error" in reply:
+            return ("error", reply["error"])
+        return ("ok", reply.get("result"))
 
-    async def isolated_context(self, session_id: str | None) -> int | None:
+    async def isolated_context(self, session_id: str | None) -> tuple[str, int | None]:
         frame_id = self.frame_ids.get(session_id)
         if frame_id is not None:
-            world = await self.call_chrome(
+            status, world = await self.call_chrome(
                 "Page.createIsolatedWorld", {"frameId": frame_id, "worldName": CLIENT_ISOLATED_WORLD}, session_id
             )
-            if world and "executionContextId" in world:
-                return world["executionContextId"]
+            if status == "ok" and world and "executionContextId" in world:
+                return ("ok", world["executionContextId"])
             self.frame_ids.pop(session_id, None)
-        tree = await self.call_chrome("Page.getFrameTree", {}, session_id)
+            if status in ("timeout", "transport"):
+                return (status, None)
+        status, tree = await self.call_chrome("Page.getFrameTree", {}, session_id)
+        if status != "ok":
+            return (status, None)
         frame_id = (tree or {}).get("frameTree", {}).get("frame", {}).get("id")
         if not frame_id:
-            return None
+            return ("error", None)
         self.frame_ids[session_id] = frame_id
-        world = await self.call_chrome(
+        status, world = await self.call_chrome(
             "Page.createIsolatedWorld", {"frameId": frame_id, "worldName": CLIENT_ISOLATED_WORLD}, session_id
         )
-        return (world or {}).get("executionContextId")
+        if status != "ok":
+            return (status, None)
+        return ("ok", (world or {}).get("executionContextId"))
 
     async def forward_client_text(self, raw: str) -> None:
         if "Runtime.enable" not in raw and "Runtime.evaluate" not in raw:
@@ -242,6 +269,9 @@ class _RuntimeGuard:
         except json.JSONDecodeError:
             await self.chrome.send_str(raw)
             return
+        if not isinstance(parsed, dict):
+            await self.chrome.send_str(raw)
+            return
         method = parsed.get("method")
         session_id = parsed.get("sessionId")
         if method == "Runtime.enable":
@@ -249,31 +279,52 @@ class _RuntimeGuard:
                 reply: dict = {"id": parsed["id"], "result": {}}
                 if session_id is not None:
                     reply["sessionId"] = session_id
-                await self.client.send_str(json.dumps(reply))
+                await self.send_to_client(json.dumps(reply))
             return
         if method == "Runtime.evaluate" and (session_id is not None or self.is_page_socket):
             params = parsed.get("params") or {}
-            if params.get("contextId") is None and params.get("uniqueContextId") is None:
-                context_id = await self.isolated_context(session_id)
-                if context_id is not None:
+            if isinstance(params, dict) and params.get("contextId") is None and params.get("uniqueContextId") is None:
+                status, context_id = await self.isolated_context(session_id)
+                if status == "ok" and context_id is not None:
                     parsed["params"] = {**params, "contextId": context_id}
                     await self.chrome.send_str(json.dumps(parsed))
+                    return
+                if status == "timeout" and "id" in parsed:
+                    error_reply: dict = {
+                        "id": parsed["id"],
+                        "error": {"code": -32000, "message": "Timed out creating isolated world for Runtime.evaluate"},
+                    }
+                    if session_id is not None:
+                        error_reply["sessionId"] = session_id
+                    await self.send_to_client(json.dumps(error_reply))
+                    return
+                if status == "transport":
                     return
         await self.chrome.send_str(raw)
 
     def consume_internal_reply(self, raw: str) -> bool:
-        if not self.pending_internal:
+        if self.next_internal_id == INTERNAL_ID_START and "Target.detachedFromTarget" not in raw:
+            return False
+        if not self.pending_internal and "Target.detachedFromTarget" not in raw and '"id"' not in raw:
             return False
         try:
             parsed = json.loads(raw)
         except json.JSONDecodeError:
             return False
-        if not isinstance(parsed, dict) or parsed.get("id") not in self.pending_internal:
+        if not isinstance(parsed, dict):
             return False
-        future = self.pending_internal.pop(parsed["id"])
-        if not future.done():
-            future.set_result(parsed)
-        return True
+        if parsed.get("method") == "Target.detachedFromTarget":
+            detached_session = (parsed.get("params") or {}).get("sessionId")
+            if detached_session is not None:
+                self.frame_ids.pop(detached_session, None)
+            return False
+        reply_id = parsed.get("id")
+        if isinstance(reply_id, int) and INTERNAL_ID_START < reply_id <= self.next_internal_id:
+            future = self.pending_internal.pop(reply_id, None)
+            if future is not None and not future.done():
+                future.set_result(parsed)
+            return True
+        return False
 
 
 async def proxy_socket(client: web.WebSocketResponse, target_url: str, wake: Callable[[], Awaitable[None]]) -> None:
@@ -284,7 +335,7 @@ async def proxy_socket(client: web.WebSocketResponse, target_url: str, wake: Cal
     try:
         async with aiohttp.ClientSession() as http:
             async with http.ws_connect(target_url, max_msg_size=0) as chrome:
-                guard = _RuntimeGuard(client, chrome, is_page_socket)
+                guard = _RuntimeGuard(client, chrome, is_page_socket, asyncio.Lock())
 
                 async def client_to_chrome() -> None:
                     async for message in client:
@@ -302,9 +353,9 @@ async def proxy_socket(client: web.WebSocketResponse, target_url: str, wake: Cal
                         if message.type == aiohttp.WSMsgType.TEXT:
                             if guard.consume_internal_reply(message.data):
                                 continue
-                            await client.send_str(message.data)
+                            await guard.send_to_client(message.data)
                         elif message.type == aiohttp.WSMsgType.BINARY:
-                            await client.send_bytes(message.data)
+                            await guard.send_bytes_to_client(message.data)
                         else:
                             return
 
@@ -312,6 +363,8 @@ async def proxy_socket(client: web.WebSocketResponse, target_url: str, wake: Cal
                 done, pending = await asyncio.wait(both, return_when=asyncio.FIRST_COMPLETED)
                 for task in pending:
                     task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
                 for task in done:
                     if task.exception() is not None and not isinstance(task.exception(), (aiohttp.ClientError,
                                                                                          ConnectionError)):

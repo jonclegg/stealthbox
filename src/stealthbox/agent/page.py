@@ -230,20 +230,21 @@ def hidden_frames(frames: list, elements: list[dict]) -> set:
 
 
 def _unique_boxes(elements: list[dict]) -> tuple[dict[str, dict], dict[str, dict]]:
-    """Shown iframe boxes keyed by name or src when unique on the page, avoiding a
-    synchronous CDP bounding_box() call per ad iframe."""
+    """Shown iframe boxes keyed by name or normalized src when unique across ALL iframes on
+    the page (including hidden ones), avoiding a synchronous CDP bounding_box() call per
+    iframe without misclassifying hidden or closed-shadow-root frames."""
     by_name: dict[str, dict | None] = {}
     by_src: dict[str, dict | None] = {}
     for element in elements:
-        if not element.get("shown") or not element.get("box"):
-            continue
-        name, src, box = element["name"], element["src"], element["box"]
+        name = element["name"]
+        src = _address(element["src"]) if element["src"] else ""
+        box = element.get("box") if element.get("shown") else None
         if name:
             by_name[name] = None if name in by_name else box
-        if src:
+        if src and src not in ("about:blank", "about:srcdoc"):
             by_src[src] = None if src in by_src else box
-    return ({k: v for k, v in by_name.items() if v is not None},
-            {k: v for k, v in by_src.items() if v is not None})
+    return ({key: value for key, value in by_name.items() if value is not None},
+            {key: value for key, value in by_src.items() if value is not None})
 
 
 def screen_frames(page: Page, deadline: float) -> list[tuple[Frame, tuple[float, float]]]:
@@ -290,28 +291,14 @@ def screen_frames(page: Page, deadline: float) -> list[tuple[Frame, tuple[float,
 
 
 def _refine_challenge_button_hints(page: Page, hints: list[dict], active_blocks: list[str]) -> list[dict]:
-    """Replace a wide/tall challenge wrapper div (whose centre can miss an off-centre pill
-    button) with its visible inner button-sized iframe(s). When the inner iframe is hidden
-    while the challenge reloads, dropping the bare wrapper avoids holding empty space."""
-    if not active_blocks:
+    """On press-and-hold pages, replace a wide/tall challenge wrapper div (whose centre can
+    miss an off-centre pill button) with its visible inner button-sized iframe(s). When the
+    inner iframe is hidden while the challenge reloads, dropping the bare wrapper avoids
+    holding empty space."""
+    if "press_and_hold" not in active_blocks:
         return hints
     try:
-        wrappers = page.main_frame.evaluate("""() => {
-            const nodes = [...document.querySelectorAll('[id*="captcha" i], [id*="challenge" i]')];
-            return nodes.map(node => {
-                const iframes = [...node.querySelectorAll('iframe')];
-                if (!iframes.length) return null;
-                const pr = node.getBoundingClientRect();
-                const visible = iframes.map(f => {
-                    const r = f.getBoundingClientRect();
-                    const s = getComputedStyle(f);
-                    if (r.width < 60 || r.width > 420 || r.height < 30 || r.height > 90
-                        || s.visibility === 'hidden' || s.display === 'none' || +s.opacity <= 0.05) return null;
-                    return {x: r.x, y: r.y, w: r.width, h: r.height};
-                }).filter(Boolean);
-                return {wrapper: {x: pr.x, y: pr.y, w: pr.width, h: pr.height}, visible};
-            }).filter(Boolean);
-        }""")
+        wrappers = page.main_frame.evaluate(script("challenge_button"))
     except PlaywrightError:
         return hints
     if not wrappers:
@@ -319,21 +306,23 @@ def _refine_challenge_button_hints(page: Page, hints: list[dict], active_blocks:
     filtered = list(hints)
     for info in wrappers:
         wrapper = info["wrapper"]
-        wide_wrapper = wrapper["w"] > 420 or wrapper["h"] > 90
-        wx, wy = round(wrapper["x"] + wrapper["w"] / 2), round(wrapper["y"] + wrapper["h"] / 2)
+        wide_wrapper = wrapper["width"] > 420 or wrapper["height"] > 90
+        center_x = round(wrapper["x"] + wrapper["width"] / 2)
+        center_y = round(wrapper["y"] + wrapper["height"] / 2)
         if wide_wrapper:
-            filtered = [h for h in filtered if not (
-                abs(h["x"] - wx) <= 4 and abs(h["y"] - wy) <= 4
-                and ((h["box"][2] - h["box"][0]) > 420 or (h["box"][3] - h["box"][1]) > 90)
+            filtered = [hint for hint in filtered if not (
+                abs(hint["x"] - center_x) <= 4 and abs(hint["y"] - center_y) <= 4
+                and ((hint["box"][2] - hint["box"][0]) > 420 or (hint["box"][3] - hint["box"][1]) > 90)
             )]
         for box in info["visible"]:
-            left, top, right, bottom = box["x"], box["y"], box["x"] + box["w"], box["y"] + box["h"]
-            if any(left <= hint["x"] <= right and top <= hint["y"] <= bottom and hint["box"] != (left, top, right, bottom)
-                   and (hint["box"][2] - hint["box"][0]) <= box["w"] + 4
-                   and (hint["box"][3] - hint["box"][1]) <= box["h"] + 4 for hint in filtered):
+            left, top = box["x"], box["y"]
+            right, bottom = left + box["width"], top + box["height"]
+            if any(left <= hint["x"] <= right and top <= hint["y"] <= bottom
+                   and (hint["box"][2] - hint["box"][0]) <= box["width"] + 4
+                   and (hint["box"][3] - hint["box"][1]) <= box["height"] + 4 for hint in filtered):
                 continue
             filtered.append({"tag": "button", "text": "Press & Hold", "label": "challenge button",
-                             "x": round(left + box["w"] / 2), "y": round(top + box["h"] / 2),
+                             "x": round(left + box["width"] / 2), "y": round(top + box["height"] / 2),
                              "box": (left, top, right, bottom)})
     return filtered
 

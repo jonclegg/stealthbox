@@ -596,8 +596,28 @@ async def test_cdp_proxy_routes_main_world_runtime_evaluate_into_isolated_world(
 
     assert box.main_chrome.methods().count("Page.getFrameTree") == 1
     assert box.main_chrome.methods().count("Page.createIsolatedWorld") == 2
-    evaluates = [m for m in box.main_chrome.received if isinstance(m, dict) and m.get("method") == "Runtime.evaluate"]
-    assert [m["params"].get("contextId") for m in evaluates] == [42, 42, 99]
+    evaluates = [
+        message for message in box.main_chrome.received
+        if isinstance(message, dict) and message.get("method") == "Runtime.evaluate"
+    ]
+    assert [message["params"].get("contextId") for message in evaluates] == [42, 42, 99]
+
+
+async def test_cdp_proxy_handles_non_dict_json_and_unique_context_id_passthrough(box):
+    box.main_chrome.answers["Runtime.evaluate"] = lambda params: {"result": {"value": params.get("uniqueContextId")}}
+
+    async with box.client.ws_connect("/devtools/browser/browser-guid", headers=AUTH) as socket:
+        await socket.send_str('["Runtime.enable"]')
+        await socket.send_json(
+            {
+                "id": 20,
+                "method": "Runtime.evaluate",
+                "params": {"expression": "1+1", "uniqueContextId": "ctx-unique"},
+                "sessionId": "session-1",
+            }
+        )
+        assert await socket.receive_json() == {"id": 20, "result": {"result": {"value": "ctx-unique"}}}
+    assert "Page.getFrameTree" not in box.main_chrome.methods()
 
 
 async def test_cdp_proxy_isolates_page_socket_and_falls_back_on_non_page_targets(box):
