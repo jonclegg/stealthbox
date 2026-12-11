@@ -40,6 +40,7 @@ export class LiveView {
   open(browserId) {
     if (browserId === this.browserId) return;
     this.close();
+    this.keyboard.forget();
     this.browserId = browserId;
     this.connect();
   }
@@ -74,6 +75,9 @@ export class LiveView {
       live = true;
       this.setMode('live');
       this.applyInteractive();
+    });
+    rfb.addEventListener('clipboard', (event) => {
+      if (this.rfb === rfb) this.keyboard.copied(event.detail.text);
     });
     rfb.addEventListener('disconnect', () => {
       if (this.rfb !== rfb || leaving) return;

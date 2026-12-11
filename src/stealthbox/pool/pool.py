@@ -44,7 +44,7 @@ from stealthbox.agent.loop import first_line
 from stealthbox.config import Config
 from stealthbox.pool.box import Box, BoxError, Opened
 from stealthbox.pool.browser import AWAKE, CLOSE, Chore, Open, Owner, Release, RunMessage
-from stealthbox.pool.surface import display_shot
+from stealthbox.pool.surface import display_shot, release_clipboard
 from stealthbox.pool.types import NoSuchBrowser, PoolFull
 from stealthbox.tasks.log import BROWSER, BROWSER_CLOSED, BROWSER_ID, FAILED
 from stealthbox.tasks.store import Refused, TaskStore
@@ -237,6 +237,13 @@ class TaskPool:
         with self.lock:
             display = self._open_browser(key).box_browser.display
         return display_shot(display, SHOT_WIDTH)
+
+    def release_clipboard(self, key: str) -> None:
+        """The console is about to paste into the browser: its display's clipboard is left with
+        no owner first, so the browser reads the pasted text rather than a copy it kept."""
+        with self.lock:
+            display = self._open_browser(key).box_browser.display
+        release_clipboard(display)
 
     def viewer(self, key: str) -> str | None:
         """The unix socket the browser's screen is served on, counting a watcher until

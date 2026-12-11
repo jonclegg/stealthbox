@@ -4,6 +4,18 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
+## v2.1.8 (2026-12-10)
+
+**For users.**
+- Copy and paste in the console work both ways, and on a Mac (PR #24):
+  - **Copy from the browser.** Text you copy in the box's browser (Ctrl+C, or ⌘C on a Mac) lands on your own computer's clipboard; a new **Copy** button next to Paste does the same. Before, copied text never left the box. One limit: if the first thing you copy after opening the console is text the box's clipboard already held, nothing comes over; anything new does.
+  - **⌘ shortcuts on a Mac.** ⌘C, ⌘X, ⌘V, ⌘A, ⌘Z and ⌘Y now act in the box's browser. The box runs Linux and received them as Alt or Super shortcuts, so they did nothing; ⌘V in particular never pasted.
+  - **Pasting again.** Every paste after the first now pastes the new text. Before, the box's browser kept pasting the first paste's text (its clipboard owner never changed, so it reused what it had cached); the box now clears the clipboard's owner before each paste.
+  - **Full screen with a long address.** The address shrinks, so Take over, Hand back and Exit full screen stay on screen. Before, a long address pushed them past the window's edge.
+- The console looks more finished: on a computer the browser's screen sits framed and slightly lifted, with a blue ring while you have control; tabs are cards with a coloured state dot; the address shows its site in bold; Live and You have control are pills; Copy and Paste sit under the screen, and what they did shows for a few seconds over it. Phones keep the screen edge to edge. The screenshots in `docs/images/console/` are new.
+
+**For operators.** Update with `stealthbox update`; it recreates the box, so open browsers close. Nothing else to do. No cost.
+
 ## v2.1.7 (2026-12-10)
 
 **For users.**

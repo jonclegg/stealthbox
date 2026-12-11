@@ -67,6 +67,7 @@ class FakePool:
         # The unix socket every browser's screen is served on (a fake RFB server); None: no screen.
         self.screen_socket: str | None = None
         self.full: str | None = None            # set: opening a browser is refused with this reason
+        self.clipboard_error: Exception | None = None   # set: release_clipboard raises it
         self.ready = True
         self.on_run: Callable[[str, int], None] | None = None   # plays a run itself, as `ScriptedRuns` does
 
@@ -102,6 +103,11 @@ class FakePool:
 
     def shot(self, key: str) -> bytes:
         return self._browser(key).shot
+
+    def release_clipboard(self, key: str) -> None:
+        self.calls.append(("release_clipboard", key))
+        if self.clipboard_error is not None:
+            raise self.clipboard_error
 
     def viewer(self, key: str) -> str | None:
         self.calls.append(("viewer", key))

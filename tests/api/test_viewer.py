@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import struct
 
 import aiohttp
 import pytest
 
+from stealthbox.agent.types import SurfaceError
 from tests.support.fake_rfb import socket_folder
 
 
@@ -77,6 +79,46 @@ async def test_bytes_go_both_ways_between_the_browser_and_the_screen(api, bearer
             break
         await asyncio.sleep(0.02)
     assert ("viewer_closed", browser) in pool.calls
+
+
+
+async def test_a_paste_leaves_the_clipboard_with_no_owner_before_it_reaches_the_screen(api, bearer, device, pool,
+                                                                                    echo_server):
+    """x11vnc kept owning the clipboard from one paste to the next, and the browser then pasted
+    the first paste's text every time: each paste (RFB ClientCutText) is let through only once
+    the clipboard has no owner."""
+    pool.screen_socket = echo_server.path
+    browser = pool.add_browser()
+    key_event = struct.pack(">BBxxI", 4, 1, 0x61)
+    cut_text = struct.pack(">BxxxI", 6, 5) + b"hello"
+    async with api.ws_connect(f"/viewer/{browser}", headers=device, protocols=("binary",)) as socket:
+        await socket.receive(timeout=2)                          # the greeting
+        await socket.send_bytes(key_event)
+        assert (await socket.receive(timeout=2)).data == key_event
+        assert ("release_clipboard", browser) not in pool.calls
+        await socket.send_bytes(cut_text)
+        assert (await socket.receive(timeout=2)).data == cut_text
+        releases = [call for call in pool.calls if call == ("release_clipboard", browser)]
+        assert len(releases) == 1
+    assert echo_server.received == [key_event, cut_text]
+
+
+
+async def test_a_clipboard_that_cannot_be_released_still_lets_the_paste_through(api, bearer, device, pool,
+                                                                                echo_server):
+    """The release is a fix on top of pasting: when the display cannot be opened, the paste goes
+    as it did before it, and the live view stays."""
+    pool.screen_socket = echo_server.path
+    pool.clipboard_error = SurfaceError("the display :100 could not be opened")
+    browser = pool.add_browser()
+    cut_text = struct.pack(">BxxxI", 6, 5) + b"hello"
+    key_event = struct.pack(">BBxxI", 4, 1, 0x61)
+    async with api.ws_connect(f"/viewer/{browser}", headers=device, protocols=("binary",)) as socket:
+        await socket.receive(timeout=2)
+        await socket.send_bytes(cut_text)
+        assert (await socket.receive(timeout=2)).data == cut_text
+        await socket.send_bytes(key_event)
+        assert (await socket.receive(timeout=2)).data == key_event
 
 
 async def test_the_screen_closing_closes_the_socket(api, bearer, device, pool, sockets):

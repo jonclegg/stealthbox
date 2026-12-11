@@ -177,6 +177,186 @@ def test_a_clipboard_the_browser_will_not_read_is_explained(console, server, scr
     assert screen.clipboard() == []
 
 
+CONTROL_L, ALT_L, SUPER_L = 0xFFE3, 0xFFE9, 0xFFEB
+
+
+def held_when_pressed(keys: list[tuple[bool, int]], letter: int) -> set[int]:
+    """The keys the remote holds down as `letter` goes down."""
+    held: set[int] = set()
+    for down, key in keys:
+        if down and key == letter:
+            return held
+        (held.add if down else held.discard)(key)
+    raise AssertionError(f"{letter:#x} never went down: {keys}")
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_a_copy_in_the_browser_lands_on_this_computers_clipboard(console, server, screen):
+    """Ctrl+C in the view copies in the remote browser; the text it copied comes back as the
+    RFB server's cut text and goes onto this computer's clipboard."""
+    browser = a_browser(server, held=True)
+    page = console.sign_in(browser)
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
+    page.evaluate("navigator.clipboard.writeText('before')", isolated_context=False)
+    page.locator("#view canvas").click()
+    page.keyboard.down("Control")
+    page.keyboard.press("c")
+    page.keyboard.up("Control")
+    expect(page.locator("#view-note")).to_have_text("Copied to this computer.")
+    assert page.evaluate("navigator.clipboard.readText()", isolated_context=False) == "Copied in the browser"
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_copying_the_same_text_again_still_lands_here(console, server, screen):
+    """x11vnc sends nothing when a copy leaves the remote clipboard as it was; this computer's
+    clipboard still gets that text, though it held something else by then."""
+    browser = a_browser(server, held=True)
+    page = console.sign_in(browser)
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
+    page.locator("#view canvas").click()
+    for _ in range(2):
+        page.evaluate("navigator.clipboard.writeText('something else')", isolated_context=False)
+        page.keyboard.down("Control")
+        page.keyboard.press("c")
+        page.keyboard.up("Control")
+        page.wait_for_function("navigator.clipboard.readText().then(text => text === 'Copied in the browser')")
+    assert len([text for text in screen.events if text[0] == "key" and text[1:] == (True, 0x63)]) == 2
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_a_copy_that_arrives_late_still_lands_here(console, server, screen):
+    """A copy key that hears nothing for a moment puts the remote's last text here, in case the
+    copy left it unchanged; a new text that comes later in the wait still wins."""
+    browser = a_browser(server, held=True)
+    page = console.sign_in(browser)
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
+    page.locator("#view canvas").click()
+    page.keyboard.down("Control")
+    page.keyboard.press("c")
+    page.keyboard.up("Control")
+    page.wait_for_function("navigator.clipboard.readText().then(text => text === 'Copied in the browser')")
+    screen.copies, screen.copy_delay = "Copied later", 2.2
+    page.keyboard.down("Control")
+    page.keyboard.press("c")
+    page.keyboard.up("Control")
+    page.wait_for_function("navigator.clipboard.readText().then(text => text === 'Copied later')", timeout=6000)
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_another_browser_does_not_get_what_the_last_one_copied(console, server, screen):
+    first = a_browser(server, held=True)
+    page = console.sign_in(first)
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
+    page.locator("#view canvas").click()
+    page.keyboard.down("Control")
+    page.keyboard.press("c")
+    page.keyboard.up("Control")
+    expect(page.locator("#view-note")).to_have_text("Copied to this computer.")
+    second = server.open_browser("https://library.example/", "Library")
+    server.pool.take(second)
+    console.tap(page.locator("#strip .preview", has_text="library.example"))
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    console.tap(page.get_by_role("button", name="Copy"))
+    expect(page.locator("#view-note")).to_contain_text("Nothing copied in the browser yet.")
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_command_shortcuts_reach_the_browser_as_control_ones(console, server, screen):
+    """A Mac's Command arrives on Linux as Super, which is no shortcut there: Command+A and
+    Command+C go as Control+A and Control+C, and the copy still comes back here."""
+    browser = a_browser(server, held=True)
+    page = console.sign_in(browser)
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
+    page.locator("#view canvas").click()
+    screen.forget()
+    page.keyboard.down("Meta")
+    page.keyboard.press("a")
+    page.keyboard.up("Meta")
+    keys = screen.wait_for(lambda: (True, 0x61) in screen.keys() and screen.keys())
+    # On a Mac noVNC sends Command as Alt, elsewhere as Super: neither may still be down.
+    assert held_when_pressed(keys, 0x61) == {CONTROL_L}, keys
+    # Still holding Command, a shortcut that is not translated goes as before: with Command down.
+    page.keyboard.down("Meta")
+    page.keyboard.press("a")
+    page.keyboard.press("l")
+    page.keyboard.up("Meta")
+    keys = screen.wait_for(lambda: (True, 0x6C) in screen.keys() and screen.keys())
+    assert held_when_pressed(keys, 0x6C) & {ALT_L, SUPER_L}, keys
+    page.keyboard.down("Meta")
+    page.keyboard.press("c")
+    page.keyboard.up("Meta")
+    expect(page.locator("#view-note")).to_have_text("Copied to this computer.")
+    assert page.evaluate("navigator.clipboard.readText()", isolated_context=False) == "Copied in the browser"
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_command_v_pastes_with_only_control_held_on_the_remote(console, server, screen):
+    """Command+V pastes this computer's clipboard as Control+V; the Command key noVNC already
+    sent (Alt on a Mac, Super elsewhere) is let go first, or Control+Alt+V pastes nothing."""
+    browser = a_browser(server, held=True)
+    page = console.sign_in(browser)
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    page.locator("#view canvas").click()
+    console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
+    page.evaluate("navigator.clipboard.writeText('from my clipboard')", isolated_context=False)
+    screen.forget()
+    page.keyboard.down("Meta")
+    page.keyboard.press("v")
+    if sys.platform != "darwin":
+        # Chromium pastes with Command only on a Mac; elsewhere the paste event a Mac's press gets.
+        page.locator("#view canvas").evaluate("""canvas => {
+            const data = new DataTransfer();
+            data.setData('text/plain', 'from my clipboard');
+            canvas.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        }""")
+    page.keyboard.up("Meta")
+    assert screen.wait_for(screen.clipboard) == ["from my clipboard"]
+    keys = screen.wait_for(lambda: (True, 0x76) in screen.keys() and screen.keys())
+    assert held_when_pressed(keys, 0x76) == {CONTROL_L}, keys
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_the_copy_button_brings_over_what_the_browser_last_copied(console, server, screen):
+    browser = a_browser(server, held=True)
+    page = console.sign_in(browser)
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
+    console.tap(page.get_by_role("button", name="Copy"))
+    expect(page.locator("#view-note")).to_contain_text("Nothing copied in the browser yet.")
+    page.locator("#view canvas").click()
+    page.keyboard.down("Control")
+    page.keyboard.press("c")
+    page.keyboard.up("Control")
+    expect(page.locator("#view-note")).to_have_text("Copied to this computer.")
+    page.evaluate("navigator.clipboard.writeText('something else')", isolated_context=False)
+    console.tap(page.get_by_role("button", name="Copy"))
+    expect(page.locator("#view-note")).to_have_text("Copied to this computer.")
+    assert page.evaluate("navigator.clipboard.readText()", isolated_context=False) == "Copied in the browser"
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_full_screen_with_a_long_address_keeps_its_buttons_on_screen(console, server, screen):
+    """Found on a real box: in full screen the address did not shrink, so a long one pushed
+    Take over and Exit full screen past the window's right edge."""
+    browser = server.open_browser("https://shop.example/search?" + "q=12+cup+coffee+maker&sort=price&" * 12, "Search")
+    server.shot(browser, jpeg((200, 60, 60), (640, 400)))
+    page = console.sign_in(browser)
+    expect(page.locator("#view")).to_have_attribute("data-mode", "live")
+    console.tap(page.locator("#full-screen"))
+    page.wait_for_function("document.fullscreenElement && document.fullscreenElement.id === 'app'")
+    width = page.evaluate("innerWidth")
+    for name in ("Take over", "Exit full screen"):
+        box = page.get_by_role("button", name=name).bounding_box()
+        assert box["x"] + box["width"] <= width, f"{name} ends at {box['x'] + box['width']}, past {width}"
+    console.tap(page.get_by_role("button", name="Exit full screen"))
+    page.wait_for_function("document.fullscreenElement === null")
+
+
 def header_under_screen(page) -> bool:
     head = page.locator(".browser-head").bounding_box()
     frame = page.locator("#frame").bounding_box()

@@ -45,6 +45,11 @@ class Pool(Protocol):
         the display cannot be read."""
         ...
 
+    def release_clipboard(self, key: str) -> None:
+        """Leave the browser's clipboard with no owner, before the console pastes into it.
+        Raises SurfaceError when its display cannot be opened."""
+        ...
+
     def viewer(self, key: str) -> str | None:
         """The unix socket of the RFB server showing the browser; None unless it is open. A
         socket answered counts a watcher until `viewer_closed` (a watched browser stays open
