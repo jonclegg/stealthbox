@@ -86,6 +86,38 @@ def test_the_profile_copy_leaves_out_caches_open_tabs_and_locks(tmp_path):
     assert PROFILE_COPY_SKIPS is browsers_module.PROFILE_COPY_SKIPS
 
 
+def test_a_profile_file_the_main_browser_removes_during_the_copy_is_left_out(tmp_path, monkeypatch):
+    source = tmp_path / "profile"
+    (source / "Default").mkdir(parents=True)
+    (source / "Default" / "Preferences").write_text("{}")
+    temporary = source / "Default" / ".org.chromium.Chromium.BookmarkMergedSurfaceOrdering.xF6kFI"
+    temporary.write_text("being saved")
+    real_copy = browsers_module.shutil.copy2
+
+    def copy_after_chrome_renamed_it(from_path, to_path, **options):
+        # Chrome renames its temporary file away between the listing and the copy.
+        temporary.unlink(missing_ok=True)
+        return real_copy(from_path, to_path, **options)
+
+    monkeypatch.setattr(browsers_module.shutil, "copy2", copy_after_chrome_renamed_it)
+    copy = tmp_path / "browsers" / "s_copy"
+    copy_profile(source, copy)
+    assert {str(path.relative_to(copy)) for path in copy.rglob("*") if path.is_file()} == {"Default/Preferences"}
+
+
+def test_a_profile_file_that_is_there_but_cannot_be_copied_still_fails_the_copy(tmp_path, monkeypatch):
+    source = tmp_path / "profile"
+    source.mkdir()
+    (source / "Preferences").write_text("{}")
+
+    def missing_destination(from_path, to_path, **options):
+        raise FileNotFoundError(to_path)
+
+    monkeypatch.setattr(browsers_module.shutil, "copy2", missing_destination)
+    with pytest.raises(browsers_module.shutil.Error):
+        copy_profile(source, tmp_path / "browsers" / "s_copy")
+
+
 def test_displays_are_the_lowest_free_numbers_above_the_main_one():
     taken = set()
     for expected in (100, 101, 102):

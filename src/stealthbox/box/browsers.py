@@ -154,7 +154,19 @@ def remove_tree(path: Path) -> None:
 
 def copy_profile(source: Path, destination: Path) -> None:
     remove_tree(destination)
-    shutil.copytree(source, destination, symlinks=True, ignore=PROFILE_COPY_SKIPS)
+    shutil.copytree(source, destination, symlinks=True, ignore=PROFILE_COPY_SKIPS, copy_function=copy_unless_gone)
+
+
+def copy_unless_gone(source: str, destination: str) -> None:
+    """The main browser keeps writing its profile while it is copied: it saves a file to a
+    temporary name and renames it (.org.chromium.Chromium.*), so a file listed a moment ago
+    may be gone. Such a file is not part of the profile and is left out; any other failure
+    to copy is raised."""
+    try:
+        shutil.copy2(source, destination, follow_symlinks=False)
+    except FileNotFoundError:
+        if os.path.lexists(source):
+            raise
 
 
 UNIX_SOCKETS = Path("/proc/net/unix")

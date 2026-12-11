@@ -4,6 +4,13 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
+## v2.1.9 (2026-12-11)
+
+**For users.**
+- Opening a browser no longer fails now and then with "the box refused POST /sessions/<id>/open (500): 500 Internal Server Error" (PR #25). A new browser starts from a copy of the main browser's profile, taken while the main browser runs; when Chrome renamed one of its half-saved files (`.org.chromium.Chromium.*`) away during the copy, the whole open failed. Such a file is now left out of the copy. It hit 5 of 240 opens in the Dec 11 benchmark run, all on a freshly started box.
+
+**For operators.** Update with `stealthbox update`; it recreates the box, so open browsers close. Nothing else to do. No cost.
+
 ## v2.1.8 (2026-12-10)
 
 **For users.**
