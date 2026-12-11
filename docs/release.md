@@ -7,6 +7,12 @@ Newest first. Each entry says what changed for its users and what an operator mu
 ## Unreleased (2026-12-10)
 
 **For users.**
+- Copy and paste in the console work both ways, and on a Mac (PR #23):
+  - **Copy from the browser.** Text you copy in the box's browser (Ctrl+C, or ⌘C on a Mac) lands on your own computer's clipboard; a new **Copy** button next to Paste does the same. Before, copied text never left the box. One limit: if the first thing you copy after opening the console is text the box's clipboard already held, nothing comes over; anything new does.
+  - **⌘ shortcuts on a Mac.** ⌘C, ⌘X, ⌘V, ⌘A, ⌘Z and ⌘Y now act in the box's browser. The box runs Linux and received them as Alt or Super shortcuts, so they did nothing; ⌘V in particular never pasted.
+  - **Pasting again.** Every paste after the first now pastes the new text. Before, the box's browser kept pasting the first paste's text (its clipboard owner never changed, so it reused what it had cached); the box now clears the clipboard's owner before each paste.
+  - **Full screen with a long address.** The address shrinks, so Take over, Hand back and Exit full screen stay on screen. Before, a long address pushed them past the window's edge.
+- The console looks more finished: on a computer the browser's screen sits framed and slightly lifted, with a blue ring while you have control; tabs are cards with a coloured state dot; the address shows its site in bold; Live and You have control are pills; Copy and Paste sit under the screen, and what they did shows for a few seconds over it. Phones keep the screen edge to edge. The screenshots in `docs/images/console/` are new.
 - Interactive visual verification puzzles (click-in-order symbol puzzles and drag-and-drop path/piece puzzles) solve much more reliably:
   - When a compact interactive visual puzzle modal is visible on a blocked page, the agent automatically sends a 2× zoomed close-up of the widget annotated with top and left page-CSS coordinate rulers alongside the full screenshot, and escalates immediately to the stronger vision model (`google/gemini-4-neon`, up to 12 escalation steps per message; persistent non-visual interactive checks also escalate after 4 steps instead of 6).
   - Generic security-verification modals are recognized as interactive blocks, and the agent must attempt solving interactive visual puzzles itself before handing off to the owner.
@@ -20,7 +26,7 @@ Newest first. Each entry says what changed for its users and what an operator mu
   - Default `model_max_tokens` is tightened from 8,000 to 4,000, and length-cutoff retries now ask with `reasoning: {"effort": "none"}` instead of doubling the token cap into a long reasoning loop.
   - Tasks stop promptly when cancelled during a model call (recording the spent step cleanly) and skip the post-click download pause while a bot check is active.
 
-**For operators.** Update once released (`stealthbox update`); it recreates the box, so open browsers close. Default per-step model cost stays roughly the same (~$0.0002–$0.001/step on the default model). Interactive visual puzzles now escalate immediately to `google/gemini-4-neon` (up to 12 steps, typically $0.08–$0.24 per solved puzzle, bounded by the $0.50 per-message cost cap).
+**For operators.** Update once released (`stealthbox update`); it recreates the box, so open browsers close. The console and clipboard fixes need nothing else and cost nothing. Default per-step model cost stays roughly the same (~$0.0002–$0.001/step on the default model). Interactive visual puzzles now escalate immediately to `google/gemini-4-neon` (up to 12 steps, typically $0.08–$0.24 per solved puzzle, bounded by the $0.50 per-message cost cap).
 
 ## v2.1.6 (2026-12-08)
 

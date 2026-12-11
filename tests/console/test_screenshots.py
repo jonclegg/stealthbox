@@ -82,7 +82,7 @@ def photographed(browser, tmp_path):
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_every_main_screen_fits_and_is_photographed(browser, photographed, size, scheme, tmp_path):
     server, ids = photographed
-    folder = DOCS if os.environ.get("STEALTHBOX_CONSOLE_SCREENSHOTS") == "1" else Path(os.environ.get("STEALTHBOX_CONSOLE_SHOTS_TO", tmp_path / "shots"))
+    folder = DOCS if os.environ.get("STEALTHBOX_CONSOLE_SCREENSHOTS") == "1" else tmp_path / "shots"
     folder.mkdir(parents=True, exist_ok=True)
     console = Console(browser, server, size, scheme)
     page = console.page
