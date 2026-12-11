@@ -38,26 +38,24 @@ export function typeText(rfb, text) {
   }
 }
 
-// On a Mac noVNC sends the left Command key as Alt and the right one as Super (as RealVNC
-// and TigerVNC do); either one held turns Control+V into no shortcut on the remote.
-function releaseCommand(rfb) {
-  rfb.sendKey(KeyTable.XK_Alt_L, 'MetaLeft', false);
-  rfb.sendKey(KeyTable.XK_Super_L, 'MetaRight', false);
+// Control+key on the remote, with any Command key the remote holds let go for it and pressed
+// again after: on a Mac noVNC sends the left Command as Alt and the right one as Super (as
+// RealVNC and TigerVNC do), and Control+Alt+V is no paste there. noVNC's own list of the keys
+// it has sent down (the vendored 1.7.0's) says which; pressed again, it stays in step with
+// noVNC, so the next Command shortcut while the key is held goes as before.
+function pressWithControl(rfb, keysym, code) {
+  const held = rfb._keyboard._keyDownList;
+  const command = ['MetaLeft', 'MetaRight'].filter((each) => each in held).map((each) => [held[each], each]);
+  for (const [sym, each] of command) rfb.sendKey(sym, each, false);
+  rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', true);
+  rfb.sendKey(keysym, code);
+  rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', false);
+  for (const [sym, each] of command) rfb.sendKey(sym, each, true);
 }
 
-export function pasteText(rfb, text, commandHeld = false) {
+export function pasteText(rfb, text) {
   rfb.clipboardPasteFrom(text);
-  if (commandHeld) releaseCommand(rfb);
-  rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', true);
-  rfb.sendKey(KeyTable.XK_v, 'KeyV');
-  rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', false);
-}
-
-function pressAsControl(rfb, key) {
-  releaseCommand(rfb);
-  rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', true);
-  rfb.sendKey(keysyms.lookup(key.codePointAt(0)), `Key${key.toUpperCase()}`);
-  rfb.sendKey(KeyTable.XK_Control_L, 'ControlLeft', false);
+  pressWithControl(rfb, KeyTable.XK_v, 'KeyV');
 }
 
 export function wireKeyboard(live) {
@@ -151,6 +149,7 @@ export function wireKeyboard(live) {
   // was last pressed in the view.
   let remoteText = '';
   let copyPressedAt = 0;
+  let copyArrived = false;     // the remote's text came after the last copy key
   const copyHere = async (text) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -161,7 +160,6 @@ export function wireKeyboard(live) {
     return true;
   };
   const deliver = async (text) => {
-    copyPressedAt = 0;
     if (!await copyHere(text)) tell('Copied in the browser. Press Copy to bring it to this computer.');
   };
   copyButton.addEventListener('click', async () => {
@@ -183,35 +181,33 @@ export function wireKeyboard(live) {
     const key = event.key.toLowerCase();
     if ((event.ctrlKey || event.metaKey) && (key === 'c' || key === 'x')) {
       const pressedAt = copyPressedAt = Date.now();
+      copyArrived = false;
       // x11vnc sends nothing when a copy leaves the remote clipboard as it was (the same text
       // again): then what it holds is the text last sent, and that goes here instead.
       setTimeout(() => {
-        if (copyPressedAt === pressedAt && remoteText && usable()) deliver(remoteText);
+        if (copyPressedAt === pressedAt && !copyArrived && remoteText && usable()) deliver(remoteText);
       }, UNCHANGED_AFTER_MS);
     }
     if (event.metaKey && !event.ctrlKey && COMMAND_AS_CONTROL.has(key)) {
       event.preventDefault();
       event.stopPropagation();
-      pressAsControl(live.rfb, key);
+      pressWithControl(live.rfb, keysyms.lookup(key.codePointAt(0)), `Key${key.toUpperCase()}`);
     }
   }, true);
 
   // Cmd or Ctrl+V on the canvas: the page's own clipboard text, pasted remotely. The key
   // press is kept from noVNC (which would paste the remote clipboard's old text) and the
   // browser then fires its paste event, which carries what the person copied.
-  let commandHeld = false;
   view.addEventListener('keydown', (event) => {
     if (!usable() || event.target.tagName !== 'CANVAS') return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') {
-      commandHeld = event.metaKey;
       event.stopPropagation();
     }
   }, true);
   view.addEventListener('paste', (event) => {
     if (!usable() || event.target.tagName !== 'CANVAS') return;
     event.preventDefault();
-    pasteText(live.rfb, event.clipboardData.getData('text/plain'), commandHeld);
-    commandHeld = false;
+    pasteText(live.rfb, event.clipboardData.getData('text/plain'));
   });
 
   // noVNC sends every key to the remote browser, Tab included, so a keyboard alone could
@@ -228,7 +224,14 @@ export function wireKeyboard(live) {
     // The remote clipboard changed: right after a copy key, onto this computer's clipboard.
     async copied(text) {
       remoteText = text;
-      if (usable() && Date.now() - copyPressedAt <= COPY_WINDOW_MS) await deliver(text);
+      if (!usable() || Date.now() - copyPressedAt > COPY_WINDOW_MS) return;
+      copyArrived = true;
+      await deliver(text);
+    },
+    // Another browser: what this one copied is not its.
+    forget() {
+      remoteText = '';
+      copyPressedAt = 0;
     },
     allow(on) {
       allowed = on;

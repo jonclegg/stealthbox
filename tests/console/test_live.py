@@ -177,7 +177,7 @@ def test_a_clipboard_the_browser_will_not_read_is_explained(console, server, scr
     assert screen.clipboard() == []
 
 
-CONTROL_L = 0xFFE3
+CONTROL_L, ALT_L, SUPER_L = 0xFFE3, 0xFFE9, 0xFFEB
 
 
 def held_when_pressed(keys: list[tuple[bool, int]], letter: int) -> set[int]:
@@ -226,6 +226,45 @@ def test_copying_the_same_text_again_still_lands_here(console, server, screen):
 
 
 @pytest.mark.parametrize("size", ["desktop"])
+def test_a_copy_that_arrives_late_still_lands_here(console, server, screen):
+    """A copy key that hears nothing for a moment puts the remote's last text here, in case the
+    copy left it unchanged; a new text that comes later in the wait still wins."""
+    browser = a_browser(server, held=True)
+    page = console.sign_in(browser)
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
+    page.locator("#view canvas").click()
+    page.keyboard.down("Control")
+    page.keyboard.press("c")
+    page.keyboard.up("Control")
+    page.wait_for_function("navigator.clipboard.readText().then(text => text === 'Copied in the browser')")
+    screen.copies, screen.copy_delay = "Copied later", 2.2
+    page.keyboard.down("Control")
+    page.keyboard.press("c")
+    page.keyboard.up("Control")
+    page.wait_for_function("navigator.clipboard.readText().then(text => text === 'Copied later')", timeout=6000)
+
+
+@pytest.mark.parametrize("size", ["desktop"])
+def test_another_browser_does_not_get_what_the_last_one_copied(console, server, screen):
+    first = a_browser(server, held=True)
+    page = console.sign_in(first)
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    console.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=console.server.url)
+    page.locator("#view canvas").click()
+    page.keyboard.down("Control")
+    page.keyboard.press("c")
+    page.keyboard.up("Control")
+    expect(page.locator("#view-note")).to_have_text("Copied to this computer.")
+    second = server.open_browser("https://library.example/", "Library")
+    server.pool.take(second)
+    console.tap(page.locator("#strip .preview", has_text="library.example"))
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    console.tap(page.get_by_role("button", name="Copy"))
+    expect(page.locator("#view-note")).to_contain_text("Nothing copied in the browser yet.")
+
+
+@pytest.mark.parametrize("size", ["desktop"])
 def test_command_shortcuts_reach_the_browser_as_control_ones(console, server, screen):
     """A Mac's Command arrives on Linux as Super, which is no shortcut there: Command+A and
     Command+C go as Control+A and Control+C, and the copy still comes back here."""
@@ -241,6 +280,13 @@ def test_command_shortcuts_reach_the_browser_as_control_ones(console, server, sc
     keys = screen.wait_for(lambda: (True, 0x61) in screen.keys() and screen.keys())
     # On a Mac noVNC sends Command as Alt, elsewhere as Super: neither may still be down.
     assert held_when_pressed(keys, 0x61) == {CONTROL_L}, keys
+    # Still holding Command, a shortcut that is not translated goes as before: with Command down.
+    page.keyboard.down("Meta")
+    page.keyboard.press("a")
+    page.keyboard.press("l")
+    page.keyboard.up("Meta")
+    keys = screen.wait_for(lambda: (True, 0x6C) in screen.keys() and screen.keys())
+    assert held_when_pressed(keys, 0x6C) & {ALT_L, SUPER_L}, keys
     page.keyboard.down("Meta")
     page.keyboard.press("c")
     page.keyboard.up("Meta")

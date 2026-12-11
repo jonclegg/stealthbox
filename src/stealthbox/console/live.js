@@ -40,6 +40,7 @@ export class LiveView {
   open(browserId) {
     if (browserId === this.browserId) return;
     this.close();
+    this.keyboard.forget();
     this.browserId = browserId;
     this.connect();
   }

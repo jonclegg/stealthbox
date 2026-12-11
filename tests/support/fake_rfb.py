@@ -43,6 +43,7 @@ class FakeScreen:
         # What a Ctrl+C copies: sent back as the server's cut text, as x11vnc does when the
         # remote browser's clipboard changes.
         self.copies = "Copied in the browser"
+        self.copy_delay = 0.0    # seconds before that text is sent, as a slow remote clipboard
         self.errors: list[str] = []             # what went wrong serving a connection, for the test to see
         self.connections = 0
         self.lock = threading.Lock()
@@ -148,7 +149,11 @@ class FakeScreen:
                     # Like x11vnc, only a change: a copy of the same text again sends nothing.
                     sent_copy = self.copies
                     text = self.copies.encode("latin-1")
-                    connection.sendall(struct.pack(">B3xI", 3, len(text)) + text)   # ServerCutText
+                    message = struct.pack(">B3xI", 3, len(text)) + text                 # ServerCutText
+                    if self.copy_delay:
+                        threading.Timer(self.copy_delay, _send_if_open, (connection, message)).start()
+                    else:
+                        connection.sendall(message)
             elif kind == 5:                                           # PointerEvent
                 mask, x, y = struct.unpack(">BHH", _read(connection, 5))
                 self._record(("pointer", mask, x, y))
@@ -178,6 +183,14 @@ class FakeScreen:
         else:
             rgba = b"".join(pixel(*self.image.getpixel((x, y))) for y in range(self.height) for x in range(self.width))
         return header + rectangle + rgba
+
+
+def _send_if_open(connection: socket.socket, message: bytes) -> None:
+    """A delayed send: the console may have gone by then."""
+    try:
+        connection.sendall(message)
+    except OSError:
+        pass
 
 
 def _read(connection: socket.socket, size: int) -> bytes:

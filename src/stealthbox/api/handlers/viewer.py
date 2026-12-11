@@ -5,13 +5,17 @@ browser's WebSocket cannot read the status that refused it."""
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from aiohttp import WSMsgType, web
 
 from stealthbox.api.context import Context
 from stealthbox.api.handlers.browsers import browser_id
 from stealthbox.api.http import ApiError, context_of, reply
+from stealthbox.agent.types import SurfaceError
 from stealthbox.pool.types import NoSuchBrowser
+
+logger = logging.getLogger("stealthbox.api")
 
 READ_BYTES = 65536
 # RFB's ClientCutText: the console sends it, in a frame of its own, only to paste.
@@ -93,8 +97,13 @@ async def browser_to_screen(context: Context, key: str, socket: web.WebSocketRes
                 # A paste: x11vnc keeps owning the clipboard from one paste to the next, and
                 # Chrome then pastes the text it kept from the first. With no owner, x11vnc
                 # takes it again for this text, and Chrome is told.
-                await asyncio.to_thread(context.pool.release_clipboard, key)
-                await asyncio.sleep(RELEASED_SETTLE_SECONDS)
+                try:
+                    await asyncio.to_thread(context.pool.release_clipboard, key)
+                except (SurfaceError, NoSuchBrowser) as error:
+                    # The paste still goes, as before this fix; the live view must not end over it.
+                    logger.warning("the clipboard of %s was not released before a paste: %s", key, error)
+                else:
+                    await asyncio.sleep(RELEASED_SETTLE_SECONDS)
             writer.write(message.data)
             await writer.drain()
     except ConnectionError:
