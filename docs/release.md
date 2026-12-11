@@ -7,7 +7,7 @@ Newest first. Each entry says what changed for its users and what an operator mu
 ## Unreleased (2026-12-10)
 
 **For users.**
-- Copy and paste in the console work both ways, and on a Mac (PR #23):
+- Copy and paste in the console work both ways, and on a Mac (PR #24):
   - **Copy from the browser.** Text you copy in the box's browser (Ctrl+C, or ⌘C on a Mac) lands on your own computer's clipboard; a new **Copy** button next to Paste does the same. Before, copied text never left the box. One limit: if the first thing you copy after opening the console is text the box's clipboard already held, nothing comes over; anything new does.
   - **⌘ shortcuts on a Mac.** ⌘C, ⌘X, ⌘V, ⌘A, ⌘Z and ⌘Y now act in the box's browser. The box runs Linux and received them as Alt or Super shortcuts, so they did nothing; ⌘V in particular never pasted.
   - **Pasting again.** Every paste after the first now pastes the new text. Before, the box's browser kept pasting the first paste's text (its clipboard owner never changed, so it reused what it had cached); the box now clears the clipboard's owner before each paste.
