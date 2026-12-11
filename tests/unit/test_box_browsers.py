@@ -86,7 +86,6 @@ def test_the_profile_copy_leaves_out_caches_open_tabs_and_locks(tmp_path):
     assert PROFILE_COPY_SKIPS is browsers_module.PROFILE_COPY_SKIPS
 
 
-
 def test_a_profile_file_the_main_browser_removes_during_the_copy_is_left_out(tmp_path, monkeypatch):
     source = tmp_path / "profile"
     (source / "Default").mkdir(parents=True)
@@ -117,6 +116,7 @@ def test_a_profile_file_that_is_there_but_cannot_be_copied_still_fails_the_copy(
     monkeypatch.setattr(browsers_module.shutil, "copy2", missing_destination)
     with pytest.raises(browsers_module.shutil.Error):
         copy_profile(source, tmp_path / "browsers" / "s_copy")
+
 
 def test_displays_are_the_lowest_free_numbers_above_the_main_one():
     taken = set()
