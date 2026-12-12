@@ -29,6 +29,7 @@ import logging
 import re
 from pathlib import Path
 
+import aiohttp
 from aiohttp import web
 
 from stealthbox.agent.types import Cursor
@@ -248,26 +249,31 @@ async def handle_input(request: web.Request) -> web.Response:
         return error(f"the owner has this browser in the console; wait until GET /v1/browsers/{key} says held "
                      "false", 409)
     # A frozen page would take the input without drawing it.
-    await resting.wake(browser, request.app[BROWSERS].config.input_grace_seconds)
-    async with cdp.session(cdp.page_url(browser.port, target)) as session:
-        await session.send("Page.bringToFront")
-        window = await session.send("Browser.getWindowForTarget")
-        metrics = await session.send("Page.getLayoutMetrics")
-        page = await cdp.isolated_page_values(session)
-    viewport = geometry.viewport(window["bounds"], metrics, page["innerWidth"])
-    config = request.app[BROWSERS].config
-    limits = native_input.Limits(page["innerWidth"], page["innerHeight"], config.input_margin_pixels,
-                                 config.input_hold_max_ms, config.input_seconds, config.input_wheel_clicks_max,
-                                 config.input_path_points_max, config.input_text_characters_max)
-    native_input.check_limits(actions, limits)
-    # A reach starts where the pointer really is, as the hand's last one left it.
-    start = Cursor(*await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name))
-    view = (page["innerWidth"], page["innerHeight"])
-    steps = [step for action in native_input.by_hand(actions, start, page["platform"], view)
-             for step in native_input.xdotool_steps(action, viewport.origin, viewport.zoom)]
-    native_input.check_duration(steps, limits)
-    await native_input.run_script(steps, browser.display.name, config.input_seconds + config.input_grace_seconds)
-    cursor = await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name)
+    try:
+        await resting.wake(browser, request.app[BROWSERS].config.input_grace_seconds)
+        async with cdp.session(cdp.page_url(browser.port, target)) as session:
+            await session.send("Page.bringToFront")
+            window = await session.send("Browser.getWindowForTarget")
+            metrics = await session.send("Page.getLayoutMetrics")
+            page = await cdp.isolated_page_values(session)
+        viewport = geometry.viewport(window["bounds"], metrics, page["innerWidth"])
+        config = request.app[BROWSERS].config
+        limits = native_input.Limits(page["innerWidth"], page["innerHeight"], config.input_margin_pixels,
+                                     config.input_hold_max_ms, config.input_seconds, config.input_wheel_clicks_max,
+                                     config.input_path_points_max, config.input_text_characters_max)
+        native_input.check_limits(actions, limits)
+        # A reach starts where the pointer really is, as the hand's last one left it.
+        start = Cursor(*await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name))
+        view = (page["innerWidth"], page["innerHeight"])
+        steps = [step for action in native_input.by_hand(actions, start, page["platform"], view)
+                 for step in native_input.xdotool_steps(action, viewport.origin, viewport.zoom)]
+        native_input.check_duration(steps, limits)
+        await native_input.run_script(steps, browser.display.name, config.input_seconds + config.input_grace_seconds)
+        cursor = await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name)
+    except (cdp.CdpError, aiohttp.ClientError, OSError, asyncio.TimeoutError, RuntimeError) as failure:
+        if not browser.running:
+            raise BrowserError(f"browser {key} closed during input", 404) from failure
+        raise BrowserError(f"input to browser {key} failed: {failure}", 502) from failure
     return web.json_response({"ok": True, "origin": list(viewport.origin), "zoom": viewport.zoom,
                               "actions": len(actions), "cursor": cursor})
 

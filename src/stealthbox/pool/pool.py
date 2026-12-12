@@ -1,17 +1,19 @@
-"""The pool: a browser in the box for each bot that asks for one, within the limits.
+"""The pool: a browser in the box for each bot that asks for one, within the container's memory.
 
 A bot opens a browser (`open`) and gets its id, `b_` and 22 random letters and digits, the
-only handle: every later call names it. At most Config.task_browsers are open at once, and
-none opens above Config.memory_no_new_browser of the container's memory; there is no
-queue, so a bot told no (PoolFull) closes one of its own or waits. A smoke test borrows a
-browser of its own under a key no bot's browser can have, and waits for a place.
+only handle: every later call names it. There is no fixed browser count limit: a new browser
+opens whenever the container's total memory (RAM + swap), swap, pinned RAM and Linux PSI
+memory pressure have room; there is no queue, so a bot told no (PoolFull) closes one of its
+own or waits. A smoke test borrows a browser of its own under a key no bot's browser can
+have, and waits for a place.
 
 A browser closes when its bot closes it, when Stealthbox stops, or when nothing has used it
 (no CDP command that wakes it, no input, as the box counts it) for
 Config.browser_idle_seconds. One being watched in the console, held by the owner, or with a
-help run working in it does not idle-close. Above Config.memory_close_one the one unused
-longest closes, one each check. Tabs that CDP clients left open once filled a laptop's
-memory and swap, the kernel killed processes host-wide, and Chrome hung for three hours.
+help run working in it does not idle-close. Under memory or swap pressure, the browser
+unused longest (past Config.browser_busy_grace_seconds) closes, one each check; only at the
+emergency ceiling does an actively used browser close, so the container never hits the
+kernel OOM killer or hangs.
 
 A help run (a task's message) works in the bot's browser the task names; the store makes
 sure one task at a time works or waits there. Taking a browser over in the console holds it
@@ -37,11 +39,11 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Protocol
 
 from stealthbox.agent.loop import first_line
 from stealthbox.config import Config
+from stealthbox.memory import CGROUP, MemoryReading, cgroup_memory
 from stealthbox.pool.box import Box, BoxError, Opened
 from stealthbox.pool.browser import AWAKE, CLOSE, Chore, Open, Owner, Release, RunMessage
 from stealthbox.pool.surface import display_shot, release_clipboard
@@ -51,7 +53,6 @@ from stealthbox.tasks.store import Refused, TaskStore
 
 logger = logging.getLogger("stealthbox.pool")
 
-CGROUP = Path("/sys/fs/cgroup")
 ID_CHARACTERS = string.ascii_letters + string.digits
 ID_LENGTH = 22
 # What a bot told no does: never another bot's browser, which it cannot tell from its own.
@@ -97,46 +98,44 @@ def new_browser_id() -> str:
     return "b_" + "".join(secrets.choice(ID_CHARACTERS) for _ in range(ID_LENGTH))
 
 
-def cgroup_memory(cgroup: Path = CGROUP) -> Callable[[], float] | None:
-    """A reading of the fraction of the container's memory limit in use, or None when the
-    container has no limit (or there is no cgroup, off Linux): then there is nothing to guard.
+def _refusal_reason(reading: MemoryReading, config: Config) -> str | None:
+    """Why no new browser may open right now, or None when there is room."""
+    if reading.commit > config.memory_no_new_browser:
+        return f"memory is short ({reading.commit:.0%} of RAM and swap is in use)"
+    if reading.swap > config.swap_no_new_browser:
+        return f"swap is short ({reading.swap:.0%} of the swap limit is in use)"
+    if reading.unswappable > config.unswappable_no_new_browser:
+        return f"unswappable memory is short ({reading.unswappable:.0%} of RAM is pinned)"
+    if reading.psi_some_60 > config.memory_pressure_no_new_browser:
+        return f"memory is thrashing ({reading.psi_some_60:.0f}% pressure)"
+    return None
 
-    In use is what the kernel cannot drop, so above 1 the container swaps: memory.current
-    less the page cache on the file lists (active_file, inactive_file), reclaimable slab and
-    the swap cache (swapcached: pages also in swap, counted there), plus memory.swap.current.
-    That leaves anon memory, shared memory (Chrome's /dev/shm; it can only be swapped),
-    unevictable pages and the kernel's own. The kernel lets page cache fill the cgroup to its
-    limit and drops it the moment anything needs the room: on a 6 GB laptop on 2026-12-02,
-    1.5-1.7 GB of active_file read as use, and the guard closed a browser generating images
-    on a chat site five times; anon memory, when measured, was 265 MB. File pages a program has
-    mapped (Chrome's own binaries) count as droppable too: dropping them costs page faults,
-    not memory, and a box short of memory shows that as anon near the limit first.
 
-    Swap counts whole, stale or not: swapped pages are the container's processes' memory,
-    which they need back when they touch it, and anon plus swap stays the same while the
-    kernel moves pages between them, so heavy swapping cannot lower the reading. Swap that
-    sits idle (860 MB on that laptop) still holds the swap limit and goes only when its
-    process exits. memory.stat has swapcached on kernels 6.8 and 7.0, where
-    Stealthbox runs today; a kernel without it raises here."""
-    limit_file = cgroup / "memory.max"
-    if not limit_file.exists() or limit_file.read_text().strip() == "max":
-        return None
-    limit = int(limit_file.read_text())
+def _soft_close_reason(reading: MemoryReading, config: Config) -> str | None:
+    """Why an idle browser should close to relieve pressure, or None."""
+    if reading.commit > config.memory_close_one:
+        return f"memory is at {reading.commit:.0%} of RAM and swap"
+    if reading.swap > config.swap_close_one:
+        return f"swap is at {reading.swap:.0%} of the limit"
+    if reading.psi_full_60 > config.memory_pressure_close_one:
+        return f"memory is thrashing ({reading.psi_full_60:.0f}% full pressure)"
+    return None
 
-    def use() -> float:
-        current = int((cgroup / "memory.current").read_text())
-        swapped = int((cgroup / "memory.swap.current").read_text())
-        stat = {key: int(value) for key, value in
-                (line.split() for line in (cgroup / "memory.stat").read_text().splitlines())}
-        droppable = (stat["active_file"] + stat["inactive_file"] + stat["slab_reclaimable"]
-                     + stat["swapcached"])
-        return (current - droppable + swapped) / limit
-    return use
+
+def _emergency_close_reason(reading: MemoryReading, config: Config) -> str | None:
+    """Why even an actively used browser must close to prevent OOM or a hang, or None."""
+    if reading.commit > config.memory_emergency:
+        return f"memory reached emergency level ({reading.commit:.0%} of RAM and swap)"
+    if reading.swap > config.swap_emergency:
+        return f"swap reached emergency level ({reading.swap:.0%} of the limit)"
+    if reading.psi_full_10 > config.memory_pressure_emergency:
+        return f"memory thrashing reached emergency level ({reading.psi_full_10:.0f}% full pressure)"
+    return None
 
 
 class TaskPool:
     def __init__(self, config: Config, store: TaskStore, box: Box, browsers: BrowserFactory,
-                 memory: Callable[[], float] | None):
+                 memory: Callable[[], MemoryReading] | None):
         self.config = config
         self.store = store
         self.box = box
@@ -153,8 +152,10 @@ class TaskPool:
         if memory is None:
             logger.info("The container has no memory limit, so the memory guard is off")
         else:
-            logger.info("The memory guard is on: no new browser above %.0f%% of the limit, the one unused longest "
-                        "closed above %.0f%%", config.memory_no_new_browser * 100, config.memory_close_one * 100)
+            logger.info("The memory guard is on: no new browser above %.0f%% commit / %.0f%% swap, idle closed "
+                        "above %.0f%% commit, emergency above %.0f%%",
+                        config.memory_no_new_browser * 100, config.swap_no_new_browser * 100,
+                        config.memory_close_one * 100, config.memory_emergency * 100)
 
     def start(self) -> None:
         self.housekeeping.start()
@@ -164,12 +165,12 @@ class TaskPool:
     def open(self, site: str | None) -> dict:
         """A new browser for a bot, on the egress `site` needs; its view. Blocks while it opens.
         PoolFull when none may open now; BoxError when the box could not open it."""
-        use = self._memory_use()
+        reading = self._memory_reading()
         with self.lock:
-            if len(self.browsers) >= self.config.task_browsers:
-                raise PoolFull(f"all {self.config.task_browsers} browsers are in use: {CLOSE_YOURS}")
-            if use is not None and use > self.config.memory_no_new_browser:
-                raise PoolFull(f"memory is short ({use:.0%} of the limit is in use): {CLOSE_YOURS}")
+            if reading is not None:
+                reason = _refusal_reason(reading, self.config)
+                if reason is not None:
+                    raise PoolFull(f"{reason}: {CLOSE_YOURS}")
             key = new_browser_id()
             browser = self._add(key)
             browser.put(Open(site))
@@ -183,7 +184,7 @@ class TaskPool:
                 # keeps its place until its worker has closed it there.
                 browser.thread.join(self.config.box_call_seconds)
             raise BoxError(f"the browser could not be opened: {browser.failure or 'the box took too long'}")
-        logger.info("Opened browser %s (%d of %d)", key, len(self.browsers), self.config.task_browsers)
+        logger.info("Opened browser %s (%d open)", key, len(self.browsers))
         self.store.note_change()
         return self.view(key)
 
@@ -317,10 +318,10 @@ class TaskPool:
 
     def status(self) -> dict:
         ready = self.box.ready()
-        use = self._memory_use()
+        reading = self._memory_reading()
         with self.lock:
             return {"ready": ready, "browsers": len(self.browsers), "waiting": len(self.waiting),
-                    "memory": round(use, 3) if use is not None else 0.0}
+                    "memory": round(reading.commit, 3) if reading is not None else 0.0}
 
     # Borrowed browsers
 
@@ -331,10 +332,10 @@ class TaskPool:
             chore(browser)
             with self.lock:
                 self._close(browser, "its chore is done")
-        use = self._memory_use()
+        reading = self._memory_reading()
         with self.lock:
             self.waiting.append((key, Chore(then_close, unopened)))
-            self._dispatch(use)
+            self._dispatch(reading)
 
     # What browsers ask (Owner)
 
@@ -343,14 +344,14 @@ class TaskPool:
             return self.viewers.get(key, 0) > 0 or key in self.held
 
     def closed(self, browser: PoolBrowser) -> None:
-        use = self._memory_use()
+        reading = self._memory_reading()
         with self.lock:
             if self.browsers.get(browser.key) is browser:
                 del self.browsers[browser.key]
             self.viewers.pop(browser.key, None)
             self.held.discard(browser.key)
             self.fronts.pop(browser.key, None)
-            self._dispatch(use)
+            self._dispatch(reading)
         if BROWSER_ID.match(browser.key) and browser.box_browser is not None:
             self.store.note_change()
 
@@ -360,7 +361,7 @@ class TaskPool:
         """One check: each open browser's front page; idle browsers past their time close; the
         memory guard acts; borrowed browsers waiting get a place if there is one now; idle
         service workers stop."""
-        use = self._memory_use()
+        reading = self._memory_reading()
         try:
             sessions = self.box.sessions()
         except BoxError as error:
@@ -394,12 +395,9 @@ class TaskPool:
                 idle = sessions[browser.key]["idle_seconds"]
                 if idle >= self.config.browser_idle_seconds:
                     self._close(browser, f"nothing used it for {idle:.0f} s")
-            if use is not None and use > self.config.memory_close_one:
-                remaining = [browser for browser in closable if not browser.closing]
-                if remaining:
-                    unused = max(remaining, key=lambda browser: sessions[browser.key]["idle_seconds"])
-                    self._close(unused, f"memory is at {use:.0%} of the limit")
-            self._dispatch(use)
+            if reading is not None:
+                self._guard_memory(reading, closable, sessions)
+            self._dispatch(reading)
         if moved:
             self.store.note_change()
         for browser in open_browsers:
@@ -464,8 +462,30 @@ class TaskPool:
 
     # Under the lock, or asking nothing of a browser
 
-    def _memory_use(self) -> float | None:
+    def _memory_reading(self) -> MemoryReading | None:
         return self.memory() if self.memory is not None else None
+
+    def _guard_memory(self, reading: MemoryReading, closable: list[PoolBrowser],
+                      sessions: dict[str, dict]) -> None:
+        """Close at most one browser under memory or swap pressure: idle browsers first
+        (skipping ones used within `browser_busy_grace_seconds`), and actively used browsers
+        only at the emergency ceiling."""
+        remaining = [browser for browser in closable if not browser.closing]
+        if not remaining:
+            return
+        soft = _soft_close_reason(reading, self.config)
+        emergency = _emergency_close_reason(reading, self.config)
+        if soft is None and emergency is None:
+            return
+        idle_enough = [browser for browser in remaining
+                       if sessions[browser.key]["idle_seconds"] >= self.config.browser_busy_grace_seconds]
+        if idle_enough:
+            victim = max(idle_enough, key=lambda browser: sessions[browser.key]["idle_seconds"])
+            self._close(victim, emergency or soft)
+            return
+        if emergency is not None:
+            victim = max(remaining, key=lambda browser: sessions[browser.key]["idle_seconds"])
+            self._close(victim, emergency)
 
     def _hold(self, key: str, held: bool) -> None:
         with self.lock:
@@ -519,16 +539,16 @@ class TaskPool:
                 and browser.key not in helped and not self.viewers.get(browser.key)
                 and browser.key not in self.held)
 
-    def _dispatch(self, use: float | None) -> None:
-        """Give borrowed browsers waiting a place, oldest first, while there is room and memory."""
-        while self.waiting and len(self.browsers) < self.config.task_browsers:
-            if use is not None and use > self.config.memory_no_new_browser:
+    def _dispatch(self, reading: MemoryReading | None) -> None:
+        """Give borrowed browsers waiting a place, oldest first, while memory has room."""
+        while self.waiting:
+            if reading is not None and _refusal_reason(reading, self.config) is not None:
                 return
             key, chore = self.waiting.pop(0)
             browser = self._add(key)
             browser.put(Open(None))
             browser.put(chore)
-            logger.info("Opened a browser for %s (%d of %d)", key, len(self.browsers), self.config.task_browsers)
+            logger.info("Opened a browser for %s (%d open)", key, len(self.browsers))
 
     def _close(self, browser: PoolBrowser, why: str) -> None:
         logger.info("Closing browser %s: %s", browser.key, why)

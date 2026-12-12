@@ -225,7 +225,7 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 | `POST /v1/tasks/{id}/pause`, `/resume` | device | the user takes over; the agent holds after its current step, and looks again when handed back |
 | `POST /v1/tasks/{id}/close` | device | |
 | `GET /v1/changes?after=<n>&wait=25` | device | a counter that moves whenever any task changes, and when a browser opens, closes, is taken over or handed back, or its front page's address changes (read at each pool check) |
-| `POST /v1/browsers` | token | `{"site": "example.com"}` (optional; it picks the way out): open a browser for a bot. `201` the browser with `cdp` and `input`, its addresses on the caller's computer; `503` when `task_browsers` are open or memory is short (the bot closes a browser it opened itself or waits; next `stealthbox close <your browser's id>`); `502` when the box could not open it |
+| `POST /v1/browsers` | token | `{"site": "example.com"}` (optional; it picks the way out): open a browser for a bot. `201` the browser with `cdp` and `input`, its addresses on the caller's computer; `503` when memory, swap, pinned RAM or Linux PSI memory pressure is short (the bot closes a browser it opened itself or waits; next `stealthbox close <your browser's id>`); `502` when the box could not open it |
 | `GET /v1/browsers`, `GET /v1/browsers/{id}` | device | the open bots' browsers, newest first; one |
 | `POST /v1/browsers/{id}/close` | token | close it, its cookies copied back first, and runs queued in it end failed: `{"closed": true}` once it has closed; `504` while it is still closing |
 | `POST /v1/browsers/{id}/take`, `/give` | device | the owner takes it over in the console (the box refuses outside input, a help run in it holds) or hands it back; the browser |
@@ -395,13 +395,17 @@ session: its own Chrome, X display, keyboard and mouse and CDP, from a copy of t
 profile, with the main browser's live cookies copied in when it opens (Chrome writes the
 profile to disk on a timer, so a sign-in a moment ago may not be in the copy). Its cookies go
 back to the main browser every `cookie_save_seconds` (60), when a help run ends and when it
-closes, so a sign-in made in one browser is in every browser opened after it. At most
-`task_browsers` (3) are open, none above 70% of the memory limit; there is no queue: a bot
+closes, so a sign-in made in one browser is in every browser opened after it. There is no
+fixed browser count cap: a new browser opens whenever RAM + swap commit (75%), swap (80%),
+pinned RAM (70%) and Linux PSI memory pressure (15%) have room; there is no queue: a bot
 told no (503) closes one of its own or waits. A browser closes when its bot closes it,
 when Stealthbox stops, or when nothing has used it (no CDP command that wakes it, no input,
 as the box counts it) for `browser_idle_seconds` (1800); one being watched, held by the
-owner or with a help run working in it does not. Above 85% of the memory limit the one
-unused longest of those closes, one each check; with no limit the guard is off. At each
+owner or with a help run working in it does not. Under RAM pressure, idle browsers freeze
+after 30 s instead of 300 s so Linux can page them cleanly into swap. Above 85% commit
+(or 90% swap, or sustained PSI thrashing), the browser unused longest (past 60 s) closes,
+one each check; busy browsers close only at the emergency ceiling (92% commit, 95% swap,
+or 40% PSI full stall); with no limit the guard is off. At each
 check (`pool_check_seconds`) the pool reads every browser's front page (the first page of
 its `/json/list`) for the console's list. At the API's start the bots' browsers the box still
 runs are taken up as they are; any other is closed. A browser worker that dies ends the

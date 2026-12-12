@@ -52,6 +52,7 @@ SESSION_KEY = re.compile(r"\A(?:b_[A-Za-z0-9]{22}|s_[A-Za-z0-9_.-]{1,120})\Z")
 SEED = re.compile(r"\A[A-Za-z0-9_-]{1,128}\Z")
 SEED_FILE = ".stealthbox-seed"
 BASE_CDP_PORT = 5100
+CDP_PORT_COUNT = 1000
 RECORD = "browsers.json"
 # Left out of a session browser's profile copy: caches the browser rebuilds, the open tabs
 # (a session browser starts with a blank tab, not the main browser's), and the lock files
@@ -245,9 +246,9 @@ class Launcher:
         return rendering_for(self.config.persona, self.host) == GPU
 
     def allocate_port(self) -> int:
-        for _ in range(100):
+        for _ in range(CDP_PORT_COUNT):
             port = self._next_port
-            self._next_port += 1
+            self._next_port = BASE_CDP_PORT + ((port - BASE_CDP_PORT + 1) % CDP_PORT_COUNT)
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
                 try:
                     probe.bind(("127.0.0.1", port))
@@ -338,9 +339,6 @@ class Browsers:
         # Display numbers of session browsers, taken from the moment one is chosen: two
         # browsers opening at once both chose :100 while neither had started yet.
         self._displays: set[int] = set()
-        # Session browsers between the check of the limit and running: two opens of different
-        # keys at once both passed the limit while neither was running yet.
-        self._starting: set[str] = set()
 
     def _lock(self, key: str) -> asyncio.Lock:
         return self._locks.setdefault(key, asyncio.Lock())
@@ -398,15 +396,7 @@ class Browsers:
                 return browser
             if browser is not None:
                 await self._discard(key)
-            running = [item for item in self.browsers.values() if item.is_session and item.running]
-            if len(running) + len(self._starting) >= self.config.task_browsers:
-                raise BrowserError(f"{len(running) + len(self._starting)} session browsers are open, the most there "
-                                   "may be; close one with POST /sessions/<key>/close", 503)
-            self._starting.add(key)
-            try:
-                return await self._start_session(key, main, egress)
-            finally:
-                self._starting.discard(key)
+            return await self._start_session(key, main, egress)
 
     async def _start_session(self, key: str, main: Browser, egress: str) -> Browser:
         """A new session browser: a copy of the main profile, a display of its own, the launch."""
@@ -595,6 +585,6 @@ class Browsers:
 
     def status(self) -> dict:
         browsers = {key: browser.status() for key, browser in self.browsers.items() if browser.running}
-        return {"status": "ok", "active": len(browsers), "max_processes": self.config.task_browsers + 1,
+        return {"status": "ok", "active": len(browsers),
                 "rest_seconds": self.config.rest_seconds,
                 "processes": browsers}

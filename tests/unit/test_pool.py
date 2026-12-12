@@ -11,9 +11,10 @@ import pytest
 
 from stealthbox.config import Config
 from stealthbox.data import Data
+from stealthbox.memory import MemoryReading, cgroup_memory, parse_pressure
 from stealthbox.pool.box import BoxError, Opened
 from stealthbox.pool.browser import AWAKE, CLOSE, Chore, Open, Release, RunMessage
-from stealthbox.pool.pool import TaskPool, cgroup_memory
+from stealthbox.pool.pool import TaskPool
 from stealthbox.pool.types import NoSuchBrowser, PoolFull
 from stealthbox.tasks.log import BROWSER, BROWSER_CLOSED, BROWSER_ID, CALLER, DONE, FAILED
 from stealthbox.tasks.store import TaskStore
@@ -127,16 +128,20 @@ class FakeBox:
 
 
 class Memory:
-    def __init__(self, use: float = 0.1):
-        self.use = use
+    def __init__(self, commit: float = 0.1, ram: float = 0.1, swap: float = 0.0,
+                 unswappable: float = 0.0, psi_some_10: float = 0.0, psi_some_60: float = 0.0,
+                 psi_full_10: float = 0.0, psi_full_60: float = 0.0):
+        self.reading = MemoryReading(commit=commit, ram=ram, swap=swap, unswappable=unswappable,
+                                     psi_some_10=psi_some_10, psi_some_60=psi_some_60,
+                                     psi_full_10=psi_full_10, psi_full_60=psi_full_60)
 
-    def __call__(self) -> float:
-        return self.use
+    def __call__(self) -> MemoryReading:
+        return self.reading
 
 
 class World:
     def __init__(self, tmp_path, memory=None, **limits):
-        self.config = Config(data_dir=tmp_path / "data", **{"task_browsers": 2, "browser_idle_seconds": 600, **limits})
+        self.config = Config(data_dir=tmp_path / "data", **{"browser_idle_seconds": 600, **limits})
         self.store = TaskStore(Data(self.config.data_dir))
         self.probe = LockProbe()
         self.box = FakeBox(self.probe)
@@ -193,23 +198,27 @@ def test_a_bot_gets_a_browser_of_its_own_named_by_a_random_id(world):
     assert world.store.changes == changes + 2, "each browser opening moves the change counter"
 
 
-def test_at_the_cap_a_bot_is_told_no_and_nothing_waits(world):
-    world.open()
-    world.open()
-    with pytest.raises(PoolFull) as full:
-        world.pool.open(None)
-    assert str(full.value) == ("all 2 browsers are in use: close a browser you opened yourself (stealthbox close "
-                               "<your browser's id>) or wait; there is no queue"), "never another bot's"
-    assert len(world.made) == 2 and world.pool.status()["waiting"] == 0
+def test_there_is_no_fixed_browser_count_limit(world):
+    opened = [world.open() for _ in range(6)]
+    assert len(opened) == 6 and len(world.pool.browsers) == 6
 
 
-def test_no_new_browser_opens_above_the_no_new_browser_mark(tmp_path):
-    memory = Memory(0.71)
+def test_no_new_browser_opens_when_memory_swap_pinned_or_pressure_is_short(tmp_path):
+    memory = Memory(commit=0.76)
     world = World(tmp_path, memory=memory)
     with pytest.raises(PoolFull, match="memory is short"):
         world.pool.open(None)
-    memory.use = 0.69
-    assert world.pool.open(None)["id"] in world.pool.browsers
+    memory.reading = MemoryReading(commit=0.40, ram=0.40, swap=0.81)
+    with pytest.raises(PoolFull, match="swap is short"):
+        world.pool.open(None)
+    memory.reading = MemoryReading(commit=0.40, ram=0.40, unswappable=0.71)
+    with pytest.raises(PoolFull, match="unswappable memory is short"):
+        world.pool.open(None)
+    memory.reading = MemoryReading(commit=0.40, ram=0.40, psi_some_60=16.0)
+    with pytest.raises(PoolFull, match="memory is thrashing"):
+        world.pool.open(None)
+    memory.reading = MemoryReading(commit=0.74, ram=0.95, swap=0.75, unswappable=0.50, psi_some_60=2.0)
+    assert world.pool.open(None)["id"] in world.pool.browsers, "high RAM with free swap and low PSI still opens"
 
 
 def test_a_browser_that_does_not_open_frees_its_place_once_its_worker_closed_it_and_says_why(world):
@@ -348,7 +357,7 @@ def test_a_browser_whose_help_run_waits_on_a_question_does_not_idle_close_or_clo
     asking = world.open()
     world.task("task-one", asking, state="waiting")
     world.unused_for(asking, 10_000)
-    memory.use = 0.9
+    memory.reading = MemoryReading(commit=0.95, ram=0.95)
     world.pool.tick()
     assert not asking.closing, "the owner may be signing in, or the bot answering"
     world.store.close("task-one", CALLER)
@@ -371,65 +380,114 @@ def test_a_watched_held_or_working_browser_does_not_idle_close(world):
     assert watched.closing and not held.closing
 
 
-def test_above_the_close_one_mark_the_browser_unused_longest_closes_each_check(tmp_path):
+def test_soft_memory_close_spares_busy_browsers_and_closes_idle_ones_longest_unused_first(tmp_path):
     memory = Memory(0.1)
-    world = World(tmp_path, memory=memory, task_browsers=3)
-    recent, oldest, watched = world.open(), world.open(), world.open()
-    world.unused_for(recent, 5)
-    world.unused_for(oldest, 50)
+    world = World(tmp_path, memory=memory)
+    busy, idle_a, idle_b, watched = world.open(), world.open(), world.open(), world.open()
+    world.unused_for(busy, 10)
+    world.unused_for(idle_a, 90)
+    world.unused_for(idle_b, 200)
     world.unused_for(watched, 500)
     world.pool.viewer(watched.key)
-    memory.use = 0.86
+    memory.reading = MemoryReading(commit=0.86, ram=0.95)
     world.pool.tick()
-    assert [recent.closing, oldest.closing, watched.closing] == [False, True, False]
+    assert [busy.closing, idle_a.closing, idle_b.closing, watched.closing] == [False, False, True, False]
     world.pool.tick()
-    assert [recent.closing, oldest.closing, watched.closing] == [True, True, False], "never one being watched"
+    assert [busy.closing, idle_a.closing, idle_b.closing, watched.closing] == [False, True, True, False]
+    world.pool.tick()
+    assert [busy.closing, idle_a.closing, idle_b.closing, watched.closing] == [False, True, True, False], \
+        "soft close spares a busy browser used within browser_busy_grace_seconds"
+
+
+def test_emergency_memory_close_closes_a_busy_browser_when_no_idle_browser_is_left(tmp_path):
+    memory = Memory(0.1)
+    world = World(tmp_path, memory=memory)
+    busy = world.open()
+    world.unused_for(busy, 2)
+    memory.reading = MemoryReading(commit=0.93, ram=0.98)
+    world.pool.tick()
+    assert busy.closing
+
+    # Emergency also fires on sustained full PSI thrashing.
+    memory.reading = MemoryReading(commit=0.50, ram=0.95, psi_full_10=45.0)
+    busy_two = world.open()
+    world.unused_for(busy_two, 1)
+    world.pool.tick()
+    assert busy_two.closing
 
 
 def test_the_memory_guard_reads_the_cgroup_and_is_off_without_a_limit(tmp_path):
     assert cgroup_memory(tmp_path / "none") is None, "no cgroup (not Linux): nothing to guard"
     (tmp_path / "memory.max").write_text("max\n")
     assert cgroup_memory(tmp_path) is None, "a container with no limit"
-    assert memory_use(tmp_path, 8000, anon=2000, active_file=3000, inactive_file=2000) == 0.25, \
+    assert memory_reading(tmp_path, 8000, anon=2000, active_file=3000, inactive_file=2000).commit == 0.25, \
         "page cache does not count"
-    assert memory_use(tmp_path, 8000, anon=2000, shmem=4000, active_file=1000) == 0.75, \
+    assert memory_reading(tmp_path, 8000, anon=2000, shmem=4000, active_file=1000).commit == 0.75, \
         "Chrome's /dev/shm can be swapped, not dropped"
-    assert memory_use(tmp_path, 8000, anon=8000, swapcached=1000, swapped=5000) == 1.5, \
-        "swap counts, and pages both in swap and in memory count once"
+    # With an 8000 swap limit (16000 total): (8000 anon + 1200 kernel - 400 slab - 1000 swapcached + 5000 swapped) / 16000 = 0.80.
+    reading = memory_reading(tmp_path, 8000, swap_limit=8000, anon=8000, swapcached=1000, swapped=5000,
+                             unevictable=1600, kernel=1200, slab_reclaimable=400,
+                             pressure="some avg10=1.50 avg60=3.25 avg300=0.00 total=99\n"
+                                      "full avg10=0.50 avg60=0.75 avg300=0.00 total=10\n")
+    assert reading.commit == pytest.approx(0.80)
+    assert reading.swap == pytest.approx(5000 / 8000)
+    assert reading.unswappable == pytest.approx((1600 + 1200 - 400) / 8000)
+    assert (reading.psi_some_10, reading.psi_some_60, reading.psi_full_10, reading.psi_full_60) == (1.5, 3.25, 0.5, 0.75)
+
+
+def test_parse_pressure_handles_missing_or_partial_lines():
+    assert parse_pressure("") == (0.0, 0.0, 0.0, 0.0)
+    assert parse_pressure("some avg10=12.5 avg60=4.0 avg300=1.0 total=50\n") == (12.5, 4.0, 0.0, 0.0)
 
 
 MB = 1024 * 1024
 GB = 1024 * MB
 
 
-def memory_use(tmp_path, limit, anon=0, shmem=0, active_file=0, inactive_file=0, kernel=0,
-               slab_reclaimable=0, swapcached=0, swapped=0):
+def memory_reading(tmp_path, limit, swap_limit=0, anon=0, shmem=0, active_file=0, inactive_file=0,
+                   kernel=0, slab_reclaimable=0, swapcached=0, swapped=0, unevictable=0, pressure=None):
     """The guard's reading of a cgroup whose memory.current is the sum of its parts, as the
     kernel counts it: shmem is file memory, off the file lists; reclaimable slab is kernel memory."""
     (tmp_path / "memory.max").write_text(f"{limit}\n")
+    (tmp_path / "memory.swap.max").write_text(f"{swap_limit}\n")
     (tmp_path / "memory.current").write_text(f"{anon + shmem + active_file + inactive_file + kernel}\n")
     (tmp_path / "memory.swap.current").write_text(f"{swapped}\n")
     (tmp_path / "memory.stat").write_text(
         f"anon {anon}\nfile {shmem + active_file + inactive_file}\nkernel {kernel}\nshmem {shmem}\n"
         f"swapcached {swapcached}\ninactive_file {inactive_file}\nactive_file {active_file}\n"
-        f"slab_reclaimable {slab_reclaimable}\nslab_unreclaimable 0\n")
+        f"slab_reclaimable {slab_reclaimable}\nslab_unreclaimable 0\nunevictable {unevictable}\n")
+    pressure_file = tmp_path / "memory.pressure"
+    if pressure is None:
+        pressure_file.unlink(missing_ok=True)
+    else:
+        pressure_file.write_text(pressure)
     return cgroup_memory(tmp_path)()
 
 
 def test_a_laptop_on_dec_2_reads_well_under_the_close_one_mark(tmp_path):
-    """The guard closed a browser on a chat site five times at these numbers: 6 GB limit, 265 MB
-    anon, 1.6 GB of page cache, 860 MB of old swap. The old reading was 45% here, and
-    85-89% once the browser's cache filled the cgroup."""
-    laptop = dict(limit=6 * GB, anon=265 * MB, active_file=1600 * MB, kernel=100 * MB,
-                slab_reclaimable=50 * MB, swapped=860 * MB)
-    assert memory_use(tmp_path, **laptop) < 0.25
+    """The guard closed a browser on a chat site five times at these numbers: 6 GB limit, 8 GB swap,
+    265 MB anon, 1.6 GB of page cache, 860 MB of old swap."""
+    laptop = dict(limit=6 * GB, swap_limit=8 * GB, anon=265 * MB, active_file=1600 * MB, kernel=100 * MB,
+                  slab_reclaimable=50 * MB, swapped=860 * MB)
+    assert memory_reading(tmp_path, **laptop).commit < 0.15
     laptop["active_file"] = 6 * GB - 265 * MB - 100 * MB
-    assert memory_use(tmp_path, **laptop) < 0.25, "page cache filling the cgroup changes nothing"
+    assert memory_reading(tmp_path, **laptop).commit < 0.15, "page cache filling the cgroup changes nothing"
 
 
-def test_anon_near_the_limit_still_reads_above_the_close_one_mark(tmp_path):
-    assert memory_use(tmp_path, 6 * GB, anon=5400 * MB, active_file=300 * MB, kernel=100 * MB,
-                      slab_reclaimable=50 * MB) > Config(data_dir=tmp_path).memory_close_one
+def test_resting_browsers_in_swap_leave_room_for_active_browsers(tmp_path):
+    """6 GB RAM + 8 GB swap: 3 GB active in RAM + 4 GB resting in swap = 50% of total capacity,
+    well under the 75% no-new-browser mark when PSI is low."""
+    reading = memory_reading(tmp_path, limit=6 * GB, swap_limit=8 * GB, anon=3000 * MB, swapped=4000 * MB,
+                             kernel=200 * MB, slab_reclaimable=50 * MB)
+    config = Config(data_dir=tmp_path)
+    assert reading.commit == pytest.approx(7150 / (14 * 1024), rel=1e-2)
+    assert reading.commit < config.memory_no_new_browser
+
+
+def test_ram_plus_swap_near_total_limit_reads_above_the_close_one_mark(tmp_path):
+    reading = memory_reading(tmp_path, limit=6 * GB, swap_limit=8 * GB, anon=5400 * MB, swapped=7000 * MB,
+                             active_file=300 * MB, kernel=100 * MB, slab_reclaimable=50 * MB)
+    assert reading.commit > Config(data_dir=tmp_path).memory_close_one
 
 
 # Watching
@@ -485,12 +543,13 @@ def test_a_borrowed_browser_does_its_chore_then_closes(world):
     assert world.pool.views() == [], "it is no bot's browser"
 
 
-def test_a_borrowed_browser_waits_for_a_place(world):
-    one, _ = world.open(), world.open()
+def test_a_borrowed_browser_waits_for_memory_room(tmp_path):
+    memory = Memory(commit=0.80)
+    world = World(tmp_path, memory=memory)
     world.pool.borrow("s_smoke.1", lambda browser: None, lambda why: None)
     assert "s_smoke.1" not in world.pool.browsers and world.pool.status()["waiting"] == 1
-    world.pool.close_browser(one.key)
-    one.finish_closing()
+    memory.reading = MemoryReading(commit=0.40, ram=0.40)
+    world.pool.tick()
     assert "s_smoke.1" in world.pool.browsers and world.pool.status()["waiting"] == 0
 
 

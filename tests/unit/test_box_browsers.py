@@ -17,6 +17,7 @@ from stealthbox.box.browsers import (
 from stealthbox.box.displays import Display
 from stealthbox.box.egress import Egress
 from stealthbox.config import BoxConfig
+from stealthbox.memory import MemoryReading
 from tests.support.box.fakes import FakeChrome, FakeLauncher, FakeProcess
 
 SCREENS = Path("/run/stealthbox/screens")
@@ -515,3 +516,21 @@ def test_a_trailing_newline_is_no_key_or_seed(pattern, value):
 def test_a_session_key_is_a_bots_browser_id_or_a_smoke_tests_key():
     assert SESSION_KEY.match("b_" + "A1" * 11) and SESSION_KEY.match("s_smoke.0123abcd")
     assert not SESSION_KEY.match("b_short") and not SESSION_KEY.match("main") and not SESSION_KEY.match("b_" + "a" * 23)
+
+
+def test_resting_tightens_under_ram_or_psi_pressure(config):
+    found = pool(config)
+    assert resting.effective_rest_seconds(found, None) == 300.0
+    assert resting.effective_rest_seconds(found, MemoryReading(commit=0.50, ram=0.50)) == 300.0
+    assert resting.effective_rest_seconds(found, MemoryReading(commit=0.50, ram=0.85)) == 30.0
+    assert resting.effective_rest_seconds(found, MemoryReading(commit=0.50, ram=0.50, psi_some_10=12.0)) == 30.0
+
+
+def test_port_allocation_wraps_around_over_many_opens(config):
+    egress = Egress(config.data_dir / "egress-table.json", None, lambda proxy: "203.0.113.10")
+    launcher = browsers_module.Launcher(config, None, egress, None, None)
+    launcher._next_port = browsers_module.BASE_CDP_PORT + browsers_module.CDP_PORT_COUNT - 1
+    first = launcher.allocate_port()
+    second = launcher.allocate_port()
+    assert first == browsers_module.BASE_CDP_PORT + browsers_module.CDP_PORT_COUNT - 1
+    assert second == browsers_module.BASE_CDP_PORT
