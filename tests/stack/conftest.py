@@ -68,7 +68,7 @@ class Run:
 
 
 class Stack:
-    def __init__(self, folder: Path, sites: Sites, tls_sites: Sites, task_browsers: int = 3,
+    def __init__(self, folder: Path, sites: Sites, tls_sites: Sites,
                  browser_idle_seconds: float = 1800.0, step_seconds: float = 0.2, box_ready: bool = True,
                  watchdog_seconds: float = 120.0, connect_seconds: float = 20.0):
         self.folder = folder
@@ -76,14 +76,13 @@ class Stack:
         self.data = Data(self.config.data_dir)
         write_private(self.data.model_key, b"sk-or-v1-test\n")
         ConsolePassword(self.data, self.config, time.time).set(CONSOLE_PASSWORD)
-        self.box = FakeBox(folder / "box", self.data.api_token, task_browsers=task_browsers, ready=box_ready,
+        self.box = FakeBox(folder / "box", self.data.api_token, ready=box_ready,
                            chromium_arguments=("--ignore-certificate-errors", tls_sites.host_rules()))
         self.port = free_port()
         self.environment = {
             **os.environ, "STEALTHBOX_DATA": str(self.data.root), "STEALTHBOX_API_HOST": "127.0.0.1",
             "STEALTHBOX_API_PORT": str(self.port), "STEALTHBOX_BOX_URL": self.box.url,
             "STEALTHBOX_HOST_CDP_PORT": str(self.box.port),
-            "STEALTHBOX_TASK_BROWSERS": str(task_browsers),
             "STEALTHBOX_BROWSER_IDLE_SECONDS": str(browser_idle_seconds),
             "STEALTHBOX_STUCK_STEPS": "100", "STEALTHBOX_ALLOW_LOCAL_SITES": "1", "STACK_SITES": sites.base,
             "STACK_STEP_SECONDS": str(step_seconds), "STACK_CHECK_SECONDS": "0.5",

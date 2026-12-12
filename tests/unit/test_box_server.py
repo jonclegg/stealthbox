@@ -263,20 +263,10 @@ async def test_only_session_keys_open_and_close(box, key):
     assert (await box.client.post(f"/sessions/{key}/open", headers=AUTH)).status in (400, 404)
 
 
-async def test_the_session_browser_limit_is_kept(aiohttp_client, box_config, fake_displays):
-    config = BoxConfig(**{**box_config.__dict__, "task_browsers": 1})
-    box = await make_box(aiohttp_client, config)
-    assert (await box.client.post("/sessions/s_one/open", headers=AUTH)).status == 200
-    full = await box.client.post("/sessions/s_two/open", headers=AUTH)
-    assert full.status == 503 and "close one" in (await full.json())["error"]
-
-
-async def test_the_session_browser_limit_is_kept_when_two_open_at_once(aiohttp_client, box_config, fake_displays):
-    config = BoxConfig(**{**box_config.__dict__, "task_browsers": 1})
-    box = await make_box(aiohttp_client, config)
-    answers = await asyncio.gather(*(box.client.post(f"/sessions/s_{name}/open", headers=AUTH) for name in ("one", "two")))
-    assert sorted(answer.status for answer in answers) == [200, 503]
-    assert len([key for key in box.browsers.browsers if key != MAIN]) == 1
+async def test_many_session_browsers_can_open_with_no_fixed_count_cap(box, fake_displays):
+    answers = await asyncio.gather(*(box.client.post(f"/sessions/s_many_{i}/open", headers=AUTH) for i in range(6)))
+    assert all(answer.status == 200 for answer in answers)
+    assert len([key for key in box.browsers.browsers if key != MAIN]) == 6
 
 
 async def test_a_session_browser_keeps_its_egress(aiohttp_client, box_config, fake_displays):
@@ -335,7 +325,7 @@ async def test_the_held_flag_takes_the_api_token(box):
 
 async def test_the_status_names_each_browser(box):
     status = await (await box.client.get("/", headers=AUTH)).json()
-    assert status["active"] == 1 and status["max_processes"] == 4
+    assert status["active"] == 1 and "max_processes" not in status
     main = status["processes"][MAIN]
     assert main["display"] == ":99" and main["egress"] == "direct"
     assert main["rfb_socket"] == str(box.browsers.config.screens_dir / "99")
@@ -636,3 +626,27 @@ async def test_cdp_proxy_isolates_page_socket_and_falls_back_on_non_page_targets
             {"id": 2, "method": "Runtime.evaluate", "params": {"expression": "self.name"}, "sessionId": "worker-1"}
         )
         assert await socket.receive_json() == {"id": 2, "result": {"result": {"value": None}}}
+
+
+async def test_input_returns_404_when_browser_closes_mid_request_and_502_while_running(session, monkeypatch):
+    box, chrome = session
+    page_answers(chrome, MAXIMIZED, FLAT, 1920)
+    browser = box.browsers.browsers["s_one"]
+
+    # Failure while browser is still registered and running -> 502.
+    async def fail_live(argv, display):
+        raise RuntimeError("xdotool failed temporarily")
+
+    monkeypatch.setattr(native_input, "run_xdotool", fail_live)
+    live_fail = await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111", "actions": []})
+    assert live_fail.status == 502 and "failed" in (await live_fail.json())["error"]
+
+    # Graceful close pops browser from Browsers.browsers before process exits -> 404.
+    async def fail_after_graceful_pop(argv, display):
+        box.browsers.browsers.pop("s_one", None)
+        raise RuntimeError("xdotool failed: display closed")
+
+    monkeypatch.setattr(native_input, "run_xdotool", fail_after_graceful_pop)
+    closed_fail = await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111", "actions": []})
+    assert closed_fail.status == 404 and "closed during input" in (await closed_fail.json())["error"]
+    assert browser.running
