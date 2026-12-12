@@ -8,6 +8,10 @@ the macOS persona's 2x scale: on a Linux laptop, browsers left on listings pages
 two cores with nothing running. One showing CarGurus took 1.08 cores, and 0.03 frozen.
 Tabs behind it are hidden and throttled already.
 
+When container RAM is tight (above `rest_ram_pressure` or `rest_psi_pressure`), idle
+browsers freeze after `rest_under_pressure_seconds` instead of waiting `rest_seconds`,
+so Linux can page their cold memory cleanly into swap without thrashing.
+
 A browser rests unless the API holds it awake (it works in it, or someone watches it)
 or someone is connected to its RFB server. A command that uses it wakes it first.
 """
@@ -17,11 +21,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 
 import aiohttp
 
 from stealthbox.box import cdp, input as native_input
 from stealthbox.box.browsers import Browser, Browsers, watched_screens
+from stealthbox.memory import MemoryReading, cgroup_memory
 
 logger = logging.getLogger("stealthbox.box")
 
@@ -67,10 +73,25 @@ async def show_windows(browser: Browser, xdotool_seconds: float) -> None:
         logger.warning("Restoring browser %s's windows: %s", browser.key, error)
 
 
-async def rest_idle_browsers(browsers: Browsers) -> None:
+def effective_rest_seconds(browsers: Browsers, reading: MemoryReading | None) -> float:
+    """How long a browser stays idle before freezing: shorter when RAM is tight so Linux
+    can swap out cold browsers gracefully instead of thrashing."""
+    config = browsers.config
+    if reading is None:
+        return config.rest_seconds
+    under_pressure = (reading.ram > config.rest_ram_pressure
+                      or reading.psi_some_10 > config.rest_psi_pressure)
+    if under_pressure:
+        return min(config.rest_seconds, config.rest_under_pressure_seconds)
+    return config.rest_seconds
+
+
+async def rest_idle_browsers(browsers: Browsers,
+                             memory: Callable[[], MemoryReading] | None = None) -> None:
     """One pass: rest each browser unused for rest_seconds, and wake one someone watches."""
     watched = await asyncio.to_thread(watched_screens)
-    rest_seconds = browsers.config.rest_seconds
+    reading = memory() if memory is not None else None
+    rest_seconds = effective_rest_seconds(browsers, reading)
     for browser in list(browsers.browsers.values()):
         if not browser.running:
             continue
@@ -92,7 +113,9 @@ async def rest_idle_browsers(browsers: Browsers) -> None:
         logger.info("Browser %s rests: froze %d tabs", browser.key, len(browser.frozen))
 
 
-async def rest_idle(browsers: Browsers) -> None:
+async def rest_idle(browsers: Browsers,
+                    memory: Callable[[], MemoryReading] | None = None) -> None:
+    reader = memory if memory is not None else cgroup_memory()
     while True:
         await asyncio.sleep(browsers.config.rest_check_seconds)
-        await rest_idle_browsers(browsers)
+        await rest_idle_browsers(browsers, reader)

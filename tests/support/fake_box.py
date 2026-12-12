@@ -85,12 +85,11 @@ class FakeBrowser:
 
 
 class FakeBox:
-    def __init__(self, folder: Path, token_file: Path, task_browsers: int = 3, ready: bool = True,
+    def __init__(self, folder: Path, token_file: Path, ready: bool = True,
                  chromium_arguments: tuple[str, ...] = ()):
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.token_file = Path(token_file)
-        self.task_browsers = task_browsers
         self.chromium_arguments = chromium_arguments
         self.ready = ready                       # a test makes a box that is still starting
         self.browsers: dict[str, FakeBrowser] = {}
@@ -339,8 +338,6 @@ class FakeBox:
         else:
             if browser is not None:
                 await self._discard(key)
-            if len(self.open_keys()) >= self.task_browsers:
-                return web.json_response({"error": "the most session browsers are open"}, status=503)
             profile = self.folder / "sessions" / key
             await asyncio.to_thread(copy_live_profile, self.browsers["main"].profile, profile)
             browser = await self._launch(key, profile, egress)

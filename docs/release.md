@@ -4,6 +4,18 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
+## Unreleased (2026-12-12)
+
+**For users.**
+- Removed the fixed 3-browser cap (`task_browsers` / `STEALTHBOX_TASK_BROWSERS`): bots can open as many browsers as the container's RAM and swap allow, and CDP port allocation wraps across 1,000 ports instead of exhausting after 100 opens.
+- The memory guard now accounts for swap gracefully instead of charging swapped pages against the RAM limit alone:
+  - Admission and eviction measure committed RAM + swap against the container's combined `memory.max + memory.swap.max` limit (14 GB by default), swap use against `memory.swap.max`, pinned/unswappable RAM (`unevictable + kernel - slab_reclaimable`) against `memory.max`, and Linux cgroup v2 memory pressure (`memory.pressure` PSI) to detect active thrashing.
+  - When active RAM exceeds 80% of the RAM limit (or PSI `some avg10` exceeds 10%), idle browsers freeze after 30 s instead of 300 s so Linux can page their cold memory cleanly into swap.
+  - Soft memory eviction closes the longest-idle browser and spares actively used browsers (idle under 60 s); busy browsers close only at the emergency ceiling (commit > 92%, swap > 95%, or PSI `full avg10` > 40%) to prevent host OOM kills or hangs.
+- `POST /input` now returns HTTP 404 instead of 500 if a browser closes while input is in flight.
+
+**For operators.** Any `STEALTHBOX_TASK_BROWSERS` setting in `box/.env` is no longer read and can be removed. Update with `stealthbox update` once released (recreates the box, closing open browsers). No additional cost.
+
 ## v2.1.9 (2026-12-11)
 
 **For users.**

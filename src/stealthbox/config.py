@@ -97,11 +97,20 @@ class Config:
     pause_scale: float = 1.0                 # the pauses between actions (agent/input.py); tests set 0
 
     # Browsers
-    task_browsers: int = 3                   # bot browsers open at once
     browser_idle_seconds: float = 1800.0     # a bot's browser nothing has used closes
+    browser_busy_grace_seconds: float = 60.0 # idle less than this: skipped on soft memory close
     cookie_save_seconds: float = 60.0        # a bot's browser's cookies go to the main browser this often
-    memory_no_new_browser: float = 0.70
-    memory_close_one: float = 0.85
+    # Memory and swap guard (fractions of cgroup limits; PSI pressure in percent).
+    memory_no_new_browser: float = 0.75      # RAM + swap committed of total limit
+    memory_close_one: float = 0.85           # close an idle browser above this
+    memory_emergency: float = 0.92           # close even a busy browser above this
+    swap_no_new_browser: float = 0.80        # swap used of swap limit
+    swap_close_one: float = 0.90             # close an idle browser above this
+    swap_emergency: float = 0.95             # close even a busy browser above this
+    unswappable_no_new_browser: float = 0.70 # pinned/kernel RAM of RAM limit
+    memory_pressure_no_new_browser: float = 15.0  # PSI some avg60 (%)
+    memory_pressure_close_one: float = 15.0       # PSI full avg60 (%)
+    memory_pressure_emergency: float = 40.0       # PSI full avg10 (%)
     # Copying the profile and starting Chrome on a new display: seconds on a fast machine,
     # minutes on a slow one with several starting at once.
     browser_open_seconds: float = 180.0
@@ -170,9 +179,19 @@ class Config:
         return config
 
     def check(self) -> None:
-        if not 0 < self.memory_no_new_browser <= self.memory_close_one <= 1:
-            raise ConfigError("the memory limits must satisfy 0 < no-new-browser <= close-one <= 1")
-        for name in ("stuck_steps", "step_cap", "task_browsers", "sign_in_tries"):
+        if not 0 < self.memory_no_new_browser <= self.memory_close_one <= self.memory_emergency <= 1:
+            raise ConfigError("the memory limits must satisfy 0 < no-new-browser <= close-one <= emergency <= 1")
+        if not 0 < self.swap_no_new_browser <= self.swap_close_one <= self.swap_emergency <= 1:
+            raise ConfigError("the swap limits must satisfy 0 < no-new-browser <= close-one <= emergency <= 1")
+        if not 0 < self.unswappable_no_new_browser <= 1:
+            raise ConfigError("unswappable_no_new_browser must satisfy 0 < value <= 1")
+        if not 0 < self.memory_pressure_no_new_browser <= 100:
+            raise ConfigError("memory_pressure_no_new_browser must satisfy 0 < value <= 100")
+        if not 0 < self.memory_pressure_close_one <= self.memory_pressure_emergency <= 100:
+            raise ConfigError("the pressure limits must satisfy 0 < close-one <= emergency <= 100")
+        if self.browser_busy_grace_seconds < 0:
+            raise ConfigError("browser_busy_grace_seconds cannot be below 0")
+        for name in ("stuck_steps", "step_cap", "sign_in_tries"):
             if getattr(self, name) < 1:
                 raise ConfigError(f"{name} must be at least 1")
         if self.longest_wait_seconds > 90:
@@ -230,7 +249,6 @@ _VARIABLES = {
     "escalation_model": ("STEALTHBOX_ESCALATION_MODEL", str),
     "stuck_steps": ("STEALTHBOX_STUCK_STEPS", int),
     "message_cost_limit_usd": ("STEALTHBOX_MESSAGE_COST_LIMIT", _positive_float),
-    "task_browsers": ("STEALTHBOX_TASK_BROWSERS", int),
     "browser_idle_seconds": ("STEALTHBOX_BROWSER_IDLE_SECONDS", _positive_float),
     "cookie_save_seconds": ("STEALTHBOX_COOKIE_SAVE_SECONDS", _positive_float),
     "allow_local_sites": ("STEALTHBOX_ALLOW_LOCAL_SITES", _switch),
@@ -248,8 +266,10 @@ class BoxConfig:
     display_size: str = "1920x1080"
     fingerprint_seed: str | None = None      # None: made once and kept in the profile
     proxy: str | None = None                 # the residential egress; None: direct only
-    task_browsers: int = 3
     rest_seconds: float = 300.0              # an unused browser's front tabs freeze; 0: never
+    rest_under_pressure_seconds: float = 30.0  # freeze unused browsers sooner when RAM is tight
+    rest_ram_pressure: float = 0.80          # active RAM fraction that triggers faster resting
+    rest_psi_pressure: float = 10.0          # PSI some avg10 (%) that triggers faster resting
     geoip_timeout_seconds: float = 20.0
     geoip_request_seconds: float = 10.0      # one request to a GeoIP or IP-echo service
     geoip_download_seconds: float = 300.0    # the GeoIP database (~70 MB)
@@ -309,10 +329,14 @@ class BoxConfig:
             raise ConfigError(f"STEALTHBOX_PERSONA must be windows, macos or linux, not {self.persona!r}")
         if self.tcp_fingerprint not in (None, "windows"):
             raise ConfigError(f"STEALTHBOX_TCP_FINGERPRINT can only be windows, not {self.tcp_fingerprint!r}")
-        if self.task_browsers < 1:
-            raise ConfigError("task_browsers must be at least 1")
         if self.rest_seconds < 0:
             raise ConfigError("rest_seconds cannot be below 0")
+        if self.rest_under_pressure_seconds < 0:
+            raise ConfigError("rest_under_pressure_seconds cannot be below 0")
+        if not 0 < self.rest_ram_pressure <= 1:
+            raise ConfigError("rest_ram_pressure must satisfy 0 < value <= 1")
+        if not 0 < self.rest_psi_pressure <= 100:
+            raise ConfigError("rest_psi_pressure must satisfy 0 < value <= 100")
 
     @property
     def display(self) -> tuple[int, int]:
@@ -378,7 +402,6 @@ _BOX_VARIABLES = {
     "display_size": ("STEALTHBOX_DISPLAY_SIZE", _display_size),
     "fingerprint_seed": ("STEALTHBOX_FINGERPRINT_SEED", _seed),
     "proxy": ("STEALTHBOX_PROXY", _proxy),
-    "task_browsers": ("STEALTHBOX_TASK_BROWSERS", int),
     "rest_seconds": ("STEALTHBOX_REST_SECONDS", _not_negative_float),
     "geoip_timeout_seconds": ("STEALTHBOX_GEOIP_TIMEOUT_SECONDS", _positive_float),
     "udp_answer": ("STEALTHBOX_UDP_ANSWER", _switch),

@@ -19,9 +19,10 @@ from stealthbox.agent.types import Model
 from stealthbox.api.app import create_app
 from stealthbox.config import Config
 from stealthbox.data import Data
+from stealthbox.memory import cgroup_memory
 from stealthbox.pool.box import Box
 from stealthbox.pool.browser import BoxBrowser, Services, SurfaceFactory
-from stealthbox.pool.pool import TaskPool, cgroup_memory
+from stealthbox.pool.pool import TaskPool
 from stealthbox.pool.surface import screen_surfaces
 from stealthbox.share import Share
 from stealthbox.smoke import Smoke
