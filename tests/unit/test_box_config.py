@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from stealthbox.config import BoxConfig, ConfigError
+from stealthbox.config import BoxConfig, Config, ConfigError
 
 
 def read(**variables):
@@ -65,3 +65,22 @@ def test_the_settings_depend_on_no_part_of_stealthbox():
     tie the client and the API to the box's code."""
     source = (Path(__file__).resolve().parents[2] / "src" / "stealthbox" / "config.py").read_text()
     assert "from stealthbox" not in source and "import stealthbox" not in source
+
+
+def test_memory_and_resting_config_invariants(tmp_path):
+    with pytest.raises(ConfigError, match="memory limits"):
+        Config(data_dir=tmp_path, memory_close_one=0.95, memory_emergency=0.90).check()
+    with pytest.raises(ConfigError, match="swap limits"):
+        Config(data_dir=tmp_path, swap_no_new_browser=0.92, swap_close_one=0.90).check()
+    with pytest.raises(ConfigError, match="unswappable"):
+        Config(data_dir=tmp_path, unswappable_no_new_browser=1.5).check()
+    with pytest.raises(ConfigError, match="pressure limits"):
+        Config(data_dir=tmp_path, memory_pressure_close_one=50.0, memory_pressure_emergency=40.0).check()
+    with pytest.raises(ConfigError, match="browser_busy_grace_seconds"):
+        Config(data_dir=tmp_path, browser_busy_grace_seconds=-1.0).check()
+    with pytest.raises(ConfigError, match="rest_under_pressure_seconds"):
+        BoxConfig(data_dir=tmp_path, rest_under_pressure_seconds=-1.0).check()
+    with pytest.raises(ConfigError, match="rest_ram_pressure"):
+        BoxConfig(data_dir=tmp_path, rest_ram_pressure=1.2).check()
+    with pytest.raises(ConfigError, match="rest_psi_pressure"):
+        BoxConfig(data_dir=tmp_path, rest_psi_pressure=101.0).check()

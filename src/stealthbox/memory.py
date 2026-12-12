@@ -11,9 +11,13 @@ near its ceiling).
 
 from __future__ import annotations
 
+import errno
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+logger = logging.getLogger("stealthbox.memory")
 
 CGROUP = Path("/sys/fs/cgroup")
 MEMINFO = Path("/proc/meminfo")
@@ -58,26 +62,44 @@ def parse_pressure(text: str) -> tuple[float, float, float, float]:
     )
 
 
-def _host_swap_bytes(meminfo: Path = MEMINFO) -> int:
-    """Host SwapTotal in bytes when cgroup swap is unlimited (`max`), or 0 if unreadable."""
+def _host_swap_bytes(meminfo: Path = MEMINFO) -> int | None:
+    """Host SwapTotal in bytes, or None if `meminfo` is absent or lacks SwapTotal."""
     if not meminfo.exists():
-        return 0
+        return None
     for line in meminfo.read_text().splitlines():
         if line.startswith("SwapTotal:"):
             parts = line.split()
             if len(parts) >= 2:
                 return int(parts[1]) * 1024
-    return 0
+    return None
 
 
 def _swap_limit(cgroup: Path, meminfo: Path = MEMINFO) -> int:
+    """Effective swap limit in bytes: cgroup `memory.swap.max` capped by host SwapTotal."""
     swap_max_file = cgroup / "memory.swap.max"
     if not swap_max_file.exists():
         return 0
     raw = swap_max_file.read_text().strip()
+    host_swap = _host_swap_bytes(meminfo)
     if raw == "max":
-        return _host_swap_bytes(meminfo)
-    return int(raw)
+        return host_swap or 0
+    configured = int(raw)
+    return min(configured, host_swap) if host_swap is not None else configured
+
+
+def _pressure_readable(pressure_file: Path) -> bool:
+    """Whether `memory.pressure` can be read: kernels booted with psi=0 expose the file
+    but fail reads with EOPNOTSUPP."""
+    if not pressure_file.exists():
+        return False
+    try:
+        pressure_file.read_text()
+    except OSError as error:
+        if error.errno in (errno.EOPNOTSUPP, errno.ENOTSUP):
+            logger.info("cgroup memory.pressure is not enabled on this kernel (%s); PSI checks are off", error)
+            return False
+        raise
+    return True
 
 
 def cgroup_memory(cgroup: Path = CGROUP, meminfo: Path = MEMINFO) -> Callable[[], MemoryReading] | None:
@@ -87,9 +109,10 @@ def cgroup_memory(cgroup: Path = CGROUP, meminfo: Path = MEMINFO) -> Callable[[]
     Non-droppable RAM is `memory.current` less page cache (`active_file`, `inactive_file`),
     reclaimable slab (`slab_reclaimable`) and `swapcached` (pages already counted in swap).
     Committed memory is non-droppable RAM plus `memory.swap.current`, divided by
-    `memory.max + memory.swap.max`. Unswappable RAM is `unevictable` plus non-reclaimable
-    kernel memory (`kernel - slab_reclaimable`), since Linux's cgroup v2 `kernel` counter
-    already includes `slab`, `pagetables`, `kernel_stack`, `percpu`, `sock` and `vmalloc`.
+    `memory.max + effective_swap_limit`. Unswappable RAM is `unevictable` plus
+    non-reclaimable kernel memory (`kernel - slab_reclaimable`), since Linux's cgroup v2
+    `kernel` counter already includes `slab`, `pagetables`, `kernel_stack`, `percpu`,
+    `sock` and `vmalloc`.
     """
     limit_file = cgroup / "memory.max"
     if not limit_file.exists():
@@ -100,6 +123,8 @@ def cgroup_memory(cgroup: Path = CGROUP, meminfo: Path = MEMINFO) -> Callable[[]
     ram_limit = int(raw_limit)
     swap_limit = _swap_limit(cgroup, meminfo)
     total_limit = ram_limit + swap_limit
+    pressure_file = cgroup / "memory.pressure"
+    has_pressure = _pressure_readable(pressure_file)
 
     def read() -> MemoryReading:
         current = int((cgroup / "memory.current").read_text())
@@ -112,9 +137,8 @@ def cgroup_memory(cgroup: Path = CGROUP, meminfo: Path = MEMINFO) -> Callable[[]
         non_droppable_ram = max(0, current - droppable)
         committed = non_droppable_ram + swapped
         unswappable_ram = stat.get("unevictable", 0) + max(0, stat["kernel"] - stat["slab_reclaimable"])
-        pressure_file = cgroup / "memory.pressure"
         psi_some_10, psi_some_60, psi_full_10, psi_full_60 = (
-            parse_pressure(pressure_file.read_text()) if pressure_file.exists() else (0.0, 0.0, 0.0, 0.0)
+            parse_pressure(pressure_file.read_text()) if has_pressure else (0.0, 0.0, 0.0, 0.0)
         )
         return MemoryReading(
             commit=committed / total_limit,

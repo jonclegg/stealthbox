@@ -481,6 +481,8 @@ class Browsers:
         try:
             targets = await cdp.fetch_json(browser.port, "list")
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as error:
+            if not browser.running or self.browsers.get(key) is not browser:
+                raise BrowserError(f"no session browser {key}; POST /sessions/{key}/open", 404) from error
             raise BrowserError(f"browser {key} did not answer: {error}", 502) from error
         if not any(entry.get("id") == target and entry.get("type") == "page" for entry in targets):
             raise BrowserError(f"browser {key} has no page {target}; its pages are in /sessions/{key}/json/list", 404)

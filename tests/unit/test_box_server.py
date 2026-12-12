@@ -628,15 +628,25 @@ async def test_cdp_proxy_isolates_page_socket_and_falls_back_on_non_page_targets
         assert await socket.receive_json() == {"id": 2, "result": {"result": {"value": None}}}
 
 
-async def test_input_returns_404_when_browser_closes_mid_request(session, monkeypatch):
+async def test_input_returns_404_when_browser_closes_mid_request_and_502_while_running(session, monkeypatch):
     box, chrome = session
     page_answers(chrome, MAXIMIZED, FLAT, 1920)
     browser = box.browsers.browsers["s_one"]
 
-    async def fail_after_close(argv, display):
-        browser.process.terminate()
+    # Failure while browser is still registered and running -> 502.
+    async def fail_live(argv, display):
+        raise RuntimeError("xdotool failed temporarily")
+
+    monkeypatch.setattr(native_input, "run_xdotool", fail_live)
+    live_fail = await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111", "actions": []})
+    assert live_fail.status == 502 and "failed" in (await live_fail.json())["error"]
+
+    # Graceful close pops browser from Browsers.browsers before process exits -> 404.
+    async def fail_after_graceful_pop(argv, display):
+        box.browsers.browsers.pop("s_one", None)
         raise RuntimeError("xdotool failed: display closed")
 
-    monkeypatch.setattr(native_input, "run_xdotool", fail_after_close)
-    answer = await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111", "actions": []})
-    assert answer.status == 404 and "closed during input" in (await answer.json())["error"]
+    monkeypatch.setattr(native_input, "run_xdotool", fail_after_graceful_pop)
+    closed_fail = await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111", "actions": []})
+    assert closed_fail.status == 404 and "closed during input" in (await closed_fail.json())["error"]
+    assert browser.running

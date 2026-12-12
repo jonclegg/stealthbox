@@ -271,7 +271,7 @@ async def handle_input(request: web.Request) -> web.Response:
         await native_input.run_script(steps, browser.display.name, config.input_seconds + config.input_grace_seconds)
         cursor = await native_input.pointer(viewport.origin, viewport.zoom, browser.display.name)
     except (cdp.CdpError, aiohttp.ClientError, OSError, asyncio.TimeoutError, RuntimeError) as failure:
-        if not browser.running:
+        if not browser.running or request.app[BROWSERS].browsers.get(key) is not browser:
             raise BrowserError(f"browser {key} closed during input", 404) from failure
         raise BrowserError(f"input to browser {key} failed: {failure}", 502) from failure
     return web.json_response({"ok": True, "origin": list(viewport.origin), "zoom": viewport.zoom,

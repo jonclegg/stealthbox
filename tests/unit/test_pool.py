@@ -1,11 +1,14 @@
 """The pool's rules, with browsers that only record what they are asked and a box that answers
-from memory: a browser per bot and its id, the cap with no queue, idle close and its
-exceptions, the memory guard, taking over, help runs in the browser a task names, live
-views, the front page each check, and never a lock held across a browser or box call."""
+from memory: a browser per bot and its id, swap-aware admission with no fixed count cap,
+idle close and its exceptions, the memory guard, taking over, help runs in the browser a
+task names, live views, the front page each check, and never a lock held across a browser
+or box call."""
 
 from __future__ import annotations
 
+import errno
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -392,28 +395,77 @@ def test_soft_memory_close_spares_busy_browsers_and_closes_idle_ones_longest_unu
     memory.reading = MemoryReading(commit=0.86, ram=0.95)
     world.pool.tick()
     assert [busy.closing, idle_a.closing, idle_b.closing, watched.closing] == [False, False, True, False]
+    # While idle_b is still closing, soft close does not cascade onto idle_a.
     world.pool.tick()
-    assert [busy.closing, idle_a.closing, idle_b.closing, watched.closing] == [False, True, True, False]
+    assert [busy.closing, idle_a.closing, idle_b.closing, watched.closing] == [False, False, True, False]
+    idle_b.finish_closing()
     world.pool.tick()
-    assert [busy.closing, idle_a.closing, idle_b.closing, watched.closing] == [False, True, True, False], \
+    assert [busy.closing, idle_a.closing, watched.closing] == [False, True, False]
+    idle_a.finish_closing()
+    world.pool.tick()
+    assert [busy.closing, watched.closing] == [False, False], \
         "soft close spares a busy browser used within browser_busy_grace_seconds"
 
 
-def test_emergency_memory_close_closes_a_busy_browser_when_no_idle_browser_is_left(tmp_path):
+def test_soft_close_also_triggers_on_swap_or_psi_full_60(tmp_path):
     memory = Memory(0.1)
     world = World(tmp_path, memory=memory)
-    busy = world.open()
+    idle_a, idle_b = world.open(), world.open()
+    world.unused_for(idle_a, 120)
+    world.unused_for(idle_b, 120)
+    memory.reading = MemoryReading(commit=0.50, ram=0.60, swap=0.91)
+    world.pool.tick()
+    closed = [b for b in (idle_a, idle_b) if b.closing]
+    assert len(closed) == 1
+    closed[0].finish_closing()
+    other = idle_b if closed[0] is idle_a else idle_a
+    memory.reading = MemoryReading(commit=0.50, ram=0.60, psi_full_60=16.0)
+    world.pool.tick()
+    assert other.closing
+
+
+def test_emergency_memory_close_prefers_idle_then_closes_busy_on_commit_swap_or_psi(tmp_path):
+    memory = Memory(0.1)
+    world = World(tmp_path, memory=memory)
+    busy, idle = world.open(), world.open()
     world.unused_for(busy, 2)
+    world.unused_for(idle, 120)
     memory.reading = MemoryReading(commit=0.93, ram=0.98)
     world.pool.tick()
+    assert idle.closing and not busy.closing
+    idle.finish_closing()
+    world.pool.tick()
     assert busy.closing
+    busy.finish_closing()
 
-    # Emergency also fires on sustained full PSI thrashing.
-    memory.reading = MemoryReading(commit=0.50, ram=0.95, psi_full_10=45.0)
+    # Emergency also fires on swap and sustained full PSI thrashing.
+    memory.reading = MemoryReading(commit=0.10, ram=0.10)
     busy_two = world.open()
     world.unused_for(busy_two, 1)
+    memory.reading = MemoryReading(commit=0.50, ram=0.95, swap=0.96)
     world.pool.tick()
     assert busy_two.closing
+    busy_two.finish_closing()
+
+    memory.reading = MemoryReading(commit=0.10, ram=0.10)
+    busy_three = world.open()
+    world.unused_for(busy_three, 1)
+    memory.reading = MemoryReading(commit=0.50, ram=0.95, psi_full_10=45.0)
+    world.pool.tick()
+    assert busy_three.closing
+
+
+def test_concurrent_starting_browsers_reserve_commit_headroom(tmp_path):
+    memory = Memory(commit=0.68)
+    world = World(tmp_path, memory=memory, browser_open_seconds=0.05)
+    world.slow = True
+    started = []
+    # Seed a starting browser (box_browser is None, not closing).
+    in_flight = world.pool._add("b_" + "a" * 22)
+    assert in_flight.box_browser is None
+    with pytest.raises(PoolFull, match="memory is short"):
+        world.pool.open(None)
+    assert started == []
 
 
 def test_the_memory_guard_reads_the_cgroup_and_is_off_without_a_limit(tmp_path):
@@ -445,13 +497,22 @@ GB = 1024 * MB
 
 
 def memory_reading(tmp_path, limit, swap_limit=0, anon=0, shmem=0, active_file=0, inactive_file=0,
-                   kernel=0, slab_reclaimable=0, swapcached=0, swapped=0, unevictable=0, pressure=None):
+                   kernel=0, slab_reclaimable=0, swapcached=0, swapped=0, unevictable=0, pressure=None,
+                   meminfo=None):
     """The guard's reading of a cgroup whose memory.current is the sum of its parts, as the
     kernel counts it: shmem is file memory, off the file lists; reclaimable slab is kernel memory."""
     (tmp_path / "memory.max").write_text(f"{limit}\n")
-    (tmp_path / "memory.swap.max").write_text(f"{swap_limit}\n")
+    swap_max_file = tmp_path / "memory.swap.max"
+    if swap_limit is None:
+        swap_max_file.unlink(missing_ok=True)
+    else:
+        swap_max_file.write_text(f"{swap_limit}\n")
     (tmp_path / "memory.current").write_text(f"{anon + shmem + active_file + inactive_file + kernel}\n")
-    (tmp_path / "memory.swap.current").write_text(f"{swapped}\n")
+    swap_cur_file = tmp_path / "memory.swap.current"
+    if swapped is None:
+        swap_cur_file.unlink(missing_ok=True)
+    else:
+        swap_cur_file.write_text(f"{swapped}\n")
     (tmp_path / "memory.stat").write_text(
         f"anon {anon}\nfile {shmem + active_file + inactive_file}\nkernel {kernel}\nshmem {shmem}\n"
         f"swapcached {swapcached}\ninactive_file {inactive_file}\nactive_file {active_file}\n"
@@ -461,7 +522,54 @@ def memory_reading(tmp_path, limit, swap_limit=0, anon=0, shmem=0, active_file=0
         pressure_file.unlink(missing_ok=True)
     else:
         pressure_file.write_text(pressure)
-    return cgroup_memory(tmp_path)()
+    meminfo_path = tmp_path / "meminfo"
+    if meminfo is None:
+        meminfo_path.unlink(missing_ok=True)
+    else:
+        meminfo_path.write_text(meminfo)
+    return cgroup_memory(tmp_path, meminfo=meminfo_path)()
+
+
+def test_swap_limit_is_capped_by_host_swap_total_and_handles_max_or_missing(tmp_path):
+    # 0-swap host: Docker's 8 GB swap_limit is capped to 0, so 5.5 GB RAM / 6 GB RAM = 91.7%.
+    zero_swap = memory_reading(tmp_path, limit=6 * GB, swap_limit=8 * GB, anon=5500 * MB,
+                               meminfo="MemTotal: 16000000 kB\nSwapTotal: 0 kB\n")
+    assert zero_swap.commit == pytest.approx(5500 / 6144, rel=1e-2)
+    assert zero_swap.swap == 0.0
+
+    # 2 GB host swap caps an 8 GB container swap limit to 2 GB (8 GB total).
+    small_swap = memory_reading(tmp_path, limit=6 * GB, swap_limit=8 * GB, anon=4 * GB, swapped=1 * GB,
+                                meminfo="SwapTotal: 2097152 kB\n")
+    assert small_swap.commit == pytest.approx(5 / 8, rel=1e-2)
+    assert small_swap.swap == pytest.approx(0.5, rel=1e-2)
+
+    # memory.swap.max == "max" uses host SwapTotal.
+    max_swap = memory_reading(tmp_path, limit=6 * GB, swap_limit="max", anon=3 * GB, swapped=2 * GB,
+                              meminfo="SwapTotal: 4194304 kB\n")
+    assert max_swap.commit == pytest.approx(5 / 10, rel=1e-2)
+    assert max_swap.swap == pytest.approx(0.5, rel=1e-2)
+
+    # Missing swap files fall back cleanly to RAM limit.
+    no_swap_files = memory_reading(tmp_path, limit=6 * GB, swap_limit=None, swapped=None, anon=3 * GB)
+    assert no_swap_files.commit == pytest.approx(0.5) and no_swap_files.swap == 0.0
+
+
+def test_memory_pressure_eopnotsupp_disables_psi_cleanly(tmp_path, monkeypatch):
+    memory_reading(tmp_path, limit=6 * GB, swap_limit=8 * GB, anon=2 * GB,
+                   pressure="some avg10=1.0 avg60=2.0 avg300=0.0 total=1\n")
+    pressure_path = tmp_path / "memory.pressure"
+    real_read_text = Path.read_text
+
+    def fail_pressure(self, *args, **kwargs):
+        if self == pressure_path:
+            raise OSError(errno.EOPNOTSUPP, "Operation not supported")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", fail_pressure)
+    reader = cgroup_memory(tmp_path, meminfo=tmp_path / "missing-meminfo")
+    reading = reader()
+    assert reading.commit == pytest.approx(2 / 14, rel=1e-2)
+    assert (reading.psi_some_10, reading.psi_some_60, reading.psi_full_10, reading.psi_full_60) == (0.0, 0.0, 0.0, 0.0)
 
 
 def test_a_laptop_on_dec_2_reads_well_under_the_close_one_mark(tmp_path):
@@ -543,14 +651,18 @@ def test_a_borrowed_browser_does_its_chore_then_closes(world):
     assert world.pool.views() == [], "it is no bot's browser"
 
 
-def test_a_borrowed_browser_waits_for_memory_room(tmp_path):
+def test_a_borrowed_browser_waits_for_memory_room_and_dispatches_one_per_check(tmp_path):
     memory = Memory(commit=0.80)
     world = World(tmp_path, memory=memory)
     world.pool.borrow("s_smoke.1", lambda browser: None, lambda why: None)
-    assert "s_smoke.1" not in world.pool.browsers and world.pool.status()["waiting"] == 1
+    world.pool.borrow("s_smoke.2", lambda browser: None, lambda why: None)
+    assert "s_smoke.1" not in world.pool.browsers and world.pool.status()["waiting"] == 2
     memory.reading = MemoryReading(commit=0.40, ram=0.40)
     world.pool.tick()
-    assert "s_smoke.1" in world.pool.browsers and world.pool.status()["waiting"] == 0
+    assert "s_smoke.1" in world.pool.browsers and "s_smoke.2" not in world.pool.browsers
+    assert world.pool.status()["waiting"] == 1
+    world.pool.tick()
+    assert "s_smoke.2" in world.pool.browsers and world.pool.status()["waiting"] == 0
 
 
 def test_at_the_start_the_bots_browsers_the_box_runs_are_taken_up_and_the_rest_closed(world):

@@ -518,19 +518,45 @@ def test_a_session_key_is_a_bots_browser_id_or_a_smoke_tests_key():
     assert not SESSION_KEY.match("b_short") and not SESSION_KEY.match("main") and not SESSION_KEY.match("b_" + "a" * 23)
 
 
-def test_resting_tightens_under_ram_or_psi_pressure(config):
+async def test_resting_tightens_under_ram_or_psi_pressure(config, monkeypatch):
     found = pool(config)
     assert resting.effective_rest_seconds(found, None) == 300.0
     assert resting.effective_rest_seconds(found, MemoryReading(commit=0.50, ram=0.50)) == 300.0
     assert resting.effective_rest_seconds(found, MemoryReading(commit=0.50, ram=0.85)) == 30.0
     assert resting.effective_rest_seconds(found, MemoryReading(commit=0.50, ram=0.50, psi_some_10=12.0)) == 30.0
 
+    # End-to-end: a browser idle for 45 s does not freeze normally, but freezes under RAM pressure.
+    monkeypatch.setattr(resting, "watched_screens", lambda: set())
+    frozen_calls = []
 
-def test_port_allocation_wraps_around_over_many_opens(config):
+    async def fake_freeze(port):
+        frozen_calls.append(port)
+        return ["T1"]
+
+    monkeypatch.setattr(cdp, "freeze_front_tabs", fake_freeze)
+    item = browser("s_idle", port=5105, display=100, idle=45.0)
+    found.browsers["s_idle"] = item
+    await resting.rest_idle_browsers(found, memory=lambda: MemoryReading(commit=0.40, ram=0.50))
+    assert frozen_calls == [] and item.frozen == []
+    await resting.rest_idle_browsers(found, memory=lambda: MemoryReading(commit=0.40, ram=0.85))
+    assert frozen_calls == [5105] and item.frozen == ["T1"]
+
+
+def test_port_allocation_wraps_around_over_many_opens(config, monkeypatch):
+    class FakeSocket:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def bind(self, address):
+            return None
+
+    monkeypatch.setattr(browsers_module.socket, "socket", lambda *args: FakeSocket())
     egress = Egress(config.data_dir / "egress-table.json", None, lambda proxy: "203.0.113.10")
     launcher = browsers_module.Launcher(config, None, egress, None, None)
-    launcher._next_port = browsers_module.BASE_CDP_PORT + browsers_module.CDP_PORT_COUNT - 1
-    first = launcher.allocate_port()
-    second = launcher.allocate_port()
-    assert first == browsers_module.BASE_CDP_PORT + browsers_module.CDP_PORT_COUNT - 1
-    assert second == browsers_module.BASE_CDP_PORT
+    last_port = browsers_module.BASE_CDP_PORT + browsers_module.CDP_PORT_COUNT - 1
+    launcher._next_port = last_port
+    assert launcher.allocate_port() == last_port
+    assert launcher.allocate_port() == browsers_module.BASE_CDP_PORT

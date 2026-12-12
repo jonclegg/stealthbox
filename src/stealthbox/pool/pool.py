@@ -43,7 +43,7 @@ from typing import Protocol
 
 from stealthbox.agent.loop import first_line
 from stealthbox.config import Config
-from stealthbox.memory import CGROUP, MemoryReading, cgroup_memory
+from stealthbox.memory import MemoryReading
 from stealthbox.pool.box import Box, BoxError, Opened
 from stealthbox.pool.browser import AWAKE, CLOSE, Chore, Open, Owner, Release, RunMessage
 from stealthbox.pool.surface import display_shot, release_clipboard
@@ -58,6 +58,9 @@ ID_LENGTH = 22
 # What a bot told no does: never another bot's browser, which it cannot tell from its own.
 CLOSE_YOURS = "close a browser you opened yourself (stealthbox close <your browser's id>) or wait; there is no queue"
 SHOT_WIDTH = 640
+# Conservative commit fraction reserved per browser currently starting, so concurrent
+# opens cannot all pass admission before their Chrome processes allocate memory.
+STARTING_BROWSER_COMMIT = 0.10
 
 class PoolBrowser(Protocol):
     """A browser as the pool holds it (browser.BoxBrowser)."""
@@ -167,10 +170,9 @@ class TaskPool:
         PoolFull when none may open now; BoxError when the box could not open it."""
         reading = self._memory_reading()
         with self.lock:
-            if reading is not None:
-                reason = _refusal_reason(reading, self.config)
-                if reason is not None:
-                    raise PoolFull(f"{reason}: {CLOSE_YOURS}")
+            reason = self._admission_refusal(reading)
+            if reason is not None:
+                raise PoolFull(f"{reason}: {CLOSE_YOURS}")
             key = new_browser_id()
             browser = self._add(key)
             browser.put(Open(site))
@@ -465,17 +467,41 @@ class TaskPool:
     def _memory_reading(self) -> MemoryReading | None:
         return self.memory() if self.memory is not None else None
 
+    def _admission_refusal(self, reading: MemoryReading | None) -> str | None:
+        """Why a new browser cannot be admitted right now, reserving commit headroom for
+        browsers still starting so concurrent opens cannot stampede past the limit."""
+        if reading is None:
+            return None
+        starting = sum(1 for browser in self.browsers.values()
+                       if browser.box_browser is None and not browser.closing)
+        if starting:
+            adjusted = MemoryReading(
+                commit=reading.commit + starting * STARTING_BROWSER_COMMIT,
+                ram=reading.ram,
+                swap=reading.swap,
+                unswappable=reading.unswappable,
+                psi_some_10=reading.psi_some_10,
+                psi_some_60=reading.psi_some_60,
+                psi_full_10=reading.psi_full_10,
+                psi_full_60=reading.psi_full_60,
+            )
+            return _refusal_reason(adjusted, self.config)
+        return _refusal_reason(reading, self.config)
+
     def _guard_memory(self, reading: MemoryReading, closable: list[PoolBrowser],
                       sessions: dict[str, dict]) -> None:
         """Close at most one browser under memory or swap pressure: idle browsers first
         (skipping ones used within `browser_busy_grace_seconds`), and actively used browsers
-        only at the emergency ceiling."""
+        only at the emergency ceiling. Skips soft eviction while another browser is already
+        closing so swapped-out browsers are not closed in a cascade."""
         remaining = [browser for browser in closable if not browser.closing]
         if not remaining:
             return
         soft = _soft_close_reason(reading, self.config)
         emergency = _emergency_close_reason(reading, self.config)
         if soft is None and emergency is None:
+            return
+        if emergency is None and any(browser.closing for browser in self.browsers.values()):
             return
         idle_enough = [browser for browser in remaining
                        if sessions[browser.key]["idle_seconds"] >= self.config.browser_busy_grace_seconds]
@@ -540,15 +566,16 @@ class TaskPool:
                 and browser.key not in self.held)
 
     def _dispatch(self, reading: MemoryReading | None) -> None:
-        """Give borrowed browsers waiting a place, oldest first, while memory has room."""
-        while self.waiting:
-            if reading is not None and _refusal_reason(reading, self.config) is not None:
-                return
-            key, chore = self.waiting.pop(0)
-            browser = self._add(key)
-            browser.put(Open(None))
-            browser.put(chore)
-            logger.info("Opened a browser for %s (%d open)", key, len(self.browsers))
+        """Give at most one waiting borrowed browser a place per check while memory has room."""
+        if not self.waiting:
+            return
+        if self._admission_refusal(reading) is not None:
+            return
+        key, chore = self.waiting.pop(0)
+        browser = self._add(key)
+        browser.put(Open(None))
+        browser.put(chore)
+        logger.info("Opened a browser for %s (%d open)", key, len(self.browsers))
 
     def _close(self, browser: PoolBrowser, why: str) -> None:
         logger.info("Closing browser %s: %s", browser.key, why)
