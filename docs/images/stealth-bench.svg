@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="402" viewBox="0 0 760 402" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<rect width="760" height="402" rx="8" fill="#ffffff"/>
+<text x="20" y="34" font-size="17" font-weight="600" fill="#1f2328">Stealth Bench V1: tasks finished (80 sites)</text>
+<text x="158" y="75" font-size="14" text-anchor="end" fill="#1f2328" font-weight="700">Stealthbox</text>
+<rect x="170" y="60" width="500" height="22" rx="3" fill="#f6f8fa"/>
+<rect x="170" y="60" width="466.5" height="22" rx="3" fill="#e2552f"/>
+<text x="682" y="76" font-size="14" font-weight="700" fill="#1f2328">93%</text>
+<text x="158" y="109" font-size="14" text-anchor="end" fill="#1f2328" font-weight="400">Browser Use Cloud</text>
+<rect x="170" y="94" width="500" height="22" rx="3" fill="#f6f8fa"/>
+<rect x="170" y="94" width="386.0" height="22" rx="3" fill="#8c9ba5"/>
+<text x="682" y="110" font-size="14" font-weight="500" fill="#1f2328">77%</text>
+<text x="158" y="143" font-size="14" text-anchor="end" fill="#1f2328" font-weight="400">Anchor</text>
+<rect x="170" y="128" width="500" height="22" rx="3" fill="#f6f8fa"/>
+<rect x="170" y="128" width="362.0" height="22" rx="3" fill="#8c9ba5"/>
+<text x="682" y="144" font-size="14" font-weight="500" fill="#1f2328">72%</text>
+<text x="158" y="177" font-size="14" text-anchor="end" fill="#1f2328" font-weight="400">Kernel</text>
+<rect x="170" y="162" width="500" height="22" rx="3" fill="#f6f8fa"/>
+<rect x="170" y="162" width="341.5" height="22" rx="3" fill="#8c9ba5"/>
+<text x="682" y="178" font-size="14" font-weight="500" fill="#1f2328">68%</text>
+<text x="158" y="211" font-size="14" text-anchor="end" fill="#1f2328" font-weight="400">Browserless</text>
+<rect x="170" y="196" width="500" height="22" rx="3" fill="#f6f8fa"/>
+<rect x="170" y="196" width="283.5" height="22" rx="3" fill="#8c9ba5"/>
+<text x="682" y="212" font-size="14" font-weight="500" fill="#1f2328">57%</text>
+<text x="158" y="245" font-size="14" text-anchor="end" fill="#1f2328" font-weight="400">Steel</text>
+<rect x="170" y="230" width="500" height="22" rx="3" fill="#f6f8fa"/>
+<rect x="170" y="230" width="234.0" height="22" rx="3" fill="#8c9ba5"/>
+<text x="682" y="246" font-size="14" font-weight="500" fill="#1f2328">47%</text>
+<text x="158" y="279" font-size="14" text-anchor="end" fill="#1f2328" font-weight="400">Browserbase</text>
+<rect x="170" y="264" width="500" height="22" rx="3" fill="#f6f8fa"/>
+<rect x="170" y="264" width="214.0" height="22" rx="3" fill="#8c9ba5"/>
+<text x="682" y="280" font-size="14" font-weight="500" fill="#1f2328">43%</text>
+<text x="158" y="313" font-size="14" text-anchor="end" fill="#1f2328" font-weight="400">Hyperbrowser</text>
+<rect x="170" y="298" width="500" height="22" rx="3" fill="#f6f8fa"/>
+<rect x="170" y="298" width="198.0" height="22" rx="3" fill="#8c9ba5"/>
+<text x="682" y="314" font-size="14" font-weight="500" fill="#1f2328">40%</text>
+<text x="158" y="347" font-size="14" text-anchor="end" fill="#656d76" font-weight="400">Plain Chrome</text>
+<rect x="170" y="332" width="500" height="22" rx="3" fill="#f6f8fa"/>
+<rect x="170" y="332" width="249.0" height="22" rx="3" fill="#d0d7de"/>
+<text x="682" y="348" font-size="14" font-weight="500" fill="#1f2328">50%</text>
+<text x="20" y="388" font-size="12" fill="#656d76">Stealthbox v2.1.8: home connection, December 11, 2026. Others: Browser Use&#39;s published results, March 2026.</text></svg>
