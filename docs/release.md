@@ -4,11 +4,11 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
-## 2026-12-14: benchmark results in the README
+## 2026-12-14: benchmark results in the README (PR #27)
 
-**For users.** The README now says how often sites let Stealthbox through: 93% of tasks finished (224 of 240) on Browser Use's Stealth Bench V1, 76 of 80 sites passed, measured on v2.1.8 on December 11 from a home connection. A table sets it beside Browser Use's published March 2026 results for eight other browsers, by protection, and names the four sites that blocked it. The line saying nothing was measured is gone. No change to Stealthbox itself.
+**For users.** The README now says how often sites let Stealthbox through: 93% of tasks finished (224 of 240) on Browser Use's Stealth Bench V1, 76 of 80 sites passed, measured on v2.1.8 on December 11 from a home connection. A table sets it beside Browser Use's published March 2026 results for eight other browsers, by protection, and names the four sites that blocked it. The line that called Stealthbox a rewrite and said nothing was measured is gone. No change to Stealthbox itself.
 
-**For operators.** Nothing to do. No cost; the benchmark run it reports cost $14.38 in Browser Use credits and $1.24 through OpenRouter.
+**For operators.** Nothing to do, and this change costs nothing. The benchmark run it reports cost $14.38 in Browser Use credits and $1.24 through OpenRouter.
 
 ## v2.1.10 (2026-12-12)
 

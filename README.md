@@ -8,18 +8,18 @@ Stealthbox is a browser with its own agent, running in a box on your computer. S
 
 ## How often sites let it through
 
-On Browser Use's [Stealth Bench V1](https://github.com/browser-use/benchmark), 80 sites behind Cloudflare, PerimeterX, DataDome, Akamai and others, with the same agent driving every browser three times through the list, Stealthbox finished **93%** of the tasks (224 of 240). The best cloud browser finished 77%. Stealthbox got through on 76 of the 80 sites, and on 72 of them all three times.
+On Browser Use's [Stealth Bench V1](https://github.com/browser-use/benchmark), 80 sites behind Cloudflare, PerimeterX, DataDome, Akamai and others, with the same agent model driving every browser, Stealthbox finished **93%** of the tasks (224 of 240 attempts, three per site). The best cloud browser, Browser Use's own (they publish the benchmark), finished 77%. Stealthbox got through on 76 of the 80 sites, and on 72 of them all three times.
 
 ![Stealth Bench V1, tasks finished: Stealthbox 93%, Browser Use Cloud 77%, Anchor 72%, Kernel 68%, Browserless 57%, Steel 47%, Browserbase 43%, Hyperbrowser 40%, plain Chrome 50%](docs/images/stealth-bench.svg)
 
-Share of tasks finished, by the protection the benchmark lists for each site. The best in each row is in bold.
+Share of tasks finished, by the protection the benchmark lists for each site. The best in each row is in bold. The rows at the bottom have only one to four sites each, so one site moves them a long way.
 
 | Protection (sites) | Stealthbox | Browser Use Cloud | Anchor | Kernel | Browserless | Steel | Browserbase | Hyperbrowser | Plain Chrome |
 |---|---|---|---|---|---|---|---|---|---|
 | Cloudflare (22) | 92% | **93%** | 74% | 80% | 58% | 61% | 67% | 44% | 54% |
 | PerimeterX / HUMAN (18) | **94%** | 81% | 81% | 31% | 28% | 26% | 22% | 30% | 28% |
 | DataDome (13) | **92%** | 69% | 76% | 62% | 69% | 59% | 12% | 36% | 68% |
-| Akamai (6) | **100%** | 80% | 67% | **100%** | 56% | 17% | 12% | 11% | 0% |
+| Akamai (6) | **100%** | 80% | 67% | **100%** | 56% | 17% | 13% | 11% | 0% |
 | reCAPTCHA (6) | **100%** | 80% | 78% | 89% | 83% | 72% | 83% | 83% | 77% |
 | Custom (5) | **100%** | 80% | 80% | **100%** | 87% | 83% | 85% | 73% | 80% |
 | GeeTest (4) | 75% | 50% | 42% | 75% | **83%** | 42% | 50% | 33% | 70% |
@@ -30,7 +30,7 @@ Share of tasks finished, by the protection the benchmark lists for each site. Th
 
 Of Stealthbox's 240 attempts, 224 finished the task, 12 were blocked and on 4 the agent reached the site and did not finish. The 12 blocks are four sites, each blocked all three times: zoro.com, anthropologie.com, leboncoin.fr and smythstoys.com.
 
-How the numbers were made: Stealthbox v2.1.8 ran on December 11, 2026 on a home computer and home connection, with a fresh profile for every attempt and its own agent helping at bot checks (model cost for the 240 attempts: $1.24 through OpenRouter). The other browsers' numbers are [Browser Use's published results](https://github.com/browser-use/benchmark/tree/main/stealth_bench/official_results) from March 2026, not runs of ours: cloud browsers with their own proxies and captcha solvers, and plain Chrome on a datacenter machine. They ran three to five times through the list, nine months earlier and from other networks, so read the comparison as a guide and not as a same-day test.
+How the numbers were made: Stealthbox v2.1.8 ran on December 11, 2026 on a home computer and home connection, with a fresh profile for every attempt. When a bot check stopped the benchmark's agent, Stealthbox's own agent worked the check and handed the page back: that happened in 42 of the 240 attempts and cost $1.24 in all through OpenRouter. The current release has not been measured again. The other browsers' numbers are [Browser Use's published results](https://github.com/browser-use/benchmark/tree/main/stealth_bench/official_results) from March 2026, not runs of ours, added up from their result files over all 80 sites (Browser Use's own charts leave 9 sites out, so their figures differ). Their runner turns on each cloud browser's stealth mode, with its proxy and captcha solver where the vendor has one; plain Chrome is stock Chrome with a window. They ran three to five times through the list, nine months earlier and from other networks, so read the comparison as a guide and not as a same-day test.
 
 ## Install
 
