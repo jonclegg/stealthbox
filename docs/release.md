@@ -8,7 +8,7 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **For users.** The README's results now answer "is it just the home connection?": stock Chrome, run through the same 80 sites from the same computer and connection with the same agent model, finished 27% of the tasks (61 of 223 attempts) where Stealthbox v2.1.8 finished 93%. It is a new column in the by-protection table, beside Browser Use's own plain-Chrome figure (50%, March, another network). No change to Stealthbox itself.
 
-**For operators.** Nothing to do, and this change costs nothing. The Chrome run cost $5.61 in Browser Use credits; a re-run of v2.1.10 was started and stopped unfinished ($2.08), so the README still reports v2.1.8.
+**For operators.** Nothing to do, and this change costs nothing. The Chrome run cost $5.61 in Browser Use credits; a re-run of v2.1.10 was started and stopped unfinished (at most $2.08: the agent credits left when it ran out), so the README still reports v2.1.8.
 
 ## 2026-12-14: benchmark results in the README (PR #27)
 
