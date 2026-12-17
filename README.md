@@ -14,23 +14,25 @@ On Browser Use's [Stealth Bench V1](https://github.com/browser-use/benchmark), 8
 
 Share of tasks finished, by the protection the benchmark lists for each site. The best in each row is in bold. The rows at the bottom have only one to four sites each, so one site moves them a long way.
 
-| Protection (sites) | Stealthbox | Browser Use Cloud | Anchor | Kernel | Browserless | Steel | Browserbase | Hyperbrowser | Plain Chrome |
-|---|---|---|---|---|---|---|---|---|---|
-| Cloudflare (22) | 92% | **93%** | 74% | 80% | 58% | 61% | 67% | 44% | 54% |
-| PerimeterX / HUMAN (18) | **94%** | 81% | 81% | 31% | 28% | 26% | 22% | 30% | 28% |
-| DataDome (13) | **92%** | 69% | 76% | 62% | 69% | 59% | 12% | 36% | 68% |
-| Akamai (6) | **100%** | 80% | 67% | **100%** | 56% | 17% | 13% | 11% | 0% |
-| reCAPTCHA (6) | **100%** | 80% | 78% | 89% | 83% | 72% | 83% | 83% | 77% |
-| Custom (5) | **100%** | 80% | 80% | **100%** | 87% | 83% | 85% | 73% | 80% |
-| GeeTest (4) | 75% | 50% | 42% | 75% | **83%** | 42% | 50% | 33% | 70% |
-| hCaptcha (3) | **100%** | 33% | 67% | 67% | 56% | 22% | 50% | 33% | 33% |
-| Kasada, Shape (2) | 83% | 60% | 33% | 50% | 0% | 17% | 25% | 17% | **90%** |
-| Temu slider (1) | 67% | 0% | 0% | **100%** | **100%** | 0% | 0% | 0% | 0% |
-| **All 80 sites** | **93%** | 77% | 72% | 68% | 57% | 47% | 43% | 40% | 50% |
+| Protection (sites) | Stealthbox | Plain Chrome, same connection | Browser Use Cloud | Anchor | Kernel | Browserless | Steel | Browserbase | Hyperbrowser | Plain Chrome (Browser Use) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Cloudflare (22) | 92% | 23% | **93%** | 74% | 80% | 58% | 61% | 67% | 44% | 54% |
+| PerimeterX / HUMAN (18) | **94%** | 15% | 81% | 81% | 31% | 28% | 26% | 22% | 30% | 28% |
+| DataDome (13) | **92%** | 17% | 69% | 76% | 62% | 69% | 59% | 12% | 36% | 68% |
+| Akamai (6) | **100%** | 11% | 80% | 67% | **100%** | 56% | 17% | 13% | 11% | 0% |
+| reCAPTCHA (6) | **100%** | 65% | 80% | 78% | 89% | 83% | 72% | 83% | 83% | 77% |
+| Custom (5) | **100%** | 77% | 80% | 80% | **100%** | 87% | 83% | 85% | 73% | 80% |
+| GeeTest (4) | 75% | 50% | 50% | 42% | 75% | **83%** | 42% | 50% | 33% | 70% |
+| hCaptcha (3) | **100%** | 0% | 33% | 67% | 67% | 56% | 22% | 50% | 33% | 33% |
+| Kasada, Shape (2) | 83% | 83% | 60% | 33% | 50% | 0% | 17% | 25% | 17% | **90%** |
+| Temu slider (1) | 67% | 0% | 0% | 0% | **100%** | **100%** | 0% | 0% | 0% | 0% |
+| **All 80 sites** | **93%** | 27% | 77% | 72% | 68% | 57% | 47% | 43% | 40% | 50% |
 
 Of Stealthbox's 240 attempts, 224 finished the task, 12 were blocked and on 4 the agent reached the site and did not finish. The 12 blocks are four sites, each blocked all three times: zoro.com, anthropologie.com, leboncoin.fr and smythstoys.com.
 
-How the numbers were made: Stealthbox v2.1.8 ran on December 11, 2026 on a home computer and home connection, with a fresh profile for every attempt. When a bot check stopped the benchmark's agent, Stealthbox's own agent worked the check and handed the page back: that happened in 42 of the 240 attempts and cost $1.24 in all through OpenRouter. The current release has not been measured again. The other browsers' numbers are [Browser Use's published results](https://github.com/browser-use/benchmark/tree/main/stealth_bench/official_results) from March 2026, not runs of ours, added up from their result files over all 80 sites (Browser Use's own charts leave 9 sites out, so their figures differ). Their runner turns on each cloud browser's stealth mode, with its proxy and captcha solver where the vendor has one; plain Chrome is stock Chrome with a window. They ran three to five times through the list, nine months earlier and from other networks, so read the comparison as a guide and not as a same-day test.
+Is it just the home connection? No. On December 17, six days after the Stealthbox run, stock Chrome ran the same list from the same computer and connection, with the same agent model and the same rules: it finished **27%** of the tasks (61 of 223 attempts; 17 attempts did not run because of a bug in our test harness). On those same 223 site-runs Stealthbox finished 93%. That is the "Plain Chrome, same connection" column. Our Chrome result is lower than the 50% in Browser Use's results, which ran in March from a different network.
+
+How the numbers were made: Stealthbox v2.1.8 ran on December 11, 2026 on a home computer and home connection, with a fresh profile for every attempt. When a bot check stopped the benchmark's agent, Stealthbox's own agent worked the check and handed the page back: that happened in 42 of the 240 attempts and cost $1.24 in all through OpenRouter. The current release has not been measured again. The "Plain Chrome, same connection" column is our own run of stock Chrome on December 17 from that computer and connection, over 223 attempts where the Stealthbox column counts all 240 (on Chrome's 223 alone, Stealthbox's per-row shares move by at most two points). The other browsers' numbers are [Browser Use's published results](https://github.com/browser-use/benchmark/tree/main/stealth_bench/official_results) from March 2026, not runs of ours, added up from their result files over all 80 sites (Browser Use's own charts leave 9 sites out, so their figures differ). Their runner turns on each cloud browser's stealth mode, with its proxy and captcha solver where the vendor has one; plain Chrome is stock Chrome with a window. They ran three to five times through the list, nine months earlier and from other networks, so read the comparison as a guide and not as a same-day test.
 
 ## Install
 
