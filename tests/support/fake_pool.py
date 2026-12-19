@@ -73,8 +73,8 @@ class FakePool:
 
     # Bots' browsers: what the API asks
 
-    def open(self, site: str | None) -> dict:
-        self.calls.append(("open", site))
+    def open(self, site: str | None, egress: str | None = None) -> dict:
+        self.calls.append(("open", site) if egress is None else ("open", site, egress))
         if self.full is not None:
             raise PoolFull(self.full)
         return self.view(self.add_browser())

@@ -31,6 +31,13 @@ async def test_the_default_egress_is_the_proxy_when_there_is_one(tmp_path):
     assert egress(tmp_path, proxy=None)[0].default() == "direct"
 
 
+async def test_the_owner_can_keep_the_proxy_for_the_browsers_that_ask_for_it(tmp_path):
+    kept = Egress(tmp_path / "egress-table.json", PROXY, lambda through: "203.0.113.10", "direct")
+    assert kept.default() == "direct" and await kept.requested("proxy", None) == "proxy"
+    with pytest.raises(EgressError, match="no proxy"):
+        Egress(tmp_path / "egress-table.json", None, lambda through: "203.0.113.10", "proxy")
+
+
 async def test_direct_takes_no_proxy_and_proxy_needs_one(tmp_path):
     with_proxy, _ = egress(tmp_path)
     assert with_proxy.proxy_for("direct") is None and with_proxy.proxy_for("proxy") == PROXY

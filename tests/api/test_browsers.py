@@ -45,6 +45,14 @@ async def test_a_body_is_optional_and_a_site_must_be_one(api, bearer, pool):
     assert (await api.post("/v1/browsers", json={"site": "not a site"}, headers=bearer)).status == 400
 
 
+async def test_a_bot_may_name_the_way_out_but_not_with_a_site(api, bearer, pool):
+    assert (await api.post("/v1/browsers", json={"egress": "proxy"}, headers=bearer)).status == 201
+    assert pool.calls == [("open", None, "proxy")]
+    assert (await api.post("/v1/browsers", json={"egress": "tor"}, headers=bearer)).status == 400
+    both = {"egress": "proxy", "site": "example.com"}
+    assert (await api.post("/v1/browsers", json=both, headers=bearer)).status == 400
+
+
 async def test_when_none_may_open_it_is_503_and_says_what_to_run(api, bearer, pool):
     pool.full = "all 3 browsers are in use: close a browser you opened yourself"
     response = await api.post("/v1/browsers", headers=bearer)

@@ -348,7 +348,7 @@ async def run_browsers(app: web.Application):
 def build(config: BoxConfig) -> web.Application:
     geoip = GeoIP(config.cache_dir, config.geoip_timeout_seconds, config.geoip_refresh_seconds,
                   config.geoip_request_seconds, config.geoip_download_seconds)
-    egress = Egress(config.egress_table_path, config.proxy, geoip.exit_ip)
+    egress = Egress(config.egress_table_path, config.proxy, geoip.exit_ip, config.default_egress)
     host = Host.detect(RENDER_NODE, IMAGE_FONTS)
     launcher = Launcher(config, geoip, egress, host, Catalogue.load())
     return make_app(Browsers(config, launcher, egress), egress, Data(config.data_dir).api_token)

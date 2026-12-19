@@ -85,7 +85,7 @@ no queue: a bot that gets 503 closes one of its own or waits.
 ## The CLI
 
 ```
-stealthbox open [--site <site>]                      a browser for you; prints its id and CDP address
+stealthbox open [--site <site> | --egress direct|proxy] a browser for you; prints its id and CDP address
 stealthbox browsers                                  the open browsers
 stealthbox close <id>                                close yours when you are done
 stealthbox chat --browser <id> "<what you need>" [--task <id>] [--message-id <id>] [--wait <s>]

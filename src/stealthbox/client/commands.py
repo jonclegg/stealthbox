@@ -143,7 +143,8 @@ def close_task(context: Context, arguments: argparse.Namespace) -> Result:
 
 
 def open_browser(context: Context, arguments: argparse.Namespace) -> Result:
-    body = {"site": arguments.site} if arguments.site is not None else {}
+    body = ({"egress": arguments.egress} if arguments.egress is not None
+            else {"site": arguments.site} if arguments.site is not None else {})
     browser = context.api.post("/v1/browsers", body, timeout=context.open_request_seconds)
     next_step = guidance.opened_next(browser)
     return Result(EXIT_OK, {"browser": browser, "next": next_step}, render.render_opened(browser, next_step))
@@ -287,7 +288,9 @@ def browser_argument(parser: argparse.ArgumentParser) -> None:
 
 
 def open_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--site")
+    way_out = parser.add_mutually_exclusive_group()
+    way_out.add_argument("--site")
+    way_out.add_argument("--egress", choices=("direct", "proxy"))
 
 
 def chat_arguments(parser: argparse.ArgumentParser) -> None:
@@ -315,8 +318,9 @@ def help_arguments(parser: argparse.ArgumentParser) -> None:
 
 COMMANDS = {command.name: command for command in [
     Command("status", "", "Is Stealthbox ready, what is set up, where the console is.", no_arguments, status),
-    Command("open", "[--site <site>]",
-            "Open a browser of your own (on the way out --site needs) and print its id and CDP address.",
+    Command("open", "[--site <site> | --egress direct|proxy]",
+            "Open a browser of your own (on the way out --site needs, or --egress proxy: the owner's proxy) and "
+            "print its id and CDP address.",
             open_arguments, open_browser),
     Command("browsers", "", "List the open browsers: id, address, whether the owner holds it, the task helping in it.",
             no_arguments, browsers),

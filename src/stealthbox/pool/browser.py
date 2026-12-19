@@ -69,8 +69,8 @@ SurfaceFactory = Callable[[str, str, Page], TabSurface]     # the browser's key,
 
 @dataclass(frozen=True)
 class Open:
-    """Open the box's browser: on the egress `site` needs, or on `egress` when the box runs
-    it from before the API started and it is taken up as it is."""
+    """Open the box's browser: on `egress` when the bot names one (or the box runs it from
+    before the API started and it is taken up as it is), else on the egress `site` needs."""
 
     site: str | None
     egress: str | None = None

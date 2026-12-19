@@ -274,7 +274,8 @@ GET /v1/smoke/{id}   {"id": "<smoke id>", "state": "running" | "done",
 GET /v1/tasks        {"tasks": [ ...each task as above, without entries... ]}
 GET /v1/tasks/{id}/steps   {"steps": [ ...the steps after `after`, each as in steps.jsonl... ]}
 GET /v1/changes      {"changes": 41}
-POST /v1/browsers    201 {"id": "b_...", "opened": 1700000000.0, "url": "", "title": "", "held": false, "helping": null,
+POST /v1/browsers    [{"site"} | {"egress": "direct" | "proxy"}]
+                     201 {"id": "b_...", "opened": 1700000000.0, "url": "", "title": "", "held": false, "helping": null,
                           "egress": "direct", "cdp": "http://127.0.0.1:9222/sessions/b_...",
                           "input": "http://127.0.0.1:9222/input"}
                      (`cdp` and `input` on the port compose publishes, STEALTHBOX_HOST_CDP_PORT)
@@ -543,7 +544,7 @@ object: `{"ok": true, ...}` or `{"ok": false, "error": "...", "next": "..."}`.
 |---|---|
 | `start`, `stop`, `update` | the container (these run on the host) |
 | `status` | is it ready, what is set up, where the console is |
-| `open [--site <site>]` | a browser for the bot: prints its id, its CDP address and the input route |
+| `open [--site <site> \| --egress direct\|proxy]` | a browser for the bot (on the way out named): prints its id, its CDP address and the input route |
 | `browsers` | the open browsers |
 | `close <browser>` | close the bot's browser when it is done |
 | `chat "<message>" [--browser <id>] [--task <id>] [--message-id <id>] [--wait <seconds>]` | start a task in `--browser`'s front page (a new task needs it; under `--task`'s id when it does not exist yet, its first message under `--message-id`), or send a message to one; waits (75 seconds unless told) and prints the task. To make it safe to run twice, give it `--task` and `--message-id`: the same ids and text again send nothing. Without `--message-id`, the task's first message again is the create repeated while that message is at work or waits on its question, and a new message once it has a result or an answer |

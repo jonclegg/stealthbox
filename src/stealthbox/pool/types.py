@@ -16,8 +16,9 @@ class NoSuchBrowser(Exception):
 class Pool(Protocol):
     # Bots' browsers. A browser the pool does not have open raises NoSuchBrowser.
 
-    def open(self, site: str | None) -> dict:
-        """Open a browser for a bot, on the way out `site` needs; its view. Blocks while it
+    def open(self, site: str | None, egress: str | None = None) -> dict:
+        """Open a browser for a bot, on `egress` ("direct" or "proxy"), else on the way out
+        `site` needs; its view. Blocks while it
         opens. Raises PoolFull when none may open now, BoxError when the box failed."""
         ...
 
