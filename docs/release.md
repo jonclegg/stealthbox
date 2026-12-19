@@ -4,7 +4,9 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
-## 2026-12-18: a bot can ask for the proxy by name (PR #29, not yet released)
+## v2.1.11 (2026-12-18)
+
+A bot can ask for the proxy by name (PR #29).
 
 **For users.**
 - `stealthbox open --egress proxy` opens a browser that leaves through the owner's proxy (`STEALTHBOX_PROXY`), and `--egress direct` one on this computer's own connection. Before, a bot could only pass `--site` and let the site table pick. `--egress` and `--site` cannot be given together. The API takes the same as `POST /v1/browsers {"egress": "proxy"}`.
