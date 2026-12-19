@@ -61,7 +61,7 @@ and tests marked `box` in `tests/box/` (inside the built image).
 
 | Rule | Why | Guarded by |
 |---|---|---|
-| A browser opens on the egress of the site `stealthbox open --site` names, else the box's default, and keeps it for its life | The site, its bot-check vendor and the browser's timezone and WebRTC must all see one IP | `test_a_session_browser_keeps_its_egress`, `test_a_site_picks_the_tables_egress` |
+| A browser opens on the egress `stealthbox open --egress` names, else that of the site `--site` names, else the box's default (`STEALTHBOX_DEFAULT_EGRESS`, else the proxy when one is set), and keeps it for its life | The site, its bot-check vendor and the browser's timezone and WebRTC must all see one IP | `test_a_session_browser_keeps_its_egress`, `test_a_site_picks_the_tables_egress`, `test_a_bot_may_name_the_way_out_but_not_with_a_site`, `test_the_owner_can_keep_the_proxy_for_the_browsers_that_ask_for_it` |
 | `close_tab` goes through the box by the browser's key | The watchdog calls it from its own thread while Patchright is stuck | `test_a_tab_is_closed_from_the_browsers_side` |
 
 ## The screen

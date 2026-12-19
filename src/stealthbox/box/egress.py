@@ -35,8 +35,13 @@ class EgressError(Exception):
 
 
 class Egress:
-    def __init__(self, table_path: Path, proxy: str | None, find_exit_ip: Callable[[str | None], str | None]):
+    def __init__(self, table_path: Path, proxy: str | None, find_exit_ip: Callable[[str | None], str | None],
+                 default: str | None = None):
         self.proxy = proxy
+        # The egress of the main browser and of a browser opened for no site: the proxy when
+        # one is set, unless the owner says "direct" (a proxy kept for the sites asked for).
+        self._default = default or (PROXY if proxy else DIRECT)
+        self.proxy_for(self._default)
         # Shared by every box on a host when they mount one file: the direct egress is
         # the host's IP, so what one box learns of it holds for all.
         self.table = egress_table.EgressTable(str(table_path), proxy_available=bool(proxy))
@@ -47,7 +52,7 @@ class Egress:
         self._lock = asyncio.Lock()
 
     def default(self) -> str:
-        return PROXY if self.proxy else DIRECT
+        return self._default
 
     def proxy_for(self, egress: str) -> str | None:
         if egress == DIRECT:

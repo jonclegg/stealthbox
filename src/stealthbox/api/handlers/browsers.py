@@ -16,6 +16,9 @@ from stealthbox.pool.box import BoxError
 from stealthbox.pool.types import NoSuchBrowser, PoolFull
 from stealthbox.tasks.log import BROWSER_ID
 
+# The ways out a bot may name: this computer's own IP, or the proxy STEALTHBOX_PROXY sets.
+EGRESSES = ("direct", "proxy")
+
 
 def browser_id(request: web.Request) -> str:
     key = request.match_info["id"]
@@ -34,11 +37,19 @@ async def open_browser(request: web.Request) -> web.Response:
     context = context_of(request)
     body = await read_object(request) if request.can_read_body else {}
     site = checked_site(body["site"]) if body.get("site") is not None else None
+    egress = body.get("egress")
+    if egress is not None and egress not in EGRESSES:
+        raise ApiError(400, f"egress must be one of {', '.join(EGRESSES)}", None)
+    if egress is not None and site is not None:
+        raise ApiError(400, "pass egress or site, not both", None)
     try:
-        view = await asyncio.get_running_loop().run_in_executor(context.opens, context.pool.open, site)
+        view = await asyncio.get_running_loop().run_in_executor(context.opens, context.pool.open, site, egress)
     except PoolFull as error:
         raise ApiError(503, str(error), "stealthbox close <your browser's id>") from None
     except BoxError as error:
+        if error.status == 400:
+            # The box refused what was asked (the proxy, when none is set): the caller's to change.
+            raise ApiError(400, str(error), None) from None
         raise ApiError(502, str(error), "stealthbox status") from None
     return reply(with_addresses(context, view), 201)
 

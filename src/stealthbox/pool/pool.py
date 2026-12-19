@@ -165,8 +165,8 @@ class TaskPool:
 
     # Bots' browsers: called off the API's event loop
 
-    def open(self, site: str | None) -> dict:
-        """A new browser for a bot, on the egress `site` needs; its view. Blocks while it opens.
+    def open(self, site: str | None, egress: str | None = None) -> dict:
+        """A new browser for a bot, on `egress`, else on the egress `site` needs; its view. Blocks while it opens.
         PoolFull when none may open now; BoxError when the box could not open it."""
         reading = self._memory_reading()
         with self.lock:
@@ -175,7 +175,7 @@ class TaskPool:
                 raise PoolFull(f"{reason}: {CLOSE_YOURS}")
             key = new_browser_id()
             browser = self._add(key)
-            browser.put(Open(site))
+            browser.put(Open(site, egress))
         browser.settled.wait(self.config.browser_open_seconds)
         if browser.box_browser is None:
             with self.lock:
@@ -442,7 +442,7 @@ class TaskPool:
             if BROWSER_ID.match(key):
                 logger.info("Taking up browser %s, which the box still runs", key)
                 with self.lock:
-                    self._add(key).put(Open(None, session["egress"]))
+                    self._add(key).put(Open(None, session["egress"], adopted=True))
                     if session["held"]:
                         self.held.add(key)       # the owner still has it in the console
                 continue

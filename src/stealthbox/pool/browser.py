@@ -69,11 +69,13 @@ SurfaceFactory = Callable[[str, str, Page], TabSurface]     # the browser's key,
 
 @dataclass(frozen=True)
 class Open:
-    """Open the box's browser: on the egress `site` needs, or on `egress` when the box runs
-    it from before the API started and it is taken up as it is."""
+    """Open the box's browser: on `egress` when the bot names one, else on the egress `site`
+    needs. `adopted`: the box runs it from before the API started, and it is taken up as it
+    is, cookies and all."""
 
     site: str | None
     egress: str | None = None
+    adopted: bool = False
 
 
 @dataclass(frozen=True)
@@ -350,7 +352,7 @@ class BoxBrowser:
         box = self.services.box
         try:
             opened = box.open(self.key, item.site, item.egress)
-            if item.egress is None:
+            if not item.adopted:
                 box.set_cookies(self.key, box.cookies(None))
             self.cookies = {cookie_key(cookie): cookie for cookie in box.cookies(self.key)}
         except BoxError as error:

@@ -265,7 +265,8 @@ class BoxConfig:
     persona: str = "windows"
     display_size: str = "1920x1080"
     fingerprint_seed: str | None = None      # None: made once and kept in the profile
-    proxy: str | None = None                 # the residential egress; None: direct only
+    proxy: str | None = None                 # the second egress; None: direct only
+    default_egress: str | None = None        # "direct" or "proxy"; None: the proxy when one is set
     rest_seconds: float = 300.0              # an unused browser's front tabs freeze; 0: never
     rest_under_pressure_seconds: float = 30.0  # freeze unused browsers sooner when RAM is tight
     rest_ram_pressure: float = 0.80          # active RAM fraction that triggers faster resting
@@ -381,6 +382,12 @@ def proxy_needs_relay(proxy_url: str) -> bool:
                      "use an http:// proxy for a login, or one that allows this IP without a login")
 
 
+def _egress(raw: str) -> str:
+    if raw not in ("direct", "proxy"):
+        raise ValueError("must be direct or proxy")
+    return raw
+
+
 def _proxy(raw: str) -> str:
     """A proxy URL, http:// when it names no scheme. A SOCKS proxy cannot take a login:
     Chrome sends none and the relay that adds one speaks HTTP."""
@@ -402,6 +409,7 @@ _BOX_VARIABLES = {
     "display_size": ("STEALTHBOX_DISPLAY_SIZE", _display_size),
     "fingerprint_seed": ("STEALTHBOX_FINGERPRINT_SEED", _seed),
     "proxy": ("STEALTHBOX_PROXY", _proxy),
+    "default_egress": ("STEALTHBOX_DEFAULT_EGRESS", _egress),
     "rest_seconds": ("STEALTHBOX_REST_SECONDS", _not_negative_float),
     "geoip_timeout_seconds": ("STEALTHBOX_GEOIP_TIMEOUT_SECONDS", _positive_float),
     "udp_answer": ("STEALTHBOX_UDP_ANSWER", _switch),

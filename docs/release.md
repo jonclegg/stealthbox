@@ -4,6 +4,16 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
+## v2.1.11 (2026-12-18)
+
+A bot can ask for the proxy by name (PR #29).
+
+**For users.**
+- `stealthbox open --egress proxy` opens a browser that leaves through the owner's proxy (`STEALTHBOX_PROXY`), and `--egress direct` one on this computer's own connection. Before, a bot could only pass `--site` and let the site table pick. `--egress` and `--site` cannot be given together. The API takes the same as `POST /v1/browsers {"egress": "proxy"}`.
+- New setting `STEALTHBOX_DEFAULT_EGRESS` (`direct` or `proxy`): the way out of the main browser and of a browser opened for no site. Empty keeps today's behaviour (the proxy when one is set). `direct` keeps a proxy, for example one in another country, for the browsers that ask for it.
+
+**For operators.** Nothing to do unless you want a proxy kept for named browsers: set `STEALTHBOX_PROXY` and `STEALTHBOX_DEFAULT_EGRESS=direct` in `box/.env`, then `stealthbox stop` and `stealthbox start`. A browser on the proxy takes its timezone and language from the proxy's country. The change itself costs nothing to run. A small cloud server as a proxy (for example an AWS t4g.nano running squid) costs about $7 a month with a fixed public IP, plus traffic.
+
 ## 2026-12-17: plain Chrome from the same connection in the README (PR #28)
 
 **For users.** The README's results now answer "is it just the home connection?": stock Chrome, run through the same 80 sites from the same computer and connection with the same agent model, finished 27% of the tasks (61 of 223 attempts) where Stealthbox v2.1.8 finished 93%. It is a new column in the by-protection table, beside Browser Use's own plain-Chrome figure (50%, March, another network). No change to Stealthbox itself.

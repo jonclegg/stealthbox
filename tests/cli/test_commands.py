@@ -125,6 +125,12 @@ def test_open_gives_the_browsers_id_and_how_to_drive_it(run, api):
     assert api.posted("/v1/browsers")[-1] == {}
 
 
+def test_open_on_the_proxy_names_it_and_not_a_site(run, api):
+    assert run("open", "--egress", "proxy", "--json").code == 0
+    assert api.posted("/v1/browsers") == [{"egress": "proxy"}]
+    assert run("open", "--egress", "proxy", "--site", "example.com").code == 2
+
+
 def test_open_when_all_are_in_use_fails_and_says_to_close_one_of_your_own(run, api):
     api.pool.full = "all 3 browsers are in use"
     result = run("open", "--json")

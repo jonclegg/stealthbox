@@ -674,7 +674,7 @@ def test_at_the_start_the_bots_browsers_the_box_runs_are_taken_up_and_the_rest_c
                          "s_task-one": {"egress": "direct", "opened": 1_699_000_000.0, "idle_seconds": 3,
                                         "held": False}}
     world.pool.take_up()
-    assert set(world.pool.browsers) == {bots, held} and world.pool.browsers[bots].items == [Open(None, "proxy")]
+    assert set(world.pool.browsers) == {bots, held} and world.pool.browsers[bots].items == [Open(None, "proxy", adopted=True)]
     assert world.box.closed == ["s_smoke.0a1b", "s_task-one"]
     # The owner's hold outlives the API's restart: still held, still spared.
     assert world.pool.view(held)["held"] and not world.pool.view(bots)["held"]
