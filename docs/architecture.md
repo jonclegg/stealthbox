@@ -445,7 +445,7 @@ it; handing it back resumes it.
 
 ```python
 class Pool(Protocol):
-    def open(self, site: str | None) -> dict: ...                 # a bot's browser; PoolFull, BoxError
+    def open(self, site: str | None, egress: str | None = None) -> dict: ...  # a bot's browser; PoolFull, BoxError
     def view(self, key: str) -> dict: ...                          # NoSuchBrowser unless open
     def views(self) -> list[dict]: ...
     def close_browser(self, key: str) -> None: ...                 # cookies copied back first

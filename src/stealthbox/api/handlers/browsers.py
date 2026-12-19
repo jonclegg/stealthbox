@@ -47,6 +47,9 @@ async def open_browser(request: web.Request) -> web.Response:
     except PoolFull as error:
         raise ApiError(503, str(error), "stealthbox close <your browser's id>") from None
     except BoxError as error:
+        if error.status == 400:
+            # The box refused what was asked (the proxy, when none is set): the caller's to change.
+            raise ApiError(400, str(error), None) from None
         raise ApiError(502, str(error), "stealthbox status") from None
     return reply(with_addresses(context, view), 201)
 

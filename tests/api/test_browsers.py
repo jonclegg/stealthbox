@@ -53,6 +53,14 @@ async def test_a_bot_may_name_the_way_out_but_not_with_a_site(api, bearer, pool)
     assert (await api.post("/v1/browsers", json=both, headers=bearer)).status == 400
 
 
+async def test_a_way_out_the_box_refuses_is_the_callers_400_not_a_box_fault(api, bearer, pool, monkeypatch):
+    def refused(site, egress=None):
+        raise BoxError("egress=proxy, but no proxy is configured", status=400)
+    monkeypatch.setattr(pool, "open", refused)
+    response = await api.post("/v1/browsers", json={"egress": "proxy"}, headers=bearer)
+    assert response.status == 400 and "no proxy is configured" in (await response.json())["error"]
+
+
 async def test_when_none_may_open_it_is_503_and_says_what_to_run(api, bearer, pool):
     pool.full = "all 3 browsers are in use: close a browser you opened yourself"
     response = await api.post("/v1/browsers", headers=bearer)

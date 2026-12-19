@@ -442,7 +442,7 @@ class TaskPool:
             if BROWSER_ID.match(key):
                 logger.info("Taking up browser %s, which the box still runs", key)
                 with self.lock:
-                    self._add(key).put(Open(None, session["egress"]))
+                    self._add(key).put(Open(None, session["egress"], adopted=True))
                     if session["held"]:
                         self.held.add(key)       # the owner still has it in the console
                 continue

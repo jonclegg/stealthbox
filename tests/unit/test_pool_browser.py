@@ -9,6 +9,7 @@ import sys
 import textwrap
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -586,3 +587,31 @@ def test_cookies_are_copied_back_every_cookie_save_seconds_and_only_what_changed
     clock[0] = 1200.0
     made._idle_round()
     assert len(box.copied) == 1, "nothing changed since"
+
+
+class OpeningBox(Box):
+    def __init__(self):
+        super().__init__()
+        self.set: list[str] = []
+
+    def open(self, key, site, egress):
+        return "opened"
+
+    def cookies(self, key):
+        return [{"name": "session", "domain": ".shop.example", "path": "/", "value": key or "main"}]
+
+    def set_cookies(self, key, cookies):
+        self.set.append(key)
+
+    def awake(self, key, awake):
+        pass
+
+
+@pytest.mark.parametrize("item, copied", [(Open(None), [BOTS]), (Open(None, "proxy"), [BOTS]),
+                                          (Open(None, "proxy", adopted=True), [])])
+def test_a_new_browser_gets_the_main_ones_live_cookies_on_any_egress_and_one_taken_up_keeps_its_own(
+        browser, item, copied):
+    box = OpeningBox()
+    browser.services = replace(browser.services, box=box)
+    browser._open(item)
+    assert browser.failure is None and box.set == copied
