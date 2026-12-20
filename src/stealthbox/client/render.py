@@ -153,6 +153,15 @@ def render_opened(browser: dict, next_step: str) -> str:
                       f"Egress: {browser['egress']}", "", f"Next: {next_step}"])
 
 
+def render_proxy_list(proxies: list[dict], next_step: str) -> str:
+    if not proxies:
+        return f"No proxies.\nNext: {next_step}"
+    lines = [f"{'EGRESS':<24}  {'PLACE':<20}  COUNTRY"]
+    for proxy in proxies:
+        lines.append(f"{proxy['egress']:<24}  {proxy['place'] or '-':<20}  {proxy['country'] or '-'}".rstrip())
+    return "\n".join([*lines, f"Next: {next_step}"])
+
+
 def render_browser_list(browsers: list[dict]) -> str:
     if not browsers:
         return "No browsers are open.\nNext: open one with `stealthbox open`."

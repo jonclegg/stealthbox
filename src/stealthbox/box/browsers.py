@@ -23,11 +23,13 @@ import logging
 import os
 import random
 import re
+import secrets
 import shutil
 import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -35,13 +37,14 @@ import aiohttp
 
 from stealthbox.box import cdp, chrome, displays, input as native_input, processes
 from stealthbox.box.displays import Display
-from stealthbox.box.egress import Egress
+from stealthbox.box.egress import PROXY, Egress
 from stealthbox.box.geoip import GeoError, GeoIP
 from stealthbox.box.persona import GPU, Catalogue, Host, PersonaError, Request, assemble, rendering_for
 from stealthbox.box.processes import AdoptedProcess, Process
 from stealthbox.box.proxy_relay import ProxyRelay
 from stealthbox.box.udp_answer import UdpAnswer
 from stealthbox.config import BoxConfig, proxy_needs_relay
+from stealthbox.memory import MemoryReading
 
 logger = logging.getLogger("stealthbox.box")
 
@@ -54,6 +57,27 @@ SEED_FILE = ".stealthbox-seed"
 BASE_CDP_PORT = 5100
 CDP_PORT_COUNT = 1000
 RECORD = "browsers.json"
+# The spare profile copy, in the browsers folder beside the session browsers' copies.
+SPARE = ".spare"
+SPARE_MAKING = ".spare-making"
+# Browsers started ahead of time, handed to the next open on their egress: Chrome took 3 to
+# 7 s to start on the Dell. One on the default egress, and one on the last other egress an
+# open asked for (the owner switching to their Sweden proxy and back). Its key never matches SESSION_KEY, so no route reaches it, and
+# it is left out of the status the API reads (the API closes box browsers no bot holds).
+READY_PREFIX = "w_"
+READY_RETRY_SECONDS = 60.0
+# The spare copy and the ready browsers give way to the browsers in use: while memory is
+# tight they are not made (ready browsers close), and only after this long without pressure
+# again. On the Dell, with four browsers open, two ready ones and a copy filling the page
+# cache in the container's 6 GB, the API refused a fifth browser (25% memory pressure).
+CALM_SECONDS = 60.0
+# Below the pressure line by this much RAM before they come back: their own memory pushed
+# it over again, and they would close and start again every minute.
+CALM_RAM_MARGIN = 0.15
+# A spare copy or ready browser older than this is made again: a new browser gets the main
+# browser's live cookies, but not its site data (local storage, IndexedDB) nor the cookies
+# it has dropped since, and a ready browser keeps the exit IP and timezone it started on.
+MADE_AHEAD_SECONDS = 1800.0
 # Left out of a session browser's profile copy: caches the browser rebuilds, the open tabs
 # (a session browser starts with a blank tab, not the main browser's), and the lock files
 # that would tell Chrome the profile is in use.
@@ -238,9 +262,9 @@ class Launcher:
             self.udp_answer.close()
 
     def proxy_server(self, proxy: str) -> str:
-        """--proxy-server for a proxy: the local relay when it needs a login, which Chrome
-        cannot send itself; else the proxy itself."""
-        return self.relay.url if self.relay is not None else proxy
+        """--proxy-server for a proxy: the local relay when it is the box's own and needs a
+        login, which Chrome cannot send itself; else the proxy itself."""
+        return self.relay.url if self.relay is not None and proxy == self.config.proxy else proxy
 
     def on_gpu(self) -> bool:
         return rendering_for(self.config.persona, self.host) == GPU
@@ -258,13 +282,16 @@ class Launcher:
         raise BrowserError("no free port for Chrome's CDP", 503)
 
     async def launch(self, key: str, seed: str, profile: Path, display: Display, egress: str) -> Browser:
-        proxy = self.egress.proxy_for(egress)
+        started = time.monotonic()
+        proxy = await self.egress.proxy_url(egress)
         try:
             place = await asyncio.to_thread(self.geoip.place, proxy)
         except GeoError as error:
             raise BrowserError(f"GeoIP resolution failed: {error}", 502) from error
         group = None
-        if proxy is not None and self.udp_answer is not None:
+        # The WebRTC answer is set up for the box's own proxy: a named proxy's browser keeps
+        # its UDP to the proxy, and gathers no WebRTC candidates.
+        if egress == PROXY and self.udp_answer is not None:
             try:
                 group = self.udp_answer.answer_with(place.exit_ip)
             except RuntimeError as error:
@@ -284,8 +311,9 @@ class Launcher:
         plan = {"core": chrome.CORE, "arguments": arguments, "config": persona.config,
                 "environment": chrome.environment(os.environ, launch, persona), "profile": str(profile),
                 "group": group}
-        logger.info("Launching %s: persona %s (%s), seed %s, port %d, %s via %s, %s, %s", key, persona.name,
-                    persona.rendering, seed, launch.port, egress, place.exit_ip, place.timezone, place.locale)
+        logger.info("Launching %s: persona %s (%s), seed %s, port %d, %s via %s, %s, %s (%.1f s to find)", key,
+                    persona.name, persona.rendering, seed, launch.port, egress, place.exit_ip, place.timezone,
+                    place.locale, time.monotonic() - started)
         process = processes.start([sys.executable, "-m", "stealthbox.box.launcher"], stdin=subprocess.PIPE)
         try:
             await asyncio.to_thread(hand_plan, process, plan)
@@ -330,8 +358,11 @@ class Launcher:
 
 
 class Browsers:
-    def __init__(self, config: BoxConfig, launcher: Launcher, egress: Egress):
+    def __init__(self, config: BoxConfig, launcher: Launcher, egress: Egress,
+                 memory: Callable[[], MemoryReading] | None = None):
         self.config = config
+        self.memory = memory
+        self._tight_until = 0.0
         self.launcher = launcher
         self.egress = egress
         self.browsers: dict[str, Browser] = {}
@@ -339,6 +370,18 @@ class Browsers:
         # Display numbers of session browsers, taken from the moment one is chosen: two
         # browsers opening at once both chose :100 while neither had started yet.
         self._displays: set[int] = set()
+        # A copy of the main profile made ahead of time, so an open need not wait for one:
+        # copying a 900 MB profile took 10 s of a 25 s open on the Dell. An opened browser
+        # gets the main browser's live cookies (pool/browser.py); the rest of the copy is at
+        # most MADE_AHEAD_SECONDS old.
+        self._spare_ready = False
+        self._spare_made = 0.0
+        self._spare_making: asyncio.Task | None = None
+        # The last egress other than the default an open asked for: a ready browser waits on it too.
+        self._other_egress: str | None = None
+        self._ready_making: asyncio.Task | None = None
+        self._ready_making_egress: str | None = None
+        self._ready_retry_after = 0.0
 
     def _lock(self, key: str) -> asyncio.Lock:
         return self._locks.setdefault(key, asyncio.Lock())
@@ -376,7 +419,8 @@ class Browsers:
         browser = self.running(MAIN)
         answering = browser is not None and await cdp_answers(browser.port, 5.0)
         return {"ready": answering, "browser": "answering" if answering else "running" if browser else "starting",
-                "session_browsers": sum(1 for item in self.browsers.values() if item.is_session and item.running)}
+                "session_browsers": sum(1 for key, item in self.browsers.items()
+                                        if item.is_session and item.running and not self.is_ready_browser(key))}
 
     # Session browsers
 
@@ -396,12 +440,21 @@ class Browsers:
                 return browser
             if browser is not None:
                 await self._discard(key)
+            if egress != self.egress.default():
+                self._other_egress = egress
+            ready = await self._take_ready(key, egress)
+            if ready is not None:
+                return ready
             return await self._start_session(key, main, egress)
 
     async def _start_session(self, key: str, main: Browser, egress: str) -> Browser:
         """A new session browser: a copy of the main profile, a display of its own, the launch."""
         profile = self.config.browsers_dir / key
-        await asyncio.to_thread(copy_profile, main.profile, profile)
+        started = time.monotonic()
+        took_spare = await self._take_spare(profile)
+        if not took_spare:
+            await asyncio.to_thread(copy_profile, main.profile, profile)
+        copied = time.monotonic()
         number = displays.lowest_free(self._displays)
         self._displays.add(number)
         try:
@@ -412,6 +465,7 @@ class Browsers:
             self._displays.discard(number)
             await asyncio.to_thread(remove_tree, profile)
             raise
+        displayed = time.monotonic()
         try:
             # Launched as the main browser was, so both present the same machine.
             browser = await self.launcher.launch(key, main.seed, profile, display, egress)
@@ -422,7 +476,148 @@ class Browsers:
             raise
         self.browsers[key] = browser
         self.save()
+        logger.info("Opened %s in %.1f s: profile %.1f s (%s), display %.1f s, launch %.1f s", key,
+                    time.monotonic() - started, copied - started, "the spare" if took_spare else "copied",
+                    displayed - copied, time.monotonic() - displayed)
         return browser
+
+    async def _take_spare(self, profile: Path) -> bool:
+        """Move the spare profile copy to `profile`, when one is ready or being made: a
+        copy of its own beside the spare being made took 18 s on the Dell, the two copies
+        slowing each other, where the spare was at most a copy away."""
+        if self._spare_making is not None and not self._spare_making.done():
+            # Its failure is its own (logged): the open copies the profile itself.
+            await asyncio.wait([self._spare_making])
+        if not self._spare_ready:
+            return False
+        await asyncio.to_thread(remove_tree, profile)
+        # Checked again, and taken with no await between: another open may have taken it,
+        # and keep_a_spare makes the next one as soon as the flag is down.
+        if not self._spare_ready:
+            return False
+        self._spare_ready = False
+        # A rename within one folder: no wait worth a thread.
+        os.rename(self.config.browsers_dir / SPARE, profile)
+        return True
+
+    def memory_is_calm(self) -> bool | None:
+        """True: no memory pressure now (as resting reads it: RAM or PSI) nor for CALM_SECONDS,
+        and RAM CALM_RAM_MARGIN below it, so more may be made. False: tight, what was made
+        ahead gives way. None: neither; what is made stays, nothing more is made."""
+        reading = self.memory() if self.memory is not None else None
+        if reading is not None and (reading.ram > self.config.rest_ram_pressure
+                                    or reading.psi_some_10 > self.config.rest_psi_pressure):
+            self._tight_until = time.monotonic() + CALM_SECONDS
+        calm = time.monotonic() >= self._tight_until
+        if calm and reading is not None and reading.ram > self.config.rest_ram_pressure - CALM_RAM_MARGIN:
+            # Not tight, but too close to make more: what is ready stays.
+            return None
+        return calm
+
+    def keep_a_spare(self) -> None:
+        """Start making the spare profile copy, unless one is ready (and not too old) or
+        being made."""
+        if self.memory_is_calm() is not True:
+            return
+        if self._spare_making is not None and not self._spare_making.done():
+            return
+        if self._spare_ready and time.monotonic() - self._spare_made < MADE_AHEAD_SECONDS:
+            return
+        # Down before the copy starts: an open must not take the spare while it is replaced.
+        self._spare_ready = False
+        main = self.running(MAIN)
+        if main is not None:
+            self._spare_making = asyncio.create_task(self._make_spare(main.profile), name="spare-profile")
+
+    async def _make_spare(self, source: Path) -> None:
+        making = self.config.browsers_dir / SPARE_MAKING
+        spare = self.config.browsers_dir / SPARE
+        try:
+            await asyncio.to_thread(copy_profile, source, making)
+            await asyncio.to_thread(remove_tree, spare)
+            await asyncio.to_thread(os.rename, making, spare)
+            self._spare_made = time.monotonic()
+        except OSError as error:
+            # A background task's failure has no caller to reach: logged, and the next
+            # keep_up pass tries again. Opens copy the profile themselves meanwhile.
+            logger.warning("The spare profile copy failed: %s", error)
+            await asyncio.to_thread(remove_tree, making)
+            return
+        self._spare_ready = True
+
+    # The ready browser
+
+    def is_ready_browser(self, key: str) -> bool:
+        return key.startswith(READY_PREFIX)
+
+    async def _take_ready(self, key: str, egress: str) -> Browser | None:
+        """The ready browser on `egress`, now under `key`; None when there is none. One being
+        started on it is waited for: it is closer than a launch of its own."""
+        making = self._ready_making
+        if making is not None and not making.done() and self._ready_making_egress == egress:
+            # Its failure is its own (logged): the open launches a browser itself.
+            await asyncio.wait([making])
+        # Found and moved with no await between: another open may take it too.
+        for ready_key, browser in list(self.browsers.items()):
+            if self.is_ready_browser(ready_key) and browser.running and browser.egress == egress:
+                del self.browsers[ready_key]
+                browser.key = key
+                browser.opened = time.time()
+                browser.last_used = browser.last_active = time.monotonic()
+                browser.kept_awake = False
+                self.browsers[key] = browser
+                self.save()
+                logger.info("Opened %s: the ready browser %s, started ahead on %s", key, ready_key, egress)
+                return browser
+        return None
+
+    def keep_a_ready_browser(self) -> None:
+        """Start the next ready browser missing (on the default egress, then on the last other
+        one asked for), one at a time. One on an egress no longer wanted, one too old, and all
+        of them while memory is tight or the setting is off, are closed."""
+        if self._ready_making is not None and not self._ready_making.done():
+            return
+        calm = self.memory_is_calm()
+        wanted = [self.egress.default()] + [self._other_egress] * (self._other_egress is not None)
+        if not self.config.ready_browser or calm is False or self.running(MAIN) is None:
+            wanted = []
+        readies = [browser for key, browser in self.browsers.items() if self.is_ready_browser(key)]
+        stale = [browser.key for browser in readies
+                 if browser.egress not in wanted or time.time() - browser.opened >= MADE_AHEAD_SECONDS]
+        missing = [egress for egress in wanted
+                   if not any(browser.running and browser.egress == egress and browser.key not in stale
+                              for browser in readies)]
+        if calm is not True or time.monotonic() < self._ready_retry_after:
+            missing = []
+        if not stale and not missing:
+            return
+        self._ready_making_egress = missing[0] if missing else None
+        self._ready_making = asyncio.create_task(self._make_ready(self._ready_making_egress, stale),
+                                                 name="ready-browser")
+
+    async def _make_ready(self, egress: str | None, stale: list[str]) -> None:
+        for key in stale:
+            async with self._lock(key):
+                if key in self.browsers:
+                    # Shielded: cancelled at shutdown half way, the browser would be out of
+                    # the list with its Chrome and display still running.
+                    await asyncio.shield(self._discard(key))
+        if egress is None:
+            return
+        key = READY_PREFIX + secrets.token_hex(8)
+        try:
+            async with self._lock(key):
+                browser = await self._start_session(key, self.browsers[MAIN], egress)
+        except Exception as error:
+            # A background task's failure has no caller to reach: logged, tried again a
+            # minute later (the other egress dropped). Opens launch browsers themselves meanwhile.
+            logger.warning("The ready browser on %s did not start: %s", egress, error)
+            if egress == self._other_egress:
+                self._other_egress = None
+            self._ready_retry_after = time.monotonic() + READY_RETRY_SECONDS
+            return
+        # Never rested: it is there to be handed over at once.
+        browser.kept_awake = True
 
     async def close(self, key: str) -> bool:
         """Close a session's browser and delete its profile copy; whether one was open."""
@@ -505,6 +700,8 @@ class Browsers:
                     await self.main()
                 except BrowserError as error:
                     logger.error("The main browser did not start: %s; trying again", error)
+            self.keep_a_spare()
+            self.keep_a_ready_browser()
             await asyncio.sleep(self.config.rest_check_seconds)
 
     async def watch_for_hangs(self) -> None:
@@ -566,6 +763,7 @@ class Browsers:
             browser = Browser(record["key"], core, record["port"], profile, display, record["seed"],
                               record["egress"], record["exit_ip"], record["timezone"], record["locale"],
                               record["opened"])
+            browser.kept_awake = self.is_ready_browser(browser.key)
             self.browsers[browser.key] = browser
             if browser.is_session:
                 self._displays.add(display.number)
@@ -579,6 +777,10 @@ class Browsers:
         """Close every browser: session browsers together, then the main one, which holds the
         profile that outlives this: one after another, several browsers could outlast
         the container's stop grace."""
+        made_ahead = [task for task in (self._spare_making, self._ready_making) if task is not None]
+        for task in made_ahead:
+            task.cancel()
+        await asyncio.gather(*made_ahead, return_exceptions=True)
         tasks = [key for key in self.browsers if key != MAIN]
         await asyncio.gather(*(self._discard(key) for key in tasks))
         if MAIN in self.browsers:
@@ -586,7 +788,8 @@ class Browsers:
         await self.launcher.close()
 
     def status(self) -> dict:
-        browsers = {key: browser.status() for key, browser in self.browsers.items() if browser.running}
+        browsers = {key: browser.status() for key, browser in self.browsers.items()
+                    if browser.running and not self.is_ready_browser(key)}
         return {"status": "ok", "active": len(browsers),
                 "rest_seconds": self.config.rest_seconds,
                 "processes": browsers}

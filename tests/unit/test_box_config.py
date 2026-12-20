@@ -84,3 +84,11 @@ def test_memory_and_resting_config_invariants(tmp_path):
         BoxConfig(data_dir=tmp_path, rest_ram_pressure=1.2).check()
     with pytest.raises(ConfigError, match="rest_psi_pressure"):
         BoxConfig(data_dir=tmp_path, rest_psi_pressure=101.0).check()
+
+
+def test_the_proxy_directory_is_an_http_address_and_unset_by_default():
+    assert read().proxy_directory is None
+    assert read(STEALTHBOX_PROXY_DIRECTORY="http://relay:8080/proxies").proxy_directory == "http://relay:8080/proxies"
+    for not_an_address in ("relay:8080", "socks5://relay:1080", "http://"):
+        with pytest.raises(ConfigError, match="STEALTHBOX_PROXY_DIRECTORY"):
+            read(STEALTHBOX_PROXY_DIRECTORY=not_an_address)

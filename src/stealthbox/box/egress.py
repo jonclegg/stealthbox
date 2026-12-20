@@ -1,10 +1,12 @@
-"""Which way a browser's traffic leaves: the host's own IP ("direct") or the residential
-proxy ("proxy"), for the browser's whole life. Its timezone, locale, geolocation and
-WebRTC address are set from that IP when it starts, so a browser is started on the
-egress its site's table entry names (stealthbox_botcheck.egress), and a site moves when
-the evidence settles it.
+"""Which way a browser's traffic leaves: the host's own IP ("direct"), the box's proxy
+("proxy") or a proxy the owner's directory lists by name (proxy_directory.py), for the
+browser's whole life. Its timezone, locale, geolocation and WebRTC address are set from
+that IP when it starts, so a browser is started on the egress its site's table entry names
+(stealthbox_botcheck.egress), and a site moves when the evidence settles it. The table
+chooses between direct and proxy only: a named proxy is a bot's own pick.
 
     GET  /egress[?site=<site>]   the choice and why; without a site, the table and each egress's exit IP
+    GET  /proxies                the proxies a bot may name: the box's own, and the directory's
     POST /egress/report {"site", "egress", "observation"}   what a page showed (the box's API token)
 """
 
@@ -19,6 +21,7 @@ from pathlib import Path
 from stealthbox_botcheck import egress as egress_table
 
 from stealthbox.box import cdp
+from stealthbox.box.proxy_directory import DirectoryError, NamedProxy, ProxyDirectory
 
 logger = logging.getLogger("stealthbox.box")
 
@@ -26,8 +29,8 @@ DIRECT, PROXY, EGRESSES = egress_table.DIRECT, egress_table.PROXY, egress_table.
 
 
 class EgressError(Exception):
-    """A request names an egress the box cannot give (status 400), or an exit IP cannot
-    be found (status 502)."""
+    """A request names an egress the box cannot give (status 400), or an exit IP or the
+    proxy directory's listing cannot be had (status 502)."""
 
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
@@ -36,8 +39,9 @@ class EgressError(Exception):
 
 class Egress:
     def __init__(self, table_path: Path, proxy: str | None, find_exit_ip: Callable[[str | None], str | None],
-                 default: str | None = None):
+                 default: str | None = None, directory: ProxyDirectory | None = None):
         self.proxy = proxy
+        self.directory = directory
         # The egress of the main browser and of a browser opened for no site: the proxy when
         # one is set, unless the owner says "direct" (a proxy kept for the sites asked for).
         self._default = default or (PROXY if proxy else DIRECT)
@@ -63,6 +67,32 @@ class Egress:
             return self.proxy
         raise EgressError(f"egress must be one of {EGRESSES}")
 
+    async def proxy_url(self, egress: str) -> str | None:
+        """The proxy an egress leaves through (None: direct): the box's own, or the one the
+        directory lists by that name now."""
+        if egress in EGRESSES:
+            return self.proxy_for(egress)
+        for named in await self.named_proxies():
+            if named.name == egress:
+                return named.url
+        raise EgressError(f"no way out is named {egress}: `stealthbox proxies` lists the proxies there are")
+
+    async def named_proxies(self) -> list[NamedProxy]:
+        """What the directory lists now; nothing when no directory is set."""
+        if self.directory is None:
+            return []
+        try:
+            return await asyncio.to_thread(self.directory.proxies)
+        except DirectoryError as error:
+            raise EgressError(str(error), status=502) from error
+
+    async def proxies(self) -> list[dict]:
+        """GET /proxies's answer: each proxy a bot may name as an egress, and where it leaves
+        from when the directory says. No address: a proxy's can hold its login."""
+        own = [{"egress": PROXY, "place": None, "country": None}] if self.proxy else []
+        return own + [{"egress": named.name, "place": named.place, "country": named.country}
+                      for named in await self.named_proxies()]
+
     async def exit_ips_now(self) -> dict[str, str]:
         """This box's exit IP on each of its egresses (direct, and proxy when one is set)."""
         async with self._lock:
@@ -78,6 +108,9 @@ class Egress:
             return dict(self.exit_ips)
 
     def note_exit_ip(self, egress: str, exit_ip: str) -> None:
+        if egress not in EGRESSES:
+            # The table keeps evidence by the exit IPs of direct and proxy only.
+            return
         if self.exit_ips.get(egress) not in (None, exit_ip):
             # A proxy can hand out another exit: from here on, evidence goes by the new one.
             logger.warning("The %s egress's exit IP is now %s, not %s", egress, exit_ip, self.exit_ips[egress])
@@ -88,8 +121,11 @@ class Egress:
         if egress is not None and site is not None:
             raise EgressError("pass egress or site, not both")
         if site is None:
-            if egress is not None:
+            if egress in EGRESSES:
                 self.proxy_for(egress)
+            # A named proxy is looked up when a browser is launched on it, not here: a running
+            # browser taken up again after a restart is found without asking the directory,
+            # so a directory that is down or has changed never closes it.
             return egress or self.default()
         choice = await self.choose(site)
         logger.info("Egress for %s: %s (%s)", choice.site, choice.egress, choice.reason)

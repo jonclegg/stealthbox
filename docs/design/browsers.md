@@ -22,6 +22,10 @@ every caller drives" and "a help run in the caller's tab".
 - The console shows the open browsers and nothing else: one bar along the top with every
   open browser as a tab (a small preview and its site), the picked one's address, **Take
   over** / **Hand back**, full screen and Settings; the picked one live under it, edge to edge.
+- The owner can open a browser of their own there (**New browser**: an address or a search,
+  Google when empty, and where to connect from: this computer or a listed proxy). It starts
+  taken over and stays open until the owner closes it (the × on its tab, shown on any
+  browser the owner holds) or hands it back.
 
 ## The API (port 8423, `Authorization: Bearer <API token>` unless noted)
 
@@ -33,7 +37,10 @@ POST /v1/browsers            {"site": "example.com"}?    open one; site picks it
        {"error": "all 3 browsers are in use", "next": "stealthbox browsers"}
 GET  /v1/browsers            (token or device)   {"browsers": [browser, ...]}, newest first
 GET  /v1/browsers/{id}       (token or device)   browser
-POST /v1/browsers/{id}/close                     {"closed": true}; its cookies are copied back first
+POST /v1/browsers/{id}/close (token or device)   {"closed": true}; its cookies are copied back first;
+                                                 from the console (device) only one the owner holds, else 409
+POST /v1/console/browsers    (device)            {"address"?, "egress"?}: the owner's own, taken over and
+                                                 sent to the address (Google for none, a search for words)
 POST /v1/browsers/{id}/take  (device)            the owner takes it over in the console
 POST /v1/browsers/{id}/give  (device)            the owner hands it back
 GET  /v1/browsers/{id}/shot  (device)            image/jpeg: its screen now (the X display, so a
@@ -85,7 +92,8 @@ no queue: a bot that gets 503 closes one of its own or waits.
 ## The CLI
 
 ```
-stealthbox open [--site <site> | --egress direct|proxy] a browser for you; prints its id and CDP address
+stealthbox open [--site <site> | --egress direct|<proxy>] a browser for you; prints its id and CDP address
+stealthbox proxies                                   the owner's proxies, each one's egress and place
 stealthbox browsers                                  the open browsers
 stealthbox close <id>                                close yours when you are done
 stealthbox chat --browser <id> "<what you need>" [--task <id>] [--message-id <id>] [--wait <s>]

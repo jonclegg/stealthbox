@@ -1,5 +1,7 @@
 // The open browsers: the one picked shown live and large, every one as a tab (a small
-// preview and its site) in the strip, the console's one bar along the top. The owner takes one over to sign in, and hands it back. The list
+// preview and its site, and a close button while the owner has it) in the strip, the
+// console's one bar along the top. The owner takes one over to sign in, and hands it back or
+// closes it; a browser the owner opened themself (newbrowser.js) starts taken over. The list
 // is GET /v1/browsers, read again whenever GET /v1/changes moves; the previews are
 // GET /v1/browsers/{id}/shot, fetched again every PREVIEW_SECONDS while they are seen.
 //
@@ -12,6 +14,7 @@ import { request } from './api.js';
 import { announce, byId, element } from './dom.js';
 import { leaveFullScreen, wireFullScreen } from './fullscreen.js';
 import { LiveView } from './live.js';
+import { proxyLabel } from './newbrowser.js';
 import { LongPoll } from './poll.js';
 
 const WAIT_SECONDS = 25;
@@ -53,8 +56,10 @@ export class Browsers {
     this.picked = null;             // the id the address asks for, or null for the newest
     this.shown = null;              // the id on screen
     this.watched = null;            // the id last on screen, kept while the page is out of sight
+    this.proxies = null;            // egress -> proxy as GET /v1/proxies lists it; null until read
+    this.added = null;              // the browser the owner just opened, until a list has been read
     this.counter = 0;
-    this.previews = new Map();      // id -> its button in the strip
+    this.previews = new Map();      // id -> its tab in the strip: its preview (a link) and its close button
     this.poll = new LongPoll('browsers', (signal, fresh) => this.turn(signal, fresh));
     byId('take-over').addEventListener('click', () => this.hold('take', byId('take-over'), 'Taking over…'));
     byId('hand-back').addEventListener('click', () => this.hold('give', byId('hand-back'), 'Handing back…'));
@@ -76,9 +81,23 @@ export class Browsers {
     if (fresh || changes !== this.counter) {
       const { browsers } = await request('GET', '/v1/browsers', { signal });
       this.counter = changes;
-      this.list = browsers;
+      // Where a browser on a proxy connects from shows on its tab: the proxies are read when
+      // one first needs naming.
+      if (browsers.some((each) => each.egress !== 'direct' && !this.proxies?.has(each.egress))) {
+        this.setProxies((await request('GET', '/v1/proxies', { signal })).proxies);
+      }
+      // A list asked for before the owner's new browser was open does not have it: it is kept
+      // this once, so it never reads as closed. If it has really closed, the next list says so.
+      const added = this.added;
+      this.added = null;
+      this.list = added && !browsers.some((each) => each.id === added.id) ? [added, ...browsers] : browsers;
       this.render();
     }
+  }
+
+  setProxies(proxies) {
+    this.proxies = new Map(proxies.map((proxy) => [proxy.egress, proxy]));
+    if (this.list !== null) this.renderStrip();
   }
 
   pick(id, moved) {
@@ -121,21 +140,36 @@ export class Browsers {
   }
 
   preview(browser) {
-    let preview = this.previews.get(browser.id);
-    if (preview === undefined) {
+    let tab = this.previews.get(browser.id);
+    if (tab === undefined) {
       const image = element('img', { alt: '', src: shotAddress(browser.id) });
+      const preview = element('a', { className: 'preview', href: `#${browser.id}` },
+                              element('span', { className: 'picture' }, image, element('span', { className: 'from', hidden: true })),
+                              element('span', { className: 'caption' }));
       image.addEventListener('load', () => { preview.dataset.loaded = 'true'; });
-      preview = element('a', { className: 'preview', href: `#${browser.id}` },
-                        element('span', { className: 'picture' }, image),
-                        element('span', { className: 'caption' }));
-      this.previews.set(browser.id, preview);
+      const close = element('button', { className: 'tab-close', type: 'button', text: '×' });
+      close.addEventListener('click', () => this.close(browser.id, close));
+      tab = element('div', { className: 'tab' }, preview, close);
+      this.previews.set(browser.id, tab);
     }
+    const preview = tab.querySelector('.preview');
     const caption = preview.querySelector('.caption');
     caption.replaceChildren(element('span', { className: 'site', text: siteOf(browser) }));
     if (browser.held) caption.append(element('span', { className: 'state mine', text: 'You have it' }));
     else if (browser.helping) caption.append(element('span', { className: 'state helping', text: 'Stealthbox helping' }));
-    preview.title = browser.url;
-    return preview;
+    // On a proxy: the country it connects from over its picture, the whole of it in the tip.
+    const proxy = browser.egress === 'direct' ? null : this.proxies?.get(browser.egress) ?? { egress: browser.egress };
+    const from = preview.querySelector('.from');
+    from.hidden = proxy === null;
+    from.textContent = proxy === null ? '' : proxy.country || 'Proxy';
+    preview.title = proxy === null ? browser.url : `${browser.url}\nConnected from ${proxyLabel(proxy)}`;
+    // The owner closes only a browser they hold: one its agent is driving is not closed under it.
+    const close = tab.querySelector('.tab-close');
+    close.hidden = !browser.held;
+    close.title = `Close ${siteOf(browser)}`;
+    close.setAttribute('aria-label', close.title);
+    tab.dataset.closable = browser.held ? 'true' : 'false';
+    return tab;
   }
 
   refreshPreviews() {
@@ -143,8 +177,8 @@ export class Browsers {
     const now = Date.now();
     // The picture under the live view too: what shows if the view drops is the screen now.
     if (this.shown !== null) this.live.setPoster(shotAddress(this.shown, now));
-    for (const [id, preview] of this.previews) {
-      const image = preview.querySelector('img');
+    for (const [id, tab] of this.previews) {
+      const image = tab.querySelector('img');
       // The next picture replaces this one only once it has loaded, so the strip never blinks.
       const next = new Image();
       next.addEventListener('load', () => { image.src = next.src; });
@@ -153,7 +187,8 @@ export class Browsers {
   }
 
   show(browser) {
-    for (const [id, preview] of this.previews) {
+    for (const [id, tab] of this.previews) {
+      const preview = tab.querySelector('.preview');
       if (browser !== null && id === browser.id) preview.setAttribute('aria-current', 'page');
       else preview.removeAttribute('aria-current');
     }
@@ -203,6 +238,29 @@ export class Browsers {
     this.render();
     announce(answer.held ? 'You have the browser.' : 'Handed back.');
     if (id === this.shown) (answer.held ? byId('hand-back') : byId('take-over')).focus();
+  }
+
+  // A browser the owner just opened: in the list at once, and the one shown.
+  opened(browser) {
+    this.added = browser;
+    if (this.list !== null && !this.list.some((each) => each.id === browser.id)) this.list = [browser, ...this.list];
+    if (location.hash === `#${browser.id}`) this.pick(browser.id, true);
+    else location.hash = browser.id;
+    announce('Browser opened. You have it.');
+  }
+
+  async close(id, button) {
+    const answer = await act(button, byId('actions-error'), '…',
+                             () => request('POST', `/v1/browsers/${encodeURIComponent(id)}/close`));
+    if (answer === undefined || this.list === null) return;
+    this.list = this.list.filter((browser) => browser.id !== id);
+    // The address stops naming it, so the newest of the rest shows, not "this browser has closed".
+    if (this.picked === id) {
+      history.replaceState(null, '', '/console');
+      this.picked = null;
+    }
+    this.render();
+    announce('Browser closed.');
   }
 }
 

@@ -160,6 +160,15 @@ def share_without_password_next(password_url: str, minutes: float) -> str:
             f"chosen, run `stealthbox share` again for the console's address and send them that.")
 
 
+def proxies_next(proxies: list[dict]) -> str:
+    """What to do with the list of proxies."""
+    if not proxies:
+        return ("The owner has set up no proxy: a browser leaves from this computer's own connection. Open one "
+                "with `stealthbox open`.")
+    return ("Open a browser that leaves through one with `stealthbox open --egress <egress>`; without --egress a "
+            "browser leaves the way the owner set.")
+
+
 def opened_next(browser: dict) -> str:
     """What to do with a browser just opened: drive it, and get help in it when stuck."""
     identifier = browser["id"]

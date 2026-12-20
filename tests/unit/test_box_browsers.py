@@ -12,7 +12,7 @@ import pytest
 
 from stealthbox.box import browsers as browsers_module, cdp, displays, processes, resting
 from stealthbox.box.browsers import (
-    MAIN, PROFILE_COPY_SKIPS, SEED, SESSION_KEY, Browser, Browsers, connected_unix_sockets, copy_profile, persistent_seed,
+    MAIN, PROFILE_COPY_SKIPS, SEED, SESSION_KEY, Browser, BrowserError, Browsers, connected_unix_sockets, copy_profile, persistent_seed,
 )
 from stealthbox.box.displays import Display
 from stealthbox.box.egress import Egress
@@ -26,7 +26,7 @@ SCREENS = Path("/run/stealthbox/screens")
 @pytest.fixture
 def config(tmp_path):
     return BoxConfig(data_dir=tmp_path, run_dir=tmp_path / "run", browsers_dir=tmp_path / "browsers",
-                     profile_dir=tmp_path / "profile", rest_seconds=300, hung_seconds=120)
+                     profile_dir=tmp_path / "profile", rest_seconds=300, hung_seconds=120, ready_browser=False)
 
 
 def pool(config, launcher=None):
@@ -256,6 +256,83 @@ class TestKeepUp:
         assert "s_one" not in found.browsers and stopped == [100]
         assert not (config.browsers_dir / "s_one").exists()
         await found.shutdown()
+
+
+class TestSpareProfile:
+    """An open takes a profile copy made ahead of time instead of waiting for one."""
+
+    async def test_an_open_takes_the_spare_and_a_new_one_is_made(self, config, monkeypatch):
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
+        monkeypatch.setattr(displays, "stop", lambda display: None)
+        found = pool(BoxConfig(**{**config.__dict__, "rest_check_seconds": 0.01}))
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: found._spare_ready)
+        spare = config.browsers_dir / ".spare"
+        (spare / "made-ahead").write_text("")
+        copies = []
+        monkeypatch.setattr(browsers_module, "copy_profile",
+                            lambda source, destination: copies.append(destination) or destination.mkdir(parents=True))
+        await found.open_session("s_one", "direct")
+        # The open copied nothing itself; the only copy is the next spare's.
+        assert (config.browsers_dir / "s_one" / "made-ahead").exists()
+        await wait_for(lambda: found._spare_ready)
+        assert copies == [config.browsers_dir / ".spare-making"] and spare.exists()
+        assert not (config.browsers_dir / ".spare-making").exists()
+        keeper.cancel()
+        await found.shutdown()
+
+    async def test_an_open_waits_for_the_spare_being_made_instead_of_copying_beside_it(self, config, monkeypatch):
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
+        monkeypatch.setattr(displays, "stop", lambda display: None)
+        copies = []
+
+        def slow_copy(source, destination):
+            copies.append(destination)
+            time.sleep(0.2)
+            destination.mkdir(parents=True)
+
+        monkeypatch.setattr(browsers_module, "copy_profile", slow_copy)
+        found = pool(config)
+        await found.main()
+        found.keep_a_spare()
+        await found.open_session("s_one", "direct")
+        assert copies == [config.browsers_dir / ".spare-making"]
+        assert (config.browsers_dir / "s_one").exists() and not found._spare_ready
+        await found.shutdown()
+
+    async def test_without_a_spare_an_open_copies_the_profile(self, config, monkeypatch):
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
+        monkeypatch.setattr(displays, "stop", lambda display: None)
+        found = pool(config)
+        (config.profile_dir / "Default").mkdir(parents=True)
+        (config.profile_dir / "Default" / "Cookies").write_text("main")
+        await found.open_session("s_one", "direct")
+        assert (config.browsers_dir / "s_one" / "Default" / "Cookies").read_text() == "main"
+        assert not (config.browsers_dir / ".spare").exists()
+        await found.shutdown()
+
+    async def test_a_failed_spare_copy_is_cleaned_up_and_tried_again(self, config, monkeypatch):
+        attempts = []
+
+        def failing(source, destination):
+            attempts.append(destination)
+            destination.mkdir(parents=True)
+            raise OSError("disk full")
+
+        monkeypatch.setattr(browsers_module, "copy_profile", failing)
+        found = pool(BoxConfig(**{**config.__dict__, "rest_check_seconds": 0.01}))
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: len(attempts) >= 2)
+        keeper.cancel()
+        await found.shutdown()
+        assert not found._spare_ready and not (config.browsers_dir / ".spare-making").exists()
+
+
+async def wait_for(condition, seconds=2.0):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "the condition did not hold in time"
+        await asyncio.sleep(0.01)
 
 
 class TestResting:
@@ -560,3 +637,110 @@ def test_port_allocation_wraps_around_over_many_opens(config, monkeypatch):
     launcher._next_port = last_port
     assert launcher.allocate_port() == last_port
     assert launcher.allocate_port() == browsers_module.BASE_CDP_PORT
+
+
+class TestReadyBrowser:
+    """A browser started ahead of time is handed to the next open on its egress."""
+
+    @pytest.fixture
+    def found(self, config, monkeypatch):
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
+        monkeypatch.setattr(displays, "stop", lambda display: None)
+        return pool(BoxConfig(**{**config.__dict__, "rest_check_seconds": 0.01, "ready_browser": True}))
+
+    @staticmethod
+    def readies(found):
+        return [browser for key, browser in found.browsers.items() if key.startswith("w_") and browser.running]
+
+    async def test_an_open_gets_the_ready_browser_and_another_is_started(self, found):
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: len(self.readies(found)) == 1)
+        ready = self.readies(found)[0]
+        assert ready.egress == "direct" and ready.kept_awake
+        assert set(found.status()["processes"]) == {MAIN} and (await found.ready())["session_browsers"] == 0
+        opened = await found.open_session("b_" + "a" * 22, "direct")
+        assert not self.is_new_launch(found, "b_" + "a" * 22)
+        assert opened is ready and opened.key == "b_" + "a" * 22 and not opened.kept_awake
+        assert set(found.status()["processes"]) == {MAIN, "b_" + "a" * 22}
+        assert [record["key"] for record in json.loads(found.record_path.read_text())].count("b_" + "a" * 22) == 1
+        await wait_for(lambda: len(self.readies(found)) == 1)
+        assert self.readies(found)[0] is not ready
+        keeper.cancel()
+        await found.shutdown()
+
+    async def test_an_open_on_another_egress_gets_a_ready_browser_of_its_own_beside_the_default(self, found):
+        found.egress.proxy = "socks5://203.0.113.5:1080"
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: [browser.egress for browser in self.readies(found)] == ["direct"])
+        opened = await found.open_session("b_" + "b" * 22, "proxy")
+        assert opened.egress == "proxy" and self.is_new_launch(found, "b_" + "b" * 22)
+        await wait_for(lambda: sorted(browser.egress for browser in self.readies(found)) == ["direct", "proxy"])
+        await found.open_session("b_" + "c" * 22, "proxy")
+        assert not self.is_new_launch(found, "b_" + "c" * 22)
+        await wait_for(lambda: sorted(browser.egress for browser in self.readies(found)) == ["direct", "proxy"])
+        # A third egress takes the other place: the proxy's ready browser closes.
+        await found.open_session("b_" + "d" * 22, "japan")
+        await wait_for(lambda: sorted(browser.egress for browser in self.readies(found)) == ["direct", "japan"])
+        keeper.cancel()
+        await found.shutdown()
+
+    @staticmethod
+    def is_new_launch(found, key):
+        return any(launch["key"] == key for launch in found.launcher.launches)
+
+    async def test_under_memory_pressure_the_ready_browser_closes_and_no_spare_is_made(self, found, monkeypatch):
+        monkeypatch.setattr(browsers_module, "CALM_SECONDS", 0.2)
+        reading = {"psi": 0.0}
+        found.memory = lambda: MemoryReading(commit=0.3, ram=0.3, psi_some_10=reading["psi"])
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: len(self.readies(found)) == 1 and found._spare_ready)
+        found._spare_ready = False
+        reading["psi"] = 40.0
+        await wait_for(lambda: self.readies(found) == [])
+        await asyncio.sleep(0.1)
+        assert not found._spare_ready and (found._spare_making is None or found._spare_making.done())
+        reading["psi"] = 0.0
+        await wait_for(lambda: len(self.readies(found)) == 1 and found._spare_ready)
+        keeper.cancel()
+        await found.shutdown()
+
+    async def test_a_ready_browser_and_the_spare_are_made_again_when_old(self, found, monkeypatch):
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: len(self.readies(found)) == 1 and found._spare_ready)
+        first, copied = self.readies(found)[0], found._spare_made
+        monkeypatch.setattr(browsers_module, "MADE_AHEAD_SECONDS", 0.0)
+        await wait_for(lambda: first.key not in found.browsers and found._spare_made != copied)
+        keeper.cancel()
+        await found.shutdown()
+
+    async def test_near_the_pressure_line_what_is_ready_stays_and_nothing_more_is_made(self, found):
+        reading = {"ram": 0.3}
+        found.memory = lambda: MemoryReading(commit=0.3, ram=reading["ram"])
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: len(self.readies(found)) == 1)
+        ready = self.readies(found)[0]
+        reading["ram"] = 0.75
+        await found.open_session("b_" + "e" * 22, "direct")
+        await asyncio.sleep(0.2)
+        assert self.readies(found) == [] and ready.key == "b_" + "e" * 22
+        keeper.cancel()
+        await found.shutdown()
+
+    async def test_turned_off_a_ready_browser_left_running_is_closed(self, found):
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: len(self.readies(found)) == 1)
+        found.config = BoxConfig(**{**found.config.__dict__, "ready_browser": False})
+        await wait_for(lambda: self.readies(found) == [])
+        keeper.cancel()
+        await found.shutdown()
+
+    async def test_a_ready_browser_that_cannot_start_is_tried_again_a_minute_later(self, found):
+        await found.main()
+        found.launcher.failure = BrowserError("Chrome failed to start", 502)
+        found.keep_a_ready_browser()
+        await found._ready_making
+        launches = len(found.launcher.launches)
+        found.keep_a_ready_browser()
+        assert found._ready_making.done() and len(found.launcher.launches) == launches
+        assert found._ready_retry_after > time.monotonic() + 50
+        await found.shutdown()

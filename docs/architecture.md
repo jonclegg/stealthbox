@@ -31,7 +31,7 @@ what is written here.
 
 ## What is in and what is out
 
-In: the box, a browser per bot, the agent, tasks, the CLI, the console (watch, take over, hand back),
+In: the box, a browser per bot, the agent, tasks, the CLI, the console (watch, take over, hand back, open a browser of the owner's own and close it),
 `stealthbox share` (a Cloudflare quick tunnel), the installers, the smoke test, one
 document for bots.
 
@@ -227,7 +227,9 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 | `GET /v1/changes?after=<n>&wait=25` | device | a counter that moves whenever any task changes, and when a browser opens, closes, is taken over or handed back, or its front page's address changes (read at each pool check) |
 | `POST /v1/browsers` | token | `{"site": "example.com"}` (optional; it picks the way out): open a browser for a bot. `201` the browser with `cdp` and `input`, its addresses on the caller's computer; `503` when memory, swap, pinned RAM or Linux PSI memory pressure is short (the bot closes a browser it opened itself or waits; next `stealthbox close <your browser's id>`); `502` when the box could not open it |
 | `GET /v1/browsers`, `GET /v1/browsers/{id}` | device | the open bots' browsers, newest first; one |
-| `POST /v1/browsers/{id}/close` | token | close it, its cookies copied back first, and runs queued in it end failed: `{"closed": true}` once it has closed; `504` while it is still closing |
+| `POST /v1/browsers/{id}/close` | device | close it, its cookies copied back first, and runs queued in it end failed: `{"closed": true}` once it has closed; `504` while it is still closing. From the console (no token) only a browser the owner has taken over: `409` otherwise |
+| `POST /v1/console/browsers` | device | `{"address", "egress"}` (both optional): the owner opens a browser of their own in the console. It is taken over at once and its front page sent to the address: a web address as typed (`https://` before a bare `example.com`; only `http` and `https`), a Google search for anything else, Google for none. `201` the browser, `held: true`, no `cdp`; `400`, `502` and `503` as `POST /v1/browsers`, and `502` when it opened but did not take the address (it stays open and the owner's) |
+| `GET /v1/proxies` | device | the proxies a browser can leave through, for a bot (`stealthbox proxies`) and for the console's New browser dialog |
 | `POST /v1/browsers/{id}/take`, `/give` | device | the owner takes it over in the console (the box refuses outside input, a help run in it holds) or hands it back; the browser |
 | `GET /v1/browsers/{id}/shot` | device | `image/jpeg`: its screen now, from its X display (a resting browser is not woken), at most 640 px wide |
 | `GET /viewer/{id}` (WebSocket) | device | a browser's live screen (RFB over WebSocket) |
@@ -274,7 +276,10 @@ GET /v1/smoke/{id}   {"id": "<smoke id>", "state": "running" | "done",
 GET /v1/tasks        {"tasks": [ ...each task as above, without entries... ]}
 GET /v1/tasks/{id}/steps   {"steps": [ ...the steps after `after`, each as in steps.jsonl... ]}
 GET /v1/changes      {"changes": 41}
-POST /v1/browsers    [{"site"} | {"egress": "direct" | "proxy"}]
+GET /v1/proxies      {"proxies": [{"egress": "proxy", "place": null, "country": null},
+                                   {"egress": "tokyo", "place": "Tokyo", "country": "JP"}]}
+                     (the box's own proxy when one is set, then the proxy directory's; no addresses)
+POST /v1/browsers    [{"site"} | {"egress": "direct" | "proxy" | "<a proxy GET /v1/proxies lists>"}]
                      201 {"id": "b_...", "opened": 1700000000.0, "url": "", "title": "", "held": false, "helping": null,
                           "egress": "direct", "cdp": "http://127.0.0.1:9222/sessions/b_...",
                           "input": "http://127.0.0.1:9222/input"}
@@ -284,6 +289,8 @@ GET /v1/browsers     {"browsers": [{"id": "b_...", "opened": 1700000000.0, "url"
                      (`url` and `title`: its front page at the last pool check; `held`: the owner has it in the
                       console; `helping`: the task working or waiting in it)
 POST /v1/browsers/{id}/close   {"closed": true}
+POST /v1/console/browsers   [{"address": "example.com" | "words to search", "egress": "..."}]
+                     201 the browser as GET /v1/browsers gives it, "held": true
 GET /v1/devices      {"devices": [{"id": "...", "label": "iPhone · Safari", "host": "...", "signed_in": 1700000000.0,
                                    "expires": 1702592000.0, "current": false}]}
 POST /v1/devices/{id}/sign-out   {"signed_out": 1}
@@ -393,7 +400,9 @@ every browser opened after is signed in. Payments are the owner's too.
 A bot opens a browser (`POST /v1/browsers`, `stealthbox open`) and gets its id: `b_` and 22
 random letters and digits, the only handle; every later call names it. Each is a box
 session: its own Chrome, X display, keyboard and mouse and CDP, from a copy of the saved
-profile, with the main browser's live cookies copied in when it opens (Chrome writes the
+profile (the box keeps one made ahead of time, so an open does not wait for it), or a browser the
+box started ahead of time on that egress (one on the default, one on the last other egress
+asked for; both give way under memory pressure), with the main browser's live cookies copied in when it opens (Chrome writes the
 profile to disk on a timer, so a sign-in a moment ago may not be in the copy). Its cookies go
 back to the main browser every `cookie_save_seconds` (60), when a help run ends and when it
 closes, so a sign-in made in one browser is in every browser opened after it. There is no
@@ -446,6 +455,7 @@ it; handing it back resumes it.
 ```python
 class Pool(Protocol):
     def open(self, site: str | None, egress: str | None = None) -> dict: ...  # a bot's browser; PoolFull, BoxError
+    def proxies(self) -> list[dict]: ...                           # the proxies a bot may name; BoxError
     def view(self, key: str) -> dict: ...                          # NoSuchBrowser unless open
     def views(self) -> list[dict]: ...
     def close_browser(self, key: str) -> None: ...                 # cookies copied back first
@@ -503,6 +513,10 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
   port a page in the box could reach. The API, root in the same box, bridges the console's
   WebSocket to it.
 - `GET /egress`, `POST /egress/report`: which way out a site gets, from the bot-check module.
+- `GET /proxies`: the proxies a bot may name as an egress: the box's own (`STEALTHBOX_PROXY`), and
+  those the owner's proxy directory lists (`STEALTHBOX_PROXY_DIRECTORY`, `box/proxy_directory.py`),
+  asked each time. A browser on a named proxy takes its timezone and language from that proxy's exit
+  IP like any other; the site table chooses between direct and proxy only.
 
 What decides how the browser looks to a site is carried over exactly, as data and as
 tested code: the persona assembly, the Chrome flags per persona, the fonts, the window
@@ -524,7 +538,8 @@ One page application with no build step, plus the sign-in page and the one-time 
 all on one stylesheet. It shows the open browsers and nothing else: one bar along the top
 with every open browser as a tab, a small preview and its site (`GET /v1/browsers/{id}/shot`),
 and the picked one live under it, edge to edge (the WebSocket `/viewer/{id}`), **Take over** and **Hand back** (`POST /v1/browsers/{id}/take`,
-`/give`), and Settings, a dialog over the console (the password behind a Change button, devices,
+`/give`), **New browser** (a dialog: an address and where to connect from; `POST /v1/console/browsers`), a × on the tab of
+a browser the owner holds (`POST /v1/browsers/{id}/close`), and Settings, a dialog over the console (the password behind a Change button, devices,
 the address for other devices, the version, and the model key only when it is missing).
 The console never asks anyone anything: a step only the owner can do reaches them through
 their bot, with a link to the console at that browser (`/console#<browser id>`).
@@ -544,7 +559,8 @@ object: `{"ok": true, ...}` or `{"ok": false, "error": "...", "next": "..."}`.
 |---|---|
 | `start`, `stop`, `update` | the container (these run on the host) |
 | `status` | is it ready, what is set up, where the console is |
-| `open [--site <site> \| --egress direct\|proxy]` | a browser for the bot (on the way out named): prints its id, its CDP address and the input route |
+| `open [--site <site> \| --egress direct\|<proxy>]` | a browser for the bot (on the way out named): prints its id, its CDP address and the input route |
+| `proxies` | the owner's proxies a browser can leave through, and where each leaves from |
 | `browsers` | the open browsers |
 | `close <browser>` | close the bot's browser when it is done |
 | `chat "<message>" [--browser <id>] [--task <id>] [--message-id <id>] [--wait <seconds>]` | start a task in `--browser`'s front page (a new task needs it; under `--task`'s id when it does not exist yet, its first message under `--message-id`), or send a message to one; waits (75 seconds unless told) and prints the task. To make it safe to run twice, give it `--task` and `--message-id`: the same ids and text again send nothing. Without `--message-id`, the task's first message again is the create repeated while that message is at work or waits on its question, and a new message once it has a result or an answer |

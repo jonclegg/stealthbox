@@ -150,6 +150,12 @@ def open_browser(context: Context, arguments: argparse.Namespace) -> Result:
     return Result(EXIT_OK, {"browser": browser, "next": next_step}, render.render_opened(browser, next_step))
 
 
+def proxies(context: Context, arguments: argparse.Namespace) -> Result:
+    listed = context.api.get("/v1/proxies")["proxies"]
+    next_step = guidance.proxies_next(listed)
+    return Result(EXIT_OK, {"proxies": listed, "next": next_step}, render.render_proxy_list(listed, next_step))
+
+
 def browsers(context: Context, arguments: argparse.Namespace) -> Result:
     listed = context.api.get("/v1/browsers")["browsers"]
     return Result(EXIT_OK, {"browsers": listed}, render.render_browser_list(listed))
@@ -290,7 +296,7 @@ def browser_argument(parser: argparse.ArgumentParser) -> None:
 def open_arguments(parser: argparse.ArgumentParser) -> None:
     way_out = parser.add_mutually_exclusive_group()
     way_out.add_argument("--site")
-    way_out.add_argument("--egress", choices=("direct", "proxy"))
+    way_out.add_argument("--egress")
 
 
 def chat_arguments(parser: argparse.ArgumentParser) -> None:
@@ -318,10 +324,12 @@ def help_arguments(parser: argparse.ArgumentParser) -> None:
 
 COMMANDS = {command.name: command for command in [
     Command("status", "", "Is Stealthbox ready, what is set up, where the console is.", no_arguments, status),
-    Command("open", "[--site <site> | --egress direct|proxy]",
-            "Open a browser of your own (on the way out --site needs, or --egress proxy: the owner's proxy) and "
+    Command("open", "[--site <site> | --egress direct|<proxy>]",
+            "Open a browser of your own (on the way out --site needs, or --egress with a proxy `proxies` lists) and "
             "print its id and CDP address.",
             open_arguments, open_browser),
+    Command("proxies", "", "List the owner's proxies a browser can leave through, and where each leaves from.",
+            no_arguments, proxies),
     Command("browsers", "", "List the open browsers: id, address, whether the owner holds it, the task helping in it.",
             no_arguments, browsers),
     Command("close", "<browser>", "Close your browser when you are done; its sign-ins are kept.", browser_argument,
