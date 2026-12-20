@@ -185,7 +185,9 @@ class TaskPool:
                 # that tries again must not find the place taken. One the box is still starting
                 # keeps its place until its worker has closed it there.
                 browser.thread.join(self.config.box_call_seconds)
-            raise BoxError(f"the browser could not be opened: {browser.failure or 'the box took too long'}")
+            # The box's status goes with it: a refusal of what was asked (400) is the bot's to change.
+            raise BoxError(f"the browser could not be opened: {browser.failure or 'the box took too long'}",
+                           browser.failure_status)
         logger.info("Opened browser %s (%d open)", key, len(self.browsers))
         self.store.note_change()
         return self.view(key)
