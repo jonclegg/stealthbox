@@ -269,6 +269,7 @@ class BoxConfig:
     default_egress: str | None = None        # "direct" or "proxy"; None: the proxy when one is set
     proxy_directory: str | None = None       # where the owner's named proxies are listed; None: none
     rest_seconds: float = 300.0              # an unused browser's front tabs freeze; 0: never
+    ready_browser: bool = True               # keep a browser started ahead for the next open
     rest_under_pressure_seconds: float = 30.0  # freeze unused browsers sooner when RAM is tight
     rest_ram_pressure: float = 0.80          # active RAM fraction that triggers faster resting
     rest_psi_pressure: float = 10.0          # PSI some avg10 (%) that triggers faster resting
@@ -421,6 +422,7 @@ _BOX_VARIABLES = {
     "default_egress": ("STEALTHBOX_DEFAULT_EGRESS", _egress),
     "proxy_directory": ("STEALTHBOX_PROXY_DIRECTORY", _directory),
     "rest_seconds": ("STEALTHBOX_REST_SECONDS", _not_negative_float),
+    "ready_browser": ("STEALTHBOX_READY_BROWSER", _switch),
     "geoip_timeout_seconds": ("STEALTHBOX_GEOIP_TIMEOUT_SECONDS", _positive_float),
     "udp_answer": ("STEALTHBOX_UDP_ANSWER", _switch),
     "tcp_fingerprint": ("STEALTHBOX_TCP_FINGERPRINT", str),

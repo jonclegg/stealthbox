@@ -30,7 +30,8 @@ def box_config(tmp_path):
     (tmp_path / "data" / "api-token").write_text("box-token\n")
     return BoxConfig(data_dir=tmp_path / "data", run_dir=tmp_path / "run", browsers_dir=tmp_path / "browsers",
                      profile_dir=tmp_path / "profile", rest_seconds=0,
-                     rest_check_seconds=0.01, hang_check_seconds=3600, input_grace_seconds=4.0)
+                     rest_check_seconds=0.01, hang_check_seconds=3600, input_grace_seconds=4.0,
+                     ready_browser=False)
 
 
 @pytest.fixture

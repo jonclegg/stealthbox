@@ -12,7 +12,7 @@ import pytest
 
 from stealthbox.box import browsers as browsers_module, cdp, displays, processes, resting
 from stealthbox.box.browsers import (
-    MAIN, PROFILE_COPY_SKIPS, SEED, SESSION_KEY, Browser, Browsers, connected_unix_sockets, copy_profile, persistent_seed,
+    MAIN, PROFILE_COPY_SKIPS, SEED, SESSION_KEY, Browser, BrowserError, Browsers, connected_unix_sockets, copy_profile, persistent_seed,
 )
 from stealthbox.box.displays import Display
 from stealthbox.box.egress import Egress
@@ -26,7 +26,7 @@ SCREENS = Path("/run/stealthbox/screens")
 @pytest.fixture
 def config(tmp_path):
     return BoxConfig(data_dir=tmp_path, run_dir=tmp_path / "run", browsers_dir=tmp_path / "browsers",
-                     profile_dir=tmp_path / "profile", rest_seconds=300, hung_seconds=120)
+                     profile_dir=tmp_path / "profile", rest_seconds=300, hung_seconds=120, ready_browser=False)
 
 
 def pool(config, launcher=None):
@@ -637,3 +637,55 @@ def test_port_allocation_wraps_around_over_many_opens(config, monkeypatch):
     launcher._next_port = last_port
     assert launcher.allocate_port() == last_port
     assert launcher.allocate_port() == browsers_module.BASE_CDP_PORT
+
+
+class TestReadyBrowser:
+    """A browser started ahead of time is handed to the next open on its egress."""
+
+    @pytest.fixture
+    def found(self, config, monkeypatch):
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
+        monkeypatch.setattr(displays, "stop", lambda display: None)
+        return pool(BoxConfig(**{**config.__dict__, "rest_check_seconds": 0.01, "ready_browser": True}))
+
+    @staticmethod
+    def readies(found):
+        return [browser for key, browser in found.browsers.items() if key.startswith("w_") and browser.running]
+
+    async def test_an_open_gets_the_ready_browser_and_another_is_started(self, found):
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: len(self.readies(found)) == 1)
+        ready = self.readies(found)[0]
+        assert ready.egress == "direct" and ready.kept_awake
+        assert set(found.status()["processes"]) == {MAIN} and (await found.ready())["session_browsers"] == 0
+        opened = await found.open_session("b_" + "a" * 22, "direct")
+        assert opened is ready and opened.key == "b_" + "a" * 22 and not opened.kept_awake
+        assert set(found.status()["processes"]) == {MAIN, "b_" + "a" * 22}
+        assert [record["key"] for record in json.loads(found.record_path.read_text())].count("b_" + "a" * 22) == 1
+        await wait_for(lambda: len(self.readies(found)) == 1)
+        assert self.readies(found)[0] is not ready
+        keeper.cancel()
+        await found.shutdown()
+
+    async def test_an_open_on_another_egress_starts_its_own_and_the_ready_browser_follows_it(self, found):
+        found.egress.proxy = "socks5://203.0.113.5:1080"
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: len(self.readies(found)) == 1)
+        first = self.readies(found)[0]
+        opened = await found.open_session("b_" + "b" * 22, "proxy")
+        assert opened is not first and opened.egress == "proxy"
+        await wait_for(lambda: [browser.egress for browser in self.readies(found)] == ["proxy"])
+        assert first.key not in found.browsers
+        keeper.cancel()
+        await found.shutdown()
+
+    async def test_a_ready_browser_that_cannot_start_is_tried_again_a_minute_later(self, found):
+        await found.main()
+        found.launcher.failure = BrowserError("Chrome failed to start", 502)
+        found.keep_a_ready_browser()
+        await found._ready_making
+        launches = len(found.launcher.launches)
+        found.keep_a_ready_browser()
+        assert found._ready_making.done() and len(found.launcher.launches) == launches
+        assert found._ready_retry_after > time.monotonic() + 50
+        await found.shutdown()
