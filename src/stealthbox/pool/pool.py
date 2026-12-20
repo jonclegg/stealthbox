@@ -172,6 +172,7 @@ class TaskPool:
         with self.lock:
             reason = self._admission_refusal(reading)
             if reason is not None:
+                logger.warning("Refused a new browser: %s", reason)
                 raise PoolFull(f"{reason}: {CLOSE_YOURS}")
             key = new_browser_id()
             browser = self._add(key)

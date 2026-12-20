@@ -659,6 +659,7 @@ class TestReadyBrowser:
         assert ready.egress == "direct" and ready.kept_awake
         assert set(found.status()["processes"]) == {MAIN} and (await found.ready())["session_browsers"] == 0
         opened = await found.open_session("b_" + "a" * 22, "direct")
+        assert not self.is_new_launch(found, "b_" + "a" * 22)
         assert opened is ready and opened.key == "b_" + "a" * 22 and not opened.kept_awake
         assert set(found.status()["processes"]) == {MAIN, "b_" + "a" * 22}
         assert [record["key"] for record in json.loads(found.record_path.read_text())].count("b_" + "a" * 22) == 1
@@ -667,17 +668,25 @@ class TestReadyBrowser:
         keeper.cancel()
         await found.shutdown()
 
-    async def test_an_open_on_another_egress_starts_its_own_and_the_ready_browser_follows_it(self, found):
+    async def test_an_open_on_another_egress_gets_a_ready_browser_of_its_own_beside_the_default(self, found):
         found.egress.proxy = "socks5://203.0.113.5:1080"
         keeper = asyncio.create_task(found.keep_up())
-        await wait_for(lambda: len(self.readies(found)) == 1)
-        first = self.readies(found)[0]
+        await wait_for(lambda: [browser.egress for browser in self.readies(found)] == ["direct"])
         opened = await found.open_session("b_" + "b" * 22, "proxy")
-        assert opened is not first and opened.egress == "proxy"
-        await wait_for(lambda: [browser.egress for browser in self.readies(found)] == ["proxy"])
-        assert first.key not in found.browsers
+        assert opened.egress == "proxy" and self.is_new_launch(found, "b_" + "b" * 22)
+        await wait_for(lambda: sorted(browser.egress for browser in self.readies(found)) == ["direct", "proxy"])
+        await found.open_session("b_" + "c" * 22, "proxy")
+        assert not self.is_new_launch(found, "b_" + "c" * 22)
+        await wait_for(lambda: sorted(browser.egress for browser in self.readies(found)) == ["direct", "proxy"])
+        # A third egress takes the other place: the proxy's ready browser closes.
+        await found.open_session("b_" + "d" * 22, "japan")
+        await wait_for(lambda: sorted(browser.egress for browser in self.readies(found)) == ["direct", "japan"])
         keeper.cancel()
         await found.shutdown()
+
+    @staticmethod
+    def is_new_launch(found, key):
+        return any(launch["key"] == key for launch in found.launcher.launches)
 
     async def test_a_ready_browser_that_cannot_start_is_tried_again_a_minute_later(self, found):
         await found.main()

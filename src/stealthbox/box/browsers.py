@@ -58,8 +58,9 @@ RECORD = "browsers.json"
 # The spare profile copy, in the browsers folder beside the session browsers' copies.
 SPARE = ".spare"
 SPARE_MAKING = ".spare-making"
-# A browser started ahead of time, handed to the next open on its egress: Chrome took 3 to
-# 7 s to start on the Dell. Its key never matches SESSION_KEY, so no route reaches it, and
+# Browsers started ahead of time, handed to the next open on their egress: Chrome took 3 to
+# 7 s to start on the Dell. One on the default egress, and one on the last other egress an
+# open asked for (the owner switching to their Sweden proxy and back). Its key never matches SESSION_KEY, so no route reaches it, and
 # it is left out of the status the API reads (the API closes box browsers no bot holds).
 READY_PREFIX = "w_"
 READY_RETRY_SECONDS = 60.0
@@ -357,9 +358,10 @@ class Browsers:
         # stale: an opened browser gets the main browser's live cookies (pool/browser.py).
         self._spare_ready = False
         self._spare_making: asyncio.Task | None = None
-        # The egress the ready browser is started on: the last one an open asked for.
-        self._ready_egress: str | None = None
+        # The last egress other than the default an open asked for: a ready browser waits on it too.
+        self._other_egress: str | None = None
         self._ready_making: asyncio.Task | None = None
+        self._ready_making_egress: str | None = None
         self._ready_retry_after = 0.0
 
     def _lock(self, key: str) -> asyncio.Lock:
@@ -419,7 +421,8 @@ class Browsers:
                 return browser
             if browser is not None:
                 await self._discard(key)
-            self._ready_egress = egress
+            if egress != self.egress.default():
+                self._other_egress = egress
             ready = await self._take_ready(key, egress)
             if ready is not None:
                 return ready
@@ -509,7 +512,7 @@ class Browsers:
         """The ready browser on `egress`, now under `key`; None when there is none. One being
         started on it is waited for: it is closer than a launch of its own."""
         making = self._ready_making
-        if making is not None and not making.done() and self._ready_egress == egress:
+        if making is not None and not making.done() and self._ready_making_egress == egress:
             await asyncio.shield(making)
         # Found and moved with no await between: another open may take it too.
         for ready_key, browser in list(self.browsers.items()):
@@ -526,35 +529,42 @@ class Browsers:
         return None
 
     def keep_a_ready_browser(self) -> None:
-        """Start a ready browser on the egress the last open asked for (the default before
-        any), unless one runs on it or is being started; one on another egress is closed."""
+        """Start the next ready browser missing (on the default egress, then on the last other
+        one asked for), one at a time; a ready browser on an egress no longer wanted is closed."""
         if self._ready_making is not None and not self._ready_making.done():
             return
         if not self.config.ready_browser:
             return
         if time.monotonic() < self._ready_retry_after or self.running(MAIN) is None:
             return
-        wanted = self._ready_egress or self.egress.default()
+        wanted = [self.egress.default()] + [self._other_egress] * (self._other_egress is not None)
         readies = [browser for key, browser in self.browsers.items() if self.is_ready_browser(key)]
-        if any(browser.running and browser.egress == wanted for browser in readies):
+        stale = [browser.key for browser in readies if browser.egress not in wanted]
+        missing = [egress for egress in wanted
+                   if not any(browser.running and browser.egress == egress for browser in readies)]
+        if not stale and not missing:
             return
-        self._ready_making = asyncio.create_task(self._make_ready(wanted, [browser.key for browser in readies]),
+        self._ready_making_egress = missing[0] if missing else None
+        self._ready_making = asyncio.create_task(self._make_ready(self._ready_making_egress, stale),
                                                  name="ready-browser")
 
-    async def _make_ready(self, egress: str, stale: list[str]) -> None:
+    async def _make_ready(self, egress: str | None, stale: list[str]) -> None:
         for key in stale:
             async with self._lock(key):
                 if key in self.browsers:
                     await self._discard(key)
+        if egress is None:
+            return
         key = READY_PREFIX + secrets.token_hex(8)
         try:
             async with self._lock(key):
                 browser = await self._start_session(key, self.browsers[MAIN], egress)
         except Exception as error:
             # A background task's failure has no caller to reach: logged, tried again a
-            # minute later on the default egress. Opens launch browsers themselves meanwhile.
+            # minute later (the other egress dropped). Opens launch browsers themselves meanwhile.
             logger.warning("The ready browser on %s did not start: %s", egress, error)
-            self._ready_egress = None
+            if egress == self._other_egress:
+                self._other_egress = None
             self._ready_retry_after = time.monotonic() + READY_RETRY_SECONDS
             return
         # Never rested: it is there to be handed over at once.
