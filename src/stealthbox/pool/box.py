@@ -230,7 +230,10 @@ class Box:
             async with http.ws_connect(await self._socket_url(http, key), max_msg_size=0) as socket:
                 browser = BrowserSocket(socket)
                 session = (await browser.send("Target.attachToTarget", {"targetId": target, "flatten": True}))["sessionId"]
-                await browser.send("Page.navigate", {"url": url}, session)
+                await browser.send("Page.enable", {}, session)
+                # Page.navigate answers once the site does (a second through a far proxy);
+                # the page has started loading well before, and the owner sees it load.
+                await browser.send("Page.navigate", {"url": url}, session, until={"Page.frameStartedLoading"})
                 await browser.send("Target.detachFromTarget", {"sessionId": session})
 
     async def _close_idle_service_workers(self, key: str) -> list[str]:
@@ -336,7 +339,10 @@ class BrowserSocket:
         self.socket = socket
         self.next_id = 0
 
-    async def send(self, method: str, params: dict | None = None, session: str | None = None) -> dict:
+    async def send(self, method: str, params: dict | None = None, session: str | None = None,
+                   until: set[str] = frozenset()) -> dict:
+        """The command's answer; or, at the first of the events `until` from its session, if
+        that comes first, nothing."""
         self.next_id += 1
         message: dict = {"id": self.next_id, "method": method, "params": params or {}}
         if session is not None:
@@ -347,6 +353,8 @@ class BrowserSocket:
             if received.type != aiohttp.WSMsgType.TEXT:
                 raise CommandFailed(f"{method}: the socket closed")
             answer = json.loads(received.data)
+            if answer.get("method") in until and answer.get("sessionId") == session:
+                return {}
             if answer.get("id") != self.next_id:
                 continue
             if "error" in answer:

@@ -57,6 +57,19 @@ def test_the_front_page_is_sent_to_an_address(box, client, sites):
         time.sleep(0.1)
 
 
+
+def test_sending_the_front_page_returns_before_the_site_answers(box, client, sites):
+    """The owner's new browser is handed over once its page is loading: a far proxy made
+    the console wait a second more for the site's first answer."""
+    client.open(BOTS, None)
+    started = time.monotonic()
+    client.navigate(BOTS, sites.base + "/never")
+    assert time.monotonic() - started < 5
+    deadline = time.monotonic() + 10
+    while not tabs(box, BOTS)[0]["url"].endswith("/never"):
+        assert time.monotonic() < deadline, f"the front page stayed at {tabs(box, BOTS)[0]['url']}"
+        time.sleep(0.1)
+
 def test_a_tab_is_closed_from_the_browsers_side(box, client):
     client.open(BOTS, None)
     [tab] = tabs(box, BOTS)
