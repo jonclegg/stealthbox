@@ -6,12 +6,14 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 ## v2.1.12 (2026-12-19)
 
-A bot can list the owner's proxies and pick one for each browser (PR #30).
+A bot can list the owner's proxies and pick one for each browser, and the owner can open a browser of their own in the console (PR #30).
 
 **For users.**
 - `stealthbox proxies` lists the proxies a browser can leave through: the owner's own (`proxy`), and every proxy the owner's proxy directory lists, each with the place and country it leaves from. `stealthbox open --egress <egress>` opens a browser on one. Before, `--egress` took only `direct` or `proxy`. The API has the same as `GET /v1/proxies` and `POST /v1/browsers {"egress": "<egress>"}`.
 - A browser on a named proxy takes its timezone and language from that proxy's exit IP, like any other. Its WebRTC gathers no candidates (the answer in the box is set up for `STEALTHBOX_PROXY` only).
 - A browser the box refuses to open (a proxy name no proxy has, or `--egress proxy` with no proxy set) is now a 400 that points at `stealthbox proxies`. Before, the box's status was lost on the way and the bot got a 502 that pointed at `stealthbox status`.
+- The console has a **New browser** button (the + beside the tabs, and on the empty screen). It asks for an address (a search works too; empty opens Google) and where to connect from: this computer or one of the listed proxies. The browser opens already taken over, so you can use it at once, and it shares the cookies of every other browser. It stays open until you close it or hand it back. Before, only a bot could open a browser.
+- A browser you have taken over has a × on its tab that closes it. A browser its bot is driving has none: take it over first.
 - With no directory set nothing changes: `--egress` still takes `direct` and `proxy`, and a browser opened without it leaves as before.
 
 **For operators.** Nothing to do unless you want named proxies: set `STEALTHBOX_PROXY_DIRECTORY` in `box/.env` to the address of a service of yours that answers `GET` with `{"proxies": [{"name", "url", "place", "country"}]}` (`url`: `http://`, `https://` or `socks5://`, no login), then `stealthbox stop` and `stealthbox start`. The box asks it each time, so proxies added to the service need no restart. The change itself costs nothing to run; the proxies cost whatever your service does.

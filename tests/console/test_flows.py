@@ -135,6 +135,67 @@ def test_take_over_type_and_paste_then_hand_back(console, server, screen):
     assert screen.clicks() == [], "view only sent input after handing back"
 
 
+def test_the_owner_opens_a_browser_of_their_own_uses_it_and_closes_it(console, server, screen):
+    server.pool.listed_proxies = [{"egress": "ap-southeast-1", "place": "Singapore", "country": "SG"},
+                                  {"egress": "eu-north-1", "place": None, "country": None}]
+    page = console.sign_in()
+    expect(page.get_by_role("heading", name="No browsers open")).to_be_visible()
+    console.tap(page.locator("#empty-screen").get_by_role("button", name="New browser"))
+    dialog = page.get_by_role("dialog", name="New browser")
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_label("Address")).to_be_focused()
+    origin = dialog.get_by_label("Connect from")
+    expect(origin.locator("option")).to_have_text(["This computer", "Singapore (ap-southeast-1)", "eu-north-1"])
+    console.assert_fits()
+    origin.select_option("ap-southeast-1")
+    dialog.get_by_label("Address").fill("shop.example/sign-in")
+    console.tap(dialog.get_by_role("button", name="Open browser"))
+    expect(dialog).to_be_hidden()
+    [browser] = server.pool.browsers
+    assert server.pool.calls[:3] == [("open", None, "ap-southeast-1"), ("take", browser),
+                                     ("go", browser, "https://shop.example/sign-in")]
+    # It is shown, and the owner's from the start.
+    expect(page).to_have_url(re.compile(f"/console#{browser}$"))
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
+    expect(page.locator("#view-tag")).to_have_text("You have control")
+    expect(page.get_by_role("button", name="Hand back")).to_be_visible()
+
+    # Nothing typed opens Google; the bar's own button opens the dialog too.
+    console.tap(page.get_by_role("button", name="New browser"))
+    expect(dialog.get_by_label("Address")).to_have_value("")
+    expect(origin).to_have_value("ap-southeast-1")
+    origin.select_option("direct")
+    console.tap(dialog.get_by_role("button", name="Open browser"))
+    expect(dialog).to_be_hidden()
+    second = next(key for key in server.pool.browsers if key != browser)
+    assert ("open", None, "direct") in server.pool.calls and ("go", second, "https://www.google.com/") in server.pool.calls
+    expect(page.locator("#browser-title")).to_have_text("google.com")
+
+    # Closing it shows the one that is left, not "this browser has closed".
+    console.tap(page.get_by_role("button", name="Close google.com"))
+    expect(console.preview(second)).to_have_count(0)
+    expect(page.locator("#browser-title")).to_have_text("shop.example")
+    expect(page.locator("#gone-screen")).to_be_hidden()
+    assert second not in server.pool.browsers
+
+
+def test_a_browser_its_agent_drives_has_no_close_and_a_refused_open_says_why(console, server):
+    browser = server.open_browser("https://shop.example/", "Shop")
+    page = console.sign_in(browser)
+    expect(page.get_by_role("button", name="Take over")).to_be_visible()
+    expect(page.get_by_role("button", name="Close shop.example")).to_be_hidden()
+    server.pool.full = "memory is short"
+    console.allow(503)
+    console.tap(page.get_by_role("button", name="New browser"))
+    dialog = page.get_by_role("dialog", name="New browser")
+    console.tap(dialog.get_by_role("button", name="Open browser"))
+    expect(dialog.locator("#new-browser-error")).to_have_text("Memory is short.")
+    expect(dialog).to_be_visible()
+    console.tap(dialog.get_by_role("button", name="Cancel"))
+    expect(dialog).to_be_hidden()
+    assert list(server.pool.browsers) == [browser]
+
+
 def test_the_newest_shows_first_and_a_new_one_joins_the_strip(console, server):
     shop, bank = two_browsers(server)
     page = console.sign_in()

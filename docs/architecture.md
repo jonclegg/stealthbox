@@ -31,7 +31,7 @@ what is written here.
 
 ## What is in and what is out
 
-In: the box, a browser per bot, the agent, tasks, the CLI, the console (watch, take over, hand back),
+In: the box, a browser per bot, the agent, tasks, the CLI, the console (watch, take over, hand back, open a browser of the owner's own and close it),
 `stealthbox share` (a Cloudflare quick tunnel), the installers, the smoke test, one
 document for bots.
 
@@ -227,7 +227,9 @@ in the console, so it is a `stealthbox ...` command where one helps (an unknown 
 | `GET /v1/changes?after=<n>&wait=25` | device | a counter that moves whenever any task changes, and when a browser opens, closes, is taken over or handed back, or its front page's address changes (read at each pool check) |
 | `POST /v1/browsers` | token | `{"site": "example.com"}` (optional; it picks the way out): open a browser for a bot. `201` the browser with `cdp` and `input`, its addresses on the caller's computer; `503` when memory, swap, pinned RAM or Linux PSI memory pressure is short (the bot closes a browser it opened itself or waits; next `stealthbox close <your browser's id>`); `502` when the box could not open it |
 | `GET /v1/browsers`, `GET /v1/browsers/{id}` | device | the open bots' browsers, newest first; one |
-| `POST /v1/browsers/{id}/close` | token | close it, its cookies copied back first, and runs queued in it end failed: `{"closed": true}` once it has closed; `504` while it is still closing |
+| `POST /v1/browsers/{id}/close` | device | close it, its cookies copied back first, and runs queued in it end failed: `{"closed": true}` once it has closed; `504` while it is still closing. From the console (no token) only a browser the owner has taken over: `409` otherwise |
+| `POST /v1/console/browsers` | device | `{"address", "egress"}` (both optional): the owner opens a browser of their own in the console. It is taken over at once and its front page sent to the address: a web address as typed (`https://` before a bare `example.com`; only `http` and `https`), a Google search for anything else, Google for none. `201` the browser, `held: true`, no `cdp`; `400`, `502` and `503` as `POST /v1/browsers`, and `502` when it opened but did not take the address (it stays open and the owner's) |
+| `GET /v1/proxies` | device | the proxies a browser can leave through, for a bot (`stealthbox proxies`) and for the console's New browser dialog |
 | `POST /v1/browsers/{id}/take`, `/give` | device | the owner takes it over in the console (the box refuses outside input, a help run in it holds) or hands it back; the browser |
 | `GET /v1/browsers/{id}/shot` | device | `image/jpeg`: its screen now, from its X display (a resting browser is not woken), at most 640 px wide |
 | `GET /viewer/{id}` (WebSocket) | device | a browser's live screen (RFB over WebSocket) |
@@ -287,6 +289,8 @@ GET /v1/browsers     {"browsers": [{"id": "b_...", "opened": 1700000000.0, "url"
                      (`url` and `title`: its front page at the last pool check; `held`: the owner has it in the
                       console; `helping`: the task working or waiting in it)
 POST /v1/browsers/{id}/close   {"closed": true}
+POST /v1/console/browsers   [{"address": "example.com" | "words to search", "egress": "..."}]
+                     201 the browser as GET /v1/browsers gives it, "held": true
 GET /v1/devices      {"devices": [{"id": "...", "label": "iPhone · Safari", "host": "...", "signed_in": 1700000000.0,
                                    "expires": 1702592000.0, "current": false}]}
 POST /v1/devices/{id}/sign-out   {"signed_out": 1}
@@ -532,7 +536,8 @@ One page application with no build step, plus the sign-in page and the one-time 
 all on one stylesheet. It shows the open browsers and nothing else: one bar along the top
 with every open browser as a tab, a small preview and its site (`GET /v1/browsers/{id}/shot`),
 and the picked one live under it, edge to edge (the WebSocket `/viewer/{id}`), **Take over** and **Hand back** (`POST /v1/browsers/{id}/take`,
-`/give`), and Settings, a dialog over the console (the password behind a Change button, devices,
+`/give`), **New browser** (a dialog: an address and where to connect from; `POST /v1/console/browsers`), a × on the tab of
+a browser the owner holds (`POST /v1/browsers/{id}/close`), and Settings, a dialog over the console (the password behind a Change button, devices,
 the address for other devices, the version, and the model key only when it is missing).
 The console never asks anyone anything: a step only the owner can do reaches them through
 their bot, with a link to the console at that browser (`/console#<browser id>`).

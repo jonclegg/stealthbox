@@ -46,6 +46,10 @@ class Pool(Protocol):
 
     def give(self, key: str) -> None: ...
 
+    def go(self, key: str, url: str) -> None:
+        """Send its front page to `url`. Raises BoxError when the browser did not take the command."""
+        ...
+
     def shot(self, key: str) -> bytes:
         """Its screen now, a JPEG at most 640 px wide, waking nothing. Raises SurfaceError when
         the display cannot be read."""

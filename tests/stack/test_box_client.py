@@ -1,9 +1,11 @@
 """The box client's browser commands, through the control server to real Chromium: cookies
-both ways, closing a tab without Patchright, and the checks that keep a browser healthy."""
+both ways, sending the front page to an address, closing a tab without Patchright, and the
+checks that keep a browser healthy."""
 
 from __future__ import annotations
 
 import json
+import time
 import urllib.request
 
 import pytest
@@ -44,6 +46,15 @@ def test_cookies_go_from_a_bots_browser_to_the_main_one(box, client):
     assert copied and copied[0]["value"] == "amy"
     client.set_cookies(None, copied)
     assert [cookie["value"] for cookie in client.cookies(None) if cookie["name"] == "member"] == ["amy"]
+
+
+def test_the_front_page_is_sent_to_an_address(box, client, sites):
+    client.open(BOTS, None)
+    client.navigate(BOTS, sites.base + "/shop/")
+    deadline = time.monotonic() + 20
+    while tabs(box, BOTS)[0]["url"] != sites.base + "/shop/":
+        assert time.monotonic() < deadline, f"the front page stayed at {tabs(box, BOTS)[0]['url']}"
+        time.sleep(0.1)
 
 
 def test_a_tab_is_closed_from_the_browsers_side(box, client):

@@ -114,6 +114,13 @@ class Box:
         targets = self._request("GET", f"/sessions/{key}/json/list", None, self.call_seconds)
         return [target for target in targets if target["type"] == "page"]
 
+    def navigate(self, key: str, url: str) -> None:
+        """Send a session browser's front page to `url`; back once the page is on its way."""
+        pages = self.pages(key)
+        if not pages:
+            raise BoxError(f"browser {key} has no page to send to {url}")
+        self._run(self._navigate(key, pages[0]["id"], url))
+
     def input(self, key: str, target: str, actions: list[dict]) -> list[float]:
         """Deliver native input to a page of a session browser; the real pointer afterwards, in
         viewport CSS pixels."""
@@ -217,6 +224,14 @@ class Box:
             async with http.ws_connect(await self._socket_url(http, key), max_msg_size=0) as socket:
                 browser = BrowserSocket(socket)
                 return [await browser.send(method, params) for method, params in commands]
+
+    async def _navigate(self, key: str, target: str, url: str) -> None:
+        async with self._session(key) as http:
+            async with http.ws_connect(await self._socket_url(http, key), max_msg_size=0) as socket:
+                browser = BrowserSocket(socket)
+                session = (await browser.send("Target.attachToTarget", {"targetId": target, "flatten": True}))["sessionId"]
+                await browser.send("Page.navigate", {"url": url}, session)
+                await browser.send("Target.detachFromTarget", {"sessionId": session})
 
     async def _close_idle_service_workers(self, key: str) -> list[str]:
         async with aiohttp.ClientSession() as http:

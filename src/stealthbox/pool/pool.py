@@ -239,6 +239,18 @@ class TaskPool:
         by the takeover carries on."""
         self._hold(key, False)
 
+    def go(self, key: str, url: str) -> None:
+        """Send the browser's front page to `url`, for the owner who opened it in the console.
+        Returns once the page is on its way; BoxError when the browser did not take the command."""
+        with self.lock:
+            self._open_browser(key)
+        self.box.navigate(key, url)
+        with self.lock:
+            if key in self.browsers:
+                # Shown at once; the next check reads the page's own address and title.
+                self.fronts[key] = Front(url, "")
+        self.store.note_change()
+
     def shot(self, key: str) -> bytes:
         """The browser's screen now, a JPEG at most SHOT_WIDTH wide, from its X display: a
         resting browser is not woken."""

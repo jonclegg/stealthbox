@@ -67,12 +67,12 @@ async def test_a_way_out_the_box_refuses_is_the_callers_400_not_a_box_fault(api,
     assert (await response.json())["next"] == "stealthbox proxies"
 
 
-async def test_the_proxies_are_listed_for_a_bot_with_the_token(api, bearer, pool, monkeypatch):
+async def test_the_proxies_are_listed_for_a_bot_and_for_the_console(api, bearer, device, pool, monkeypatch):
     assert await (await api.get("/v1/proxies", headers=bearer)).json() == {"proxies": []}
     pool.listed_proxies = [{"egress": "proxy", "place": None, "country": None},
                            {"egress": "tokyo", "place": "Tokyo", "country": "JP"}]
     assert await (await api.get("/v1/proxies", headers=bearer)).json() == {"proxies": pool.listed_proxies}
-    assert (await api.get("/v1/proxies")).status == 403
+    assert await (await api.get("/v1/proxies", headers=device)).json() == {"proxies": pool.listed_proxies}
 
     def unreachable():
         raise BoxError("the proxy directory at http://relay/proxies could not be asked", status=502)
@@ -127,6 +127,74 @@ async def test_a_bot_closes_its_browser(api, bearer, device, pool):
     response = await api.post(f"/v1/browsers/{browser}/close", headers=bearer)
     assert response.status == 200 and await response.json() == {"closed": True}
     assert (await api.get(f"/v1/browsers/{browser}", headers=device)).status == 404
+
+
+async def test_the_owner_closes_in_the_console_only_a_browser_they_have_taken_over(api, device, pool):
+    browser = pool.add_browser()
+    refused = await api.post(f"/v1/browsers/{browser}/close", headers=device)
+    assert refused.status == 409
+    assert await refused.json() == {"error": "take the browser over before closing it", "next": None}
+    assert browser in pool.browsers
+    await api.post(f"/v1/browsers/{browser}/take", headers=device)
+    closed = await api.post(f"/v1/browsers/{browser}/close", headers=device)
+    assert closed.status == 200 and browser not in pool.browsers
+
+
+async def test_the_owner_opens_a_browser_in_the_console_taken_over_and_at_google(api, device, pool):
+    before = await changes(api, device)
+    response = await api.post("/v1/console/browsers", headers=device)
+    assert response.status == 201
+    browser = await response.json()
+    key = browser["id"]
+    assert pool.calls == [("open", None), ("take", key), ("go", key, "https://www.google.com/")]
+    # No CDP address: that is a bot's, and only the token gets one.
+    assert browser == {"id": key, "opened": pool.browsers[key].opened, "url": "https://www.google.com/", "title": "",
+                       "held": True, "helping": None, "egress": "direct"}
+    assert await changes(api, device) > before
+
+
+@pytest.mark.parametrize("typed, address", [
+    ("example.com", "https://example.com"),
+    ("  Example.com/sign-in?next=/a  ", "https://Example.com/sign-in?next=/a"),
+    ("http://example.com/", "http://example.com/"),
+    ("HTTPS://example.com/", "HTTPS://example.com/"),
+    ("localhost:8000/x.html", "https://localhost:8000/x.html"),
+    ("", "https://www.google.com/"),
+    ("   ", "https://www.google.com/"),
+    ("weather", "https://www.google.com/search?q=weather"),
+    ("coffee makers under $50", "https://www.google.com/search?q=coffee+makers+under+%2450"),
+    ("javascript:alert(1)", "https://www.google.com/search?q=javascript%3Aalert%281%29"),
+])
+async def test_what_the_owner_types_is_an_address_or_a_search(api, device, pool, typed, address):
+    response = await api.post("/v1/console/browsers", json={"address": typed}, headers=device)
+    assert response.status == 201 and pool.calls[-1][2] == address
+
+
+@pytest.mark.parametrize("typed", ["file:///etc/passwd", "chrome://settings", "https://", 7, "x" * 2001])
+async def test_an_address_that_is_not_the_webs_opens_no_browser(api, device, pool, typed):
+    response = await api.post("/v1/console/browsers", json={"address": typed}, headers=device)
+    assert response.status == 400 and pool.calls == []
+
+
+async def test_the_owner_names_the_way_out_for_their_browser(api, device, pool, monkeypatch):
+    response = await api.post("/v1/console/browsers", json={"egress": "ap-southeast-1"}, headers=device)
+    assert response.status == 201 and pool.calls[0] == ("open", None, "ap-southeast-1")
+    assert (await api.post("/v1/console/browsers", json={"egress": "Not A Name"}, headers=device)).status == 400
+    pool.full = "memory is short"
+    full = await api.post("/v1/console/browsers", headers=device)
+    assert full.status == 503 and await full.json() == {"error": "memory is short", "next": None}
+
+
+async def test_a_browser_that_opened_but_did_not_go_to_the_address_says_so_and_stays_the_owners(api, device, pool,
+                                                                                                monkeypatch):
+    def stuck(key, url):
+        raise BoxError("a browser command through the box failed: TimeoutError")
+    monkeypatch.setattr(pool, "go", stuck)
+    response = await api.post("/v1/console/browsers", json={"address": "example.com"}, headers=device)
+    assert response.status == 502
+    assert "opened but did not go to https://example.com" in (await response.json())["error"]
+    [browser] = (await (await api.get("/v1/browsers", headers=device)).json())["browsers"]
+    assert browser["held"], "open and the owner's, to use or close"
 
 
 async def test_a_browser_shows_the_task_helping_in_it(api, bearer, device, pool, store):

@@ -105,6 +105,11 @@ class FakePool:
         self.calls.append(("give", key))
         self._hold(key, False)
 
+    def go(self, key: str, url: str) -> None:
+        self.calls.append(("go", key, url))
+        self._browser(key).url = url
+        self.store.note_change()
+
     def shot(self, key: str) -> bytes:
         return self._browser(key).shot
 

@@ -105,6 +105,7 @@ class FakeBox:
         self.running: dict[str, dict] = {}          # what GET / says the box runs
         self.pages_of: dict[str, list[dict]] = {}
         self.held_calls: list[tuple[str, bool]] = []
+        self.navigations: list[tuple[str, str]] = []
         self.closed: list[str] = []
 
     def ready(self) -> bool:
@@ -122,6 +123,10 @@ class FakeBox:
     def held(self, key: str, held: bool) -> None:
         self.probe("held")
         self.held_calls.append((key, held))
+
+    def navigate(self, key: str, url: str) -> None:
+        self.probe("navigate")
+        self.navigations.append((key, url))
 
     def close(self, key: str) -> bool:
         self.probe("close")
@@ -315,6 +320,16 @@ def test_taking_over_holds_the_browser_in_the_box_and_pauses_its_help_run_until_
     assert world.box.held_calls[-1] == (browser.key, False) and not world.pool.view(browser.key)["held"]
     assert not world.store.state("task-one").paused and browser.pauses == [True, False]
     assert world.store.changes > changes + 1
+
+
+def test_the_owner_sends_a_browser_to_an_address_and_it_shows_at_once(world):
+    browser = world.open()
+    changes = world.store.changes
+    world.pool.go(browser.key, "https://www.google.com/")
+    assert world.box.navigations == [(browser.key, "https://www.google.com/")]
+    assert world.pool.view(browser.key)["url"] == "https://www.google.com/" and world.store.changes == changes + 1
+    with pytest.raises(NoSuchBrowser):
+        world.pool.go("b_" + "0" * 22, "https://www.google.com/")
 
 
 def test_taking_over_a_browser_whose_run_has_ended_or_asks_is_no_failure(world):
