@@ -704,6 +704,36 @@ class TestReadyBrowser:
         keeper.cancel()
         await found.shutdown()
 
+    async def test_a_ready_browser_and_the_spare_are_made_again_when_old(self, found, monkeypatch):
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: len(self.readies(found)) == 1 and found._spare_ready)
+        first, copied = self.readies(found)[0], found._spare_made
+        monkeypatch.setattr(browsers_module, "MADE_AHEAD_SECONDS", 0.0)
+        await wait_for(lambda: first.key not in found.browsers and found._spare_made != copied)
+        keeper.cancel()
+        await found.shutdown()
+
+    async def test_near_the_pressure_line_what_is_ready_stays_and_nothing_more_is_made(self, found):
+        reading = {"ram": 0.3}
+        found.memory = lambda: MemoryReading(commit=0.3, ram=reading["ram"])
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: len(self.readies(found)) == 1)
+        ready = self.readies(found)[0]
+        reading["ram"] = 0.75
+        await found.open_session("b_" + "e" * 22, "direct")
+        await asyncio.sleep(0.2)
+        assert self.readies(found) == [] and ready.key == "b_" + "e" * 22
+        keeper.cancel()
+        await found.shutdown()
+
+    async def test_turned_off_a_ready_browser_left_running_is_closed(self, found):
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: len(self.readies(found)) == 1)
+        found.config = BoxConfig(**{**found.config.__dict__, "ready_browser": False})
+        await wait_for(lambda: self.readies(found) == [])
+        keeper.cancel()
+        await found.shutdown()
+
     async def test_a_ready_browser_that_cannot_start_is_tried_again_a_minute_later(self, found):
         await found.main()
         found.launcher.failure = BrowserError("Chrome failed to start", 502)

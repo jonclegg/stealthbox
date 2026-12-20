@@ -71,6 +71,13 @@ READY_RETRY_SECONDS = 60.0
 # again. On the Dell, with four browsers open, two ready ones and a copy filling the page
 # cache in the container's 6 GB, the API refused a fifth browser (25% memory pressure).
 CALM_SECONDS = 60.0
+# Below the pressure line by this much RAM before they come back: their own memory pushed
+# it over again, and they would close and start again every minute.
+CALM_RAM_MARGIN = 0.15
+# A spare copy or ready browser older than this is made again: a new browser gets the main
+# browser's live cookies, but not its site data (local storage, IndexedDB) nor the cookies
+# it has dropped since, and a ready browser keeps the exit IP and timezone it started on.
+MADE_AHEAD_SECONDS = 1800.0
 # Left out of a session browser's profile copy: caches the browser rebuilds, the open tabs
 # (a session browser starts with a blank tab, not the main browser's), and the lock files
 # that would tell Chrome the profile is in use.
@@ -364,9 +371,11 @@ class Browsers:
         # browsers opening at once both chose :100 while neither had started yet.
         self._displays: set[int] = set()
         # A copy of the main profile made ahead of time, so an open need not wait for one:
-        # copying a 900 MB profile took 10 s of a 25 s open on the Dell. Its logins are not
-        # stale: an opened browser gets the main browser's live cookies (pool/browser.py).
+        # copying a 900 MB profile took 10 s of a 25 s open on the Dell. An opened browser
+        # gets the main browser's live cookies (pool/browser.py); the rest of the copy is at
+        # most MADE_AHEAD_SECONDS old.
         self._spare_ready = False
+        self._spare_made = 0.0
         self._spare_making: asyncio.Task | None = None
         # The last egress other than the default an open asked for: a ready browser waits on it too.
         self._other_egress: str | None = None
@@ -477,7 +486,8 @@ class Browsers:
         copy of its own beside the spare being made took 18 s on the Dell, the two copies
         slowing each other, where the spare was at most a copy away."""
         if self._spare_making is not None and not self._spare_making.done():
-            await asyncio.shield(self._spare_making)
+            # Its failure is its own (logged): the open copies the profile itself.
+            await asyncio.wait([self._spare_making])
         if not self._spare_ready:
             return False
         await asyncio.to_thread(remove_tree, profile)
@@ -490,20 +500,31 @@ class Browsers:
         os.rename(self.config.browsers_dir / SPARE, profile)
         return True
 
-    def memory_is_calm(self) -> bool:
-        """No memory pressure now (as resting reads it: RAM or PSI) nor for CALM_SECONDS."""
+    def memory_is_calm(self) -> bool | None:
+        """True: no memory pressure now (as resting reads it: RAM or PSI) nor for CALM_SECONDS,
+        and RAM CALM_RAM_MARGIN below it, so more may be made. False: tight, what was made
+        ahead gives way. None: neither; what is made stays, nothing more is made."""
         reading = self.memory() if self.memory is not None else None
         if reading is not None and (reading.ram > self.config.rest_ram_pressure
                                     or reading.psi_some_10 > self.config.rest_psi_pressure):
             self._tight_until = time.monotonic() + CALM_SECONDS
-        return time.monotonic() >= self._tight_until
+        calm = time.monotonic() >= self._tight_until
+        if calm and reading is not None and reading.ram > self.config.rest_ram_pressure - CALM_RAM_MARGIN:
+            # Not tight, but too close to make more: what is ready stays.
+            return None
+        return calm
 
     def keep_a_spare(self) -> None:
-        """Start making the spare profile copy, unless one is ready or being made."""
-        if not self.memory_is_calm():
+        """Start making the spare profile copy, unless one is ready (and not too old) or
+        being made."""
+        if self.memory_is_calm() is not True:
             return
-        if self._spare_ready or (self._spare_making is not None and not self._spare_making.done()):
+        if self._spare_making is not None and not self._spare_making.done():
             return
+        if self._spare_ready and time.monotonic() - self._spare_made < MADE_AHEAD_SECONDS:
+            return
+        # Down before the copy starts: an open must not take the spare while it is replaced.
+        self._spare_ready = False
         main = self.running(MAIN)
         if main is not None:
             self._spare_making = asyncio.create_task(self._make_spare(main.profile), name="spare-profile")
@@ -515,6 +536,7 @@ class Browsers:
             await asyncio.to_thread(copy_profile, source, making)
             await asyncio.to_thread(remove_tree, spare)
             await asyncio.to_thread(os.rename, making, spare)
+            self._spare_made = time.monotonic()
         except OSError as error:
             # A background task's failure has no caller to reach: logged, and the next
             # keep_up pass tries again. Opens copy the profile themselves meanwhile.
@@ -533,7 +555,8 @@ class Browsers:
         started on it is waited for: it is closer than a launch of its own."""
         making = self._ready_making
         if making is not None and not making.done() and self._ready_making_egress == egress:
-            await asyncio.shield(making)
+            # Its failure is its own (logged): the open launches a browser itself.
+            await asyncio.wait([making])
         # Found and moved with no await between: another open may take it too.
         for ready_key, browser in list(self.browsers.items()):
             if self.is_ready_browser(ready_key) and browser.running and browser.egress == egress:
@@ -550,20 +573,22 @@ class Browsers:
 
     def keep_a_ready_browser(self) -> None:
         """Start the next ready browser missing (on the default egress, then on the last other
-        one asked for), one at a time; a ready browser on an egress no longer wanted is closed."""
+        one asked for), one at a time. One on an egress no longer wanted, one too old, and all
+        of them while memory is tight or the setting is off, are closed."""
         if self._ready_making is not None and not self._ready_making.done():
             return
-        if not self.config.ready_browser:
-            return
-        if time.monotonic() < self._ready_retry_after or self.running(MAIN) is None:
-            return
+        calm = self.memory_is_calm()
         wanted = [self.egress.default()] + [self._other_egress] * (self._other_egress is not None)
-        if not self.memory_is_calm():
+        if not self.config.ready_browser or calm is False or self.running(MAIN) is None:
             wanted = []
         readies = [browser for key, browser in self.browsers.items() if self.is_ready_browser(key)]
-        stale = [browser.key for browser in readies if browser.egress not in wanted]
+        stale = [browser.key for browser in readies
+                 if browser.egress not in wanted or time.time() - browser.opened >= MADE_AHEAD_SECONDS]
         missing = [egress for egress in wanted
-                   if not any(browser.running and browser.egress == egress for browser in readies)]
+                   if not any(browser.running and browser.egress == egress and browser.key not in stale
+                              for browser in readies)]
+        if calm is not True or time.monotonic() < self._ready_retry_after:
+            missing = []
         if not stale and not missing:
             return
         self._ready_making_egress = missing[0] if missing else None
@@ -574,7 +599,9 @@ class Browsers:
         for key in stale:
             async with self._lock(key):
                 if key in self.browsers:
-                    await self._discard(key)
+                    # Shielded: cancelled at shutdown half way, the browser would be out of
+                    # the list with its Chrome and display still running.
+                    await asyncio.shield(self._discard(key))
         if egress is None:
             return
         key = READY_PREFIX + secrets.token_hex(8)
@@ -750,9 +777,10 @@ class Browsers:
         """Close every browser: session browsers together, then the main one, which holds the
         profile that outlives this: one after another, several browsers could outlast
         the container's stop grace."""
-        for task in (self._spare_making, self._ready_making):
-            if task is not None:
-                task.cancel()
+        made_ahead = [task for task in (self._spare_making, self._ready_making) if task is not None]
+        for task in made_ahead:
+            task.cancel()
+        await asyncio.gather(*made_ahead, return_exceptions=True)
         tasks = [key for key in self.browsers if key != MAIN]
         await asyncio.gather(*(self._discard(key) for key in tasks))
         if MAIN in self.browsers:
