@@ -13,6 +13,7 @@
     GET  /sessions/<key>/json/version|list     a session browser's, as above
     GET  /sessions/<key>/devtools/<path>
     GET  /egress[?site=], POST /egress/report  egress.py (the report with the API token)
+    GET  /proxies                 the proxies a bot may name as an egress (egress.py)
 
 The main browser is the home of the saved profile: only Stealthbox itself reaches it, with
 the API token, and only the API lists, opens, closes and holds browsers. A bot drives a
@@ -36,6 +37,7 @@ from stealthbox.agent.types import Cursor
 from stealthbox.box import cdp, egress as egress_module, geometry, input as native_input, resting
 from stealthbox.box.browsers import IMAGE_FONTS, RENDER_NODE, Browser, BrowserError, Browsers, Launcher
 from stealthbox.box.egress import Egress, EgressError
+from stealthbox.box.proxy_directory import ProxyDirectory
 from stealthbox.box.geoip import GeoIP
 from stealthbox.box.guards import host_is_loopback, origin_is_allowed
 from stealthbox.box.persona import Catalogue, Host
@@ -282,6 +284,10 @@ async def handle_egress(request: web.Request) -> web.Response:
     return web.json_response(await request.app[EGRESS].describe(request.query.get("site")))
 
 
+async def handle_proxies(request: web.Request) -> web.Response:
+    return web.json_response({"proxies": await request.app[EGRESS].proxies()})
+
+
 async def handle_egress_report(request: web.Request) -> web.Response:
     """What a page on an egress showed. Moves the site when the evidence settles it, and
     then drops the protection vendor's cookies for it from the main browser, so the
@@ -322,6 +328,7 @@ def make_app(browsers: Browsers, egress: Egress, token_file: Path) -> web.Applic
     app.router.add_get("/sessions/{key}/devtools/{path:.+}", handle_session_devtools)
     app.router.add_get("/egress", handle_egress)
     app.router.add_post("/egress/report", handle_egress_report)
+    app.router.add_get("/proxies", handle_proxies)
     app.cleanup_ctx.append(run_browsers)
     return app
 
@@ -348,7 +355,8 @@ async def run_browsers(app: web.Application):
 def build(config: BoxConfig) -> web.Application:
     geoip = GeoIP(config.cache_dir, config.geoip_timeout_seconds, config.geoip_refresh_seconds,
                   config.geoip_request_seconds, config.geoip_download_seconds)
-    egress = Egress(config.egress_table_path, config.proxy, geoip.exit_ip, config.default_egress)
+    directory = ProxyDirectory(config.proxy_directory) if config.proxy_directory else None
+    egress = Egress(config.egress_table_path, config.proxy, geoip.exit_ip, config.default_egress, directory)
     host = Host.detect(RENDER_NODE, IMAGE_FONTS)
     launcher = Launcher(config, geoip, egress, host, Catalogue.load())
     return make_app(Browsers(config, launcher, egress), egress, Data(config.data_dir).api_token)

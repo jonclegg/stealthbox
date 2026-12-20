@@ -17,6 +17,7 @@ from stealthbox.box import browsers as browsers_module, chrome, launcher
 from stealthbox.box.browsers import BrowserError, Launcher
 from stealthbox.box.displays import Display
 from stealthbox.box.egress import Egress
+from stealthbox.box.proxy_directory import NamedProxy
 from stealthbox.box.geoip import GeoError, Place
 from stealthbox.box.persona import Catalogue, Host
 from stealthbox.config import BoxConfig
@@ -193,6 +194,33 @@ async def test_a_proxy_without_a_login_goes_to_chrome_itself(tmp_path):
     found = Launcher(config, None, None, Host("x86_64", None, frozenset()), Catalogue.load())
     await found.start()
     assert found.relay is None and found.proxy_server(config.proxy) == "socks5://203.0.113.5:1080"
+
+
+async def test_a_named_proxy_goes_to_chrome_itself_never_through_the_own_proxys_relay(tmp_path):
+    config = BoxConfig(data_dir=tmp_path, proxy="http://user:pass@127.0.0.1:1", proxy_relay_port=0)
+    found = Launcher(config, None, None, Host("x86_64", None, frozenset()), Catalogue.load())
+    await found.start()
+    try:
+        assert found.proxy_server("socks5://relay.example:10829") == "socks5://relay.example:10829"
+    finally:
+        await found.close()
+
+
+async def test_a_browser_on_a_named_proxy_is_placed_by_and_pointed_at_that_proxy(launch_setup):
+    setup = launch_setup
+    tokyo = NamedProxy("tokyo", "socks5://relay.example:10829", "Tokyo", "JP")
+    setup.launcher.egress.directory = SimpleNamespace(proxies=lambda: [tokyo])
+    placed_through = []
+    place = setup.geo.place
+    setup.geo.place = lambda proxy: placed_through.append(proxy) or place(proxy)
+    browser = await setup.launcher.launch("s_one", "12345", setup.profile,
+                                          Display(100, Path("/run/stealthbox/screens/100")), "tokyo")
+    plan = json.loads(setup.started[1][1].stdin.written)
+    assert placed_through == ["socks5://relay.example:10829"]
+    assert "--proxy-server=socks5://relay.example:10829" in plan["arguments"]
+    # No WebRTC answer is set up for a named proxy: its browser runs under no group of its own.
+    assert plan["group"] is None
+    assert browser.egress == "tokyo" and setup.launcher.egress.exit_ips == {}
 
 
 def test_ports_are_taken_upward_from_5100_skipping_busy_ones(tmp_path):

@@ -35,7 +35,7 @@ import aiohttp
 
 from stealthbox.box import cdp, chrome, displays, input as native_input, processes
 from stealthbox.box.displays import Display
-from stealthbox.box.egress import Egress
+from stealthbox.box.egress import PROXY, Egress
 from stealthbox.box.geoip import GeoError, GeoIP
 from stealthbox.box.persona import GPU, Catalogue, Host, PersonaError, Request, assemble, rendering_for
 from stealthbox.box.processes import AdoptedProcess, Process
@@ -238,9 +238,9 @@ class Launcher:
             self.udp_answer.close()
 
     def proxy_server(self, proxy: str) -> str:
-        """--proxy-server for a proxy: the local relay when it needs a login, which Chrome
-        cannot send itself; else the proxy itself."""
-        return self.relay.url if self.relay is not None else proxy
+        """--proxy-server for a proxy: the local relay when it is the box's own and needs a
+        login, which Chrome cannot send itself; else the proxy itself."""
+        return self.relay.url if self.relay is not None and proxy == self.config.proxy else proxy
 
     def on_gpu(self) -> bool:
         return rendering_for(self.config.persona, self.host) == GPU
@@ -258,13 +258,15 @@ class Launcher:
         raise BrowserError("no free port for Chrome's CDP", 503)
 
     async def launch(self, key: str, seed: str, profile: Path, display: Display, egress: str) -> Browser:
-        proxy = self.egress.proxy_for(egress)
+        proxy = await self.egress.proxy_url(egress)
         try:
             place = await asyncio.to_thread(self.geoip.place, proxy)
         except GeoError as error:
             raise BrowserError(f"GeoIP resolution failed: {error}", 502) from error
         group = None
-        if proxy is not None and self.udp_answer is not None:
+        # The WebRTC answer is set up for the box's own proxy: a named proxy's browser keeps
+        # its UDP to the proxy, and gathers no WebRTC candidates.
+        if egress == PROXY and self.udp_answer is not None:
             try:
                 group = self.udp_answer.answer_with(place.exit_ip)
             except RuntimeError as error:

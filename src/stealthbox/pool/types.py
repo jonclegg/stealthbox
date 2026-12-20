@@ -17,9 +17,14 @@ class Pool(Protocol):
     # Bots' browsers. A browser the pool does not have open raises NoSuchBrowser.
 
     def open(self, site: str | None, egress: str | None = None) -> dict:
-        """Open a browser for a bot, on `egress` ("direct" or "proxy"), else on the way out
-        `site` needs; its view. Blocks while it
+        """Open a browser for a bot, on `egress` ("direct", "proxy" or a proxy `proxies`
+        lists), else on the way out `site` needs; its view. Blocks while it
         opens. Raises PoolFull when none may open now, BoxError when the box failed."""
+        ...
+
+    def proxies(self) -> list[dict]:
+        """The proxies a bot may name as an egress: [{"egress", "place", "country"}]. Raises
+        BoxError when the box, or the owner's proxy directory, could not be asked."""
         ...
 
     def view(self, key: str) -> dict:

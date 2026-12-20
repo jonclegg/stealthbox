@@ -4,6 +4,17 @@ Newest first. Each entry says what changed for its users and what an operator mu
 
 **Releasing.** Set the version in `pyproject.toml` and `src/stealthbox/__init__.py`, head the release's entry `## v<version> (date)`, merge, run the bot-check module's `check-public.sh` against `main`, then push the tag `v<version>`. `.github/workflows/release.yml` builds the image for amd64 and arm64, pushes `ghcr.io/jonclegg/stealthbox:v<version>` and `:latest`, and publishes the release with this entry as its notes, marked latest (the installers install the latest `v*` release).
 
+## v2.1.12 (2026-12-19)
+
+A bot can list the owner's proxies and pick one for each browser (PR #30).
+
+**For users.**
+- `stealthbox proxies` lists the proxies a browser can leave through: the owner's own (`proxy`), and every proxy the owner's proxy directory lists, each with the place and country it leaves from. `stealthbox open --egress <egress>` opens a browser on one. Before, `--egress` took only `direct` or `proxy`. The API has the same as `GET /v1/proxies` and `POST /v1/browsers {"egress": "<egress>"}`.
+- A browser on a named proxy takes its timezone and language from that proxy's exit IP, like any other. Its WebRTC gathers no candidates (the answer in the box is set up for `STEALTHBOX_PROXY` only).
+- With no directory set nothing changes: `--egress` still takes `direct` and `proxy`, and a browser opened without it leaves as before.
+
+**For operators.** Nothing to do unless you want named proxies: set `STEALTHBOX_PROXY_DIRECTORY` in `box/.env` to the address of a service of yours that answers `GET` with `{"proxies": [{"name", "url", "place", "country"}]}` (`url`: `http://`, `https://` or `socks5://`, no login), then `stealthbox stop` and `stealthbox start`. The box asks it each time, so proxies added to the service need no restart. The change itself costs nothing to run; the proxies cost whatever your service does.
+
 ## v2.1.11 (2026-12-18)
 
 A bot can ask for the proxy by name (PR #29).

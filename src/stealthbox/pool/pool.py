@@ -190,6 +190,9 @@ class TaskPool:
         self.store.note_change()
         return self.view(key)
 
+    def proxies(self) -> list[dict]:
+        return self.box.proxies()
+
     def view(self, key: str) -> dict:
         """The browser as the API gives it; NoSuchBrowser unless it is open."""
         helping = self.store.helping(key)

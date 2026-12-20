@@ -75,12 +75,18 @@ class Box:
         return True
 
     def open(self, key: str, site: str | None, egress: str | None = None) -> Opened:
-        """Open a session browser, or find it running: a new one on `egress`, else on the egress
-        `site` needs, else on the box's default. A running one on another egress is refused (409)."""
+        """Open a session browser, or find it running: a new one on `egress` ("direct", "proxy"
+        or a named proxy), else on the egress `site` needs, else on the box's default. A running
+        one on another egress is refused (409)."""
         body = {"egress": egress} if egress else {"site": site} if site else {}
         answer = self._request("POST", f"/sessions/{key}/open", body, self.open_seconds, authorised=True)
         return Opened(display=answer["display"], rfb_socket=answer["rfb_socket"], egress=answer["egress"],
                       opened=answer["opened"])
+
+    def proxies(self) -> list[dict]:
+        """The proxies a bot may name as an egress: each one's `egress`, and its `place` and
+        `country` when the owner's proxy directory says."""
+        return self._request("GET", "/proxies", None, self.call_seconds)["proxies"]
 
     def close(self, key: str) -> bool:
         return self._request("POST", f"/sessions/{key}/close", {}, self.open_seconds, authorised=True)["terminated"]

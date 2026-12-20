@@ -28,6 +28,7 @@ DOCUMENTED = {
     ("POST", "/v1/tasks/{id}/close", "device"),
     ("GET", "/v1/changes", "device"),
     ("POST", "/v1/browsers", "token"),
+    ("GET", "/v1/proxies", "token"),
     ("GET", "/v1/browsers", "device"),
     ("GET", "/v1/browsers/{id}", "device"),
     ("POST", "/v1/browsers/{id}/close", "token"),

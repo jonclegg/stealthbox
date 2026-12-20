@@ -274,7 +274,10 @@ GET /v1/smoke/{id}   {"id": "<smoke id>", "state": "running" | "done",
 GET /v1/tasks        {"tasks": [ ...each task as above, without entries... ]}
 GET /v1/tasks/{id}/steps   {"steps": [ ...the steps after `after`, each as in steps.jsonl... ]}
 GET /v1/changes      {"changes": 41}
-POST /v1/browsers    [{"site"} | {"egress": "direct" | "proxy"}]
+GET /v1/proxies      {"proxies": [{"egress": "proxy", "place": null, "country": null},
+                                   {"egress": "tokyo", "place": "Tokyo", "country": "JP"}]}
+                     (the box's own proxy when one is set, then the proxy directory's; no addresses)
+POST /v1/browsers    [{"site"} | {"egress": "direct" | "proxy" | "<a proxy GET /v1/proxies lists>"}]
                      201 {"id": "b_...", "opened": 1700000000.0, "url": "", "title": "", "held": false, "helping": null,
                           "egress": "direct", "cdp": "http://127.0.0.1:9222/sessions/b_...",
                           "input": "http://127.0.0.1:9222/input"}
@@ -446,6 +449,7 @@ it; handing it back resumes it.
 ```python
 class Pool(Protocol):
     def open(self, site: str | None, egress: str | None = None) -> dict: ...  # a bot's browser; PoolFull, BoxError
+    def proxies(self) -> list[dict]: ...                           # the proxies a bot may name; BoxError
     def view(self, key: str) -> dict: ...                          # NoSuchBrowser unless open
     def views(self) -> list[dict]: ...
     def close_browser(self, key: str) -> None: ...                 # cookies copied back first
@@ -503,6 +507,10 @@ The control server (`stealthbox.box`) keeps Stealthbox 1's interface, because th
   port a page in the box could reach. The API, root in the same box, bridges the console's
   WebSocket to it.
 - `GET /egress`, `POST /egress/report`: which way out a site gets, from the bot-check module.
+- `GET /proxies`: the proxies a bot may name as an egress: the box's own (`STEALTHBOX_PROXY`), and
+  those the owner's proxy directory lists (`STEALTHBOX_PROXY_DIRECTORY`, `box/proxy_directory.py`),
+  asked each time. A browser on a named proxy takes its timezone and language from that proxy's exit
+  IP like any other; the site table chooses between direct and proxy only.
 
 What decides how the browser looks to a site is carried over exactly, as data and as
 tested code: the persona assembly, the Chrome flags per persona, the fonts, the window
@@ -544,7 +552,8 @@ object: `{"ok": true, ...}` or `{"ok": false, "error": "...", "next": "..."}`.
 |---|---|
 | `start`, `stop`, `update` | the container (these run on the host) |
 | `status` | is it ready, what is set up, where the console is |
-| `open [--site <site> \| --egress direct\|proxy]` | a browser for the bot (on the way out named): prints its id, its CDP address and the input route |
+| `open [--site <site> \| --egress direct\|<proxy>]` | a browser for the bot (on the way out named): prints its id, its CDP address and the input route |
+| `proxies` | the owner's proxies a browser can leave through, and where each leaves from |
 | `browsers` | the open browsers |
 | `close <browser>` | close the bot's browser when it is done |
 | `chat "<message>" [--browser <id>] [--task <id>] [--message-id <id>] [--wait <seconds>]` | start a task in `--browser`'s front page (a new task needs it; under `--task`'s id when it does not exist yet, its first message under `--message-id`), or send a message to one; waits (75 seconds unless told) and prints the task. To make it safe to run twice, give it `--task` and `--message-id`: the same ids and text again send nothing. Without `--message-id`, the task's first message again is the create repeated while that message is at work or waits on its question, and a new message once it has a result or an answer |

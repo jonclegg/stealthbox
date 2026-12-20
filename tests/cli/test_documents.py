@@ -180,10 +180,12 @@ def real_fields(run, api):
     }
     for name, steps in seeds.items():
         api.seed(name, *steps)
+    api.pool.listed_proxies = [{"egress": "tokyo", "place": "Tokyo", "country": "JP"}]
     found = set()
     outputs = [run("task", name, "--json").json for name in seeds]
     outputs += [run(*arguments, "--json").json for arguments in (
         ("status",), ("tasks",), ("share",), ("unshare",), ("key",), ("password",), ("open",), ("browsers",),
+        ("proxies",),
         ("close", api.browser()), ("stop-task", "work-task"), ("close-task", "done-task"), ("smoke", "example.com"),
         ("wait", "ask-task", "--seconds", "0"))]
     api.set_model_key(False)

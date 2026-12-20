@@ -62,6 +62,7 @@ ROUTES = (
     Route("POST", "/v1/tasks/{id}/close", BY_DEVICE, tasks.close_task),
     Route("GET", "/v1/changes", BY_DEVICE, tasks.get_changes),
     Route("POST", "/v1/browsers", BY_TOKEN, browsers.open_browser),
+    Route("GET", "/v1/proxies", BY_TOKEN, browsers.list_proxies),
     Route("GET", "/v1/browsers", BY_DEVICE, browsers.list_browsers),
     Route("GET", "/v1/browsers/{id}", BY_DEVICE, browsers.get_browser),
     Route("POST", "/v1/browsers/{id}/close", BY_TOKEN, browsers.close_browser),

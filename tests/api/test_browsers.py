@@ -48,7 +48,12 @@ async def test_a_body_is_optional_and_a_site_must_be_one(api, bearer, pool):
 async def test_a_bot_may_name_the_way_out_but_not_with_a_site(api, bearer, pool):
     assert (await api.post("/v1/browsers", json={"egress": "proxy"}, headers=bearer)).status == 201
     assert pool.calls == [("open", None, "proxy")]
-    assert (await api.post("/v1/browsers", json={"egress": "tor"}, headers=bearer)).status == 400
+    # A proxy the owner's directory lists is named the same way; the box says whether there is one.
+    assert (await api.post("/v1/browsers", json={"egress": "eu-west-1"}, headers=bearer)).status == 201
+    assert pool.calls[-1] == ("open", None, "eu-west-1")
+    for not_a_name in ("Tor Exit", "", 7, "../proxy"):
+        refused = await api.post("/v1/browsers", json={"egress": not_a_name}, headers=bearer)
+        assert refused.status == 400 and (await refused.json())["next"] == "stealthbox proxies"
     both = {"egress": "proxy", "site": "example.com"}
     assert (await api.post("/v1/browsers", json=both, headers=bearer)).status == 400
 
@@ -59,6 +64,21 @@ async def test_a_way_out_the_box_refuses_is_the_callers_400_not_a_box_fault(api,
     monkeypatch.setattr(pool, "open", refused)
     response = await api.post("/v1/browsers", json={"egress": "proxy"}, headers=bearer)
     assert response.status == 400 and "no proxy is configured" in (await response.json())["error"]
+    assert (await response.json())["next"] == "stealthbox proxies"
+
+
+async def test_the_proxies_are_listed_for_a_bot_with_the_token(api, bearer, pool, monkeypatch):
+    assert await (await api.get("/v1/proxies", headers=bearer)).json() == {"proxies": []}
+    pool.listed_proxies = [{"egress": "proxy", "place": None, "country": None},
+                           {"egress": "tokyo", "place": "Tokyo", "country": "JP"}]
+    assert await (await api.get("/v1/proxies", headers=bearer)).json() == {"proxies": pool.listed_proxies}
+    assert (await api.get("/v1/proxies")).status == 403
+
+    def unreachable():
+        raise BoxError("the proxy directory at http://relay/proxies could not be asked", status=502)
+    monkeypatch.setattr(pool, "proxies", unreachable)
+    failed = await api.get("/v1/proxies", headers=bearer)
+    assert failed.status == 502 and "could not be asked" in (await failed.json())["error"]
 
 
 async def test_when_none_may_open_it_is_503_and_says_what_to_run(api, bearer, pool):
