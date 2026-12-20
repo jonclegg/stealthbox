@@ -12,7 +12,7 @@ import './viewport.js';
 
 const settings = new Settings();
 const browsers = new Browsers();
-new NewBrowser((browser) => browsers.opened(browser));
+new NewBrowser((browser) => browsers.opened(browser), (proxies) => browsers.setProxies(proxies));
 
 // The sign-in page's "you were signed out" flag has done its job once the console is open.
 if (location.search) history.replaceState(null, '', `/console${location.hash}`);

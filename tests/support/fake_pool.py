@@ -78,7 +78,7 @@ class FakePool:
         self.calls.append(("open", site) if egress is None else ("open", site, egress))
         if self.full is not None:
             raise PoolFull(self.full)
-        return self.view(self.add_browser())
+        return self.view(self.add_browser(egress=egress or "direct"))
 
     def proxies(self) -> list[dict]:
         return self.listed_proxies

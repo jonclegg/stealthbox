@@ -9,15 +9,28 @@ import { byId, element } from './dom.js';
 
 const DIRECT = 'direct';
 
-// A proxy as the list names it: where it leaves from when that is known, and its name.
-function proxyLabel(proxy) {
+const COUNTRIES = new Intl.DisplayNames(undefined, { type: 'region' });
+
+// A country's name from its two-letter code, or the code itself when it is not one.
+export function countryName(code) {
+  try {
+    return COUNTRIES.of(code) || code;
+  } catch {
+    return code;
+  }
+}
+
+// A proxy as the list names it: the country and place it leaves from when known, and its name.
+export function proxyLabel(proxy) {
   if (proxy.egress === 'proxy') return 'Proxy';
-  return proxy.place ? `${proxy.place} (${proxy.egress})` : proxy.egress;
+  const where = [proxy.country && countryName(proxy.country), proxy.place].filter(Boolean).join(' · ');
+  return where ? `${where} (${proxy.egress})` : proxy.egress;
 }
 
 export class NewBrowser {
-  constructor(onOpened) {
+  constructor(onOpened, onProxies) {
     this.onOpened = onOpened;
+    this.onProxies = onProxies;
     this.dialog = byId('new-browser-dialog');
     this.address = byId('new-browser-address');
     this.egress = byId('new-browser-egress');
@@ -64,7 +77,11 @@ export class NewBrowser {
     const chosen = this.egress.value;
     this.egress.replaceChildren(
       element('option', { value: DIRECT, text: 'This computer' }),
-      ...proxies.map((proxy) => element('option', { value: proxy.egress, text: proxyLabel(proxy) })));
+      // By country, so Sweden is found under S: the owner's own proxy first.
+      ...proxies.map((proxy) => ({ value: proxy.egress, text: proxyLabel(proxy) }))
+        .sort((one, other) => (other.value === 'proxy') - (one.value === 'proxy') || one.text.localeCompare(other.text))
+        .map((option) => element('option', option)));
+    this.onProxies(proxies);
     this.egress.value = [...this.egress.options].some((option) => option.value === chosen) ? chosen : DIRECT;
   }
 

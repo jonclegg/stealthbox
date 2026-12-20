@@ -169,6 +169,8 @@ input[aria-invalid="true"] { border-color: var(--bad-ink); }
            border: 1px solid var(--line); background: var(--screen); }
 .picture img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
 .preview[aria-current="page"] .picture { border-color: var(--accent-line); }
+.picture .from { position: absolute; right: 0; bottom: 0; padding: 0 4px; border-top-left-radius: 5px; font-size: 11px;
+                 font-weight: 700; line-height: 15px; color: var(--on-fill); background: var(--accent); }
 .caption { display: grid; min-width: 0; font-size: 14px; line-height: 1.25; }
 .caption .site { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .caption .state { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -137,6 +137,7 @@ def test_take_over_type_and_paste_then_hand_back(console, server, screen):
 
 def test_the_owner_opens_a_browser_of_their_own_uses_it_and_closes_it(console, server, screen):
     server.pool.listed_proxies = [{"egress": "ap-southeast-1", "place": "Singapore", "country": "SG"},
+                                  {"egress": "europe-north2", "place": "Stockholm", "country": "SE"},
                                   {"egress": "eu-north-1", "place": None, "country": None}]
     page = console.sign_in()
     expect(page.get_by_role("heading", name="No browsers open")).to_be_visible()
@@ -145,7 +146,8 @@ def test_the_owner_opens_a_browser_of_their_own_uses_it_and_closes_it(console, s
     expect(dialog).to_be_visible()
     expect(dialog.get_by_label("Address")).to_be_focused()
     origin = dialog.get_by_label("Connect from")
-    expect(origin.locator("option")).to_have_text(["This computer", "Singapore (ap-southeast-1)", "eu-north-1"])
+    expect(origin.locator("option")).to_have_text(["This computer", "eu-north-1", "Singapore · Singapore (ap-southeast-1)",
+                                                 "Sweden · Stockholm (europe-north2)"])
     console.assert_fits()
     origin.select_option("ap-southeast-1")
     dialog.get_by_label("Address").fill("shop.example/sign-in")
@@ -159,6 +161,9 @@ def test_the_owner_opens_a_browser_of_their_own_uses_it_and_closes_it(console, s
     expect(page.locator("#browser-title")).to_have_text("shop.example")
     expect(page.locator("#view-tag")).to_have_text("You have control")
     expect(page.get_by_role("button", name="Hand back")).to_be_visible()
+    # Its tab says where it connects from.
+    expect(console.preview(browser).locator(".from")).to_have_text("SG")
+    expect(console.preview(browser)).to_have_attribute("title", re.compile("Connected from Singapore"))
 
     # Nothing typed opens Google; the bar's own button opens the dialog too.
     console.tap(page.get_by_role("button", name="New browser"))
