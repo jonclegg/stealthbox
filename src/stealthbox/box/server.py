@@ -43,6 +43,7 @@ from stealthbox.box.guards import host_is_loopback, origin_is_allowed
 from stealthbox.box.persona import Catalogue, Host
 from stealthbox.config import BoxConfig
 from stealthbox.data import Data
+from stealthbox.memory import cgroup_memory
 
 logger = logging.getLogger("stealthbox.box")
 
@@ -359,7 +360,7 @@ def build(config: BoxConfig) -> web.Application:
     egress = Egress(config.egress_table_path, config.proxy, geoip.exit_ip, config.default_egress, directory)
     host = Host.detect(RENDER_NODE, IMAGE_FONTS)
     launcher = Launcher(config, geoip, egress, host, Catalogue.load())
-    return make_app(Browsers(config, launcher, egress), egress, Data(config.data_dir).api_token)
+    return make_app(Browsers(config, launcher, egress, cgroup_memory()), egress, Data(config.data_dir).api_token)
 
 
 def main() -> None:

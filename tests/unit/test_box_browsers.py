@@ -688,6 +688,22 @@ class TestReadyBrowser:
     def is_new_launch(found, key):
         return any(launch["key"] == key for launch in found.launcher.launches)
 
+    async def test_under_memory_pressure_the_ready_browser_closes_and_no_spare_is_made(self, found, monkeypatch):
+        monkeypatch.setattr(browsers_module, "CALM_SECONDS", 0.2)
+        reading = {"psi": 0.0}
+        found.memory = lambda: MemoryReading(commit=0.3, ram=0.3, psi_some_10=reading["psi"])
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: len(self.readies(found)) == 1 and found._spare_ready)
+        found._spare_ready = False
+        reading["psi"] = 40.0
+        await wait_for(lambda: self.readies(found) == [])
+        await asyncio.sleep(0.1)
+        assert not found._spare_ready and (found._spare_making is None or found._spare_making.done())
+        reading["psi"] = 0.0
+        await wait_for(lambda: len(self.readies(found)) == 1 and found._spare_ready)
+        keeper.cancel()
+        await found.shutdown()
+
     async def test_a_ready_browser_that_cannot_start_is_tried_again_a_minute_later(self, found):
         await found.main()
         found.launcher.failure = BrowserError("Chrome failed to start", 502)

@@ -29,6 +29,7 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -43,6 +44,7 @@ from stealthbox.box.processes import AdoptedProcess, Process
 from stealthbox.box.proxy_relay import ProxyRelay
 from stealthbox.box.udp_answer import UdpAnswer
 from stealthbox.config import BoxConfig, proxy_needs_relay
+from stealthbox.memory import MemoryReading
 
 logger = logging.getLogger("stealthbox.box")
 
@@ -64,6 +66,11 @@ SPARE_MAKING = ".spare-making"
 # it is left out of the status the API reads (the API closes box browsers no bot holds).
 READY_PREFIX = "w_"
 READY_RETRY_SECONDS = 60.0
+# The spare copy and the ready browsers give way to the browsers in use: while memory is
+# tight they are not made (ready browsers close), and only after this long without pressure
+# again. On the Dell, with four browsers open, two ready ones and a copy filling the page
+# cache in the container's 6 GB, the API refused a fifth browser (25% memory pressure).
+CALM_SECONDS = 60.0
 # Left out of a session browser's profile copy: caches the browser rebuilds, the open tabs
 # (a session browser starts with a blank tab, not the main browser's), and the lock files
 # that would tell Chrome the profile is in use.
@@ -344,8 +351,11 @@ class Launcher:
 
 
 class Browsers:
-    def __init__(self, config: BoxConfig, launcher: Launcher, egress: Egress):
+    def __init__(self, config: BoxConfig, launcher: Launcher, egress: Egress,
+                 memory: Callable[[], MemoryReading] | None = None):
         self.config = config
+        self.memory = memory
+        self._tight_until = 0.0
         self.launcher = launcher
         self.egress = egress
         self.browsers: dict[str, Browser] = {}
@@ -480,8 +490,18 @@ class Browsers:
         os.rename(self.config.browsers_dir / SPARE, profile)
         return True
 
+    def memory_is_calm(self) -> bool:
+        """No memory pressure now (as resting reads it: RAM or PSI) nor for CALM_SECONDS."""
+        reading = self.memory() if self.memory is not None else None
+        if reading is not None and (reading.ram > self.config.rest_ram_pressure
+                                    or reading.psi_some_10 > self.config.rest_psi_pressure):
+            self._tight_until = time.monotonic() + CALM_SECONDS
+        return time.monotonic() >= self._tight_until
+
     def keep_a_spare(self) -> None:
         """Start making the spare profile copy, unless one is ready or being made."""
+        if not self.memory_is_calm():
+            return
         if self._spare_ready or (self._spare_making is not None and not self._spare_making.done()):
             return
         main = self.running(MAIN)
@@ -538,6 +558,8 @@ class Browsers:
         if time.monotonic() < self._ready_retry_after or self.running(MAIN) is None:
             return
         wanted = [self.egress.default()] + [self._other_egress] * (self._other_egress is not None)
+        if not self.memory_is_calm():
+            wanted = []
         readies = [browser for key, browser in self.browsers.items() if self.is_ready_browser(key)]
         stale = [browser.key for browser in readies if browser.egress not in wanted]
         missing = [egress for egress in wanted
