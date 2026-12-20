@@ -164,13 +164,17 @@ async def test_the_owner_opens_a_browser_in_the_console_taken_over_and_at_google
     ("weather", "https://www.google.com/search?q=weather"),
     ("coffee makers under $50", "https://www.google.com/search?q=coffee+makers+under+%2450"),
     ("javascript:alert(1)", "https://www.google.com/search?q=javascript%3Aalert%281%29"),
+    ("javascript:alert(document.domain)", "https://www.google.com/search?q=javascript%3Aalert%28document.domain%29"),
+    ("localhost:8000", "https://localhost:8000"),
+    ("web.archive.org/web/https://example.com/", "https://web.archive.org/web/https://example.com/"),
+    ("example.com/go?to=http://other.example/", "https://example.com/go?to=http://other.example/"),
 ])
 async def test_what_the_owner_types_is_an_address_or_a_search(api, device, pool, typed, address):
     response = await api.post("/v1/console/browsers", json={"address": typed}, headers=device)
     assert response.status == 201 and pool.calls[-1][2] == address
 
 
-@pytest.mark.parametrize("typed", ["file:///etc/passwd", "chrome://settings", "https://", 7, "x" * 2001])
+@pytest.mark.parametrize("typed", ["file:///etc/passwd", "chrome://settings", "https://", "https://example.com:port/", 7, "x" * 2001])
 async def test_an_address_that_is_not_the_webs_opens_no_browser(api, device, pool, typed):
     response = await api.post("/v1/console/browsers", json={"address": typed}, headers=device)
     assert response.status == 400 and pool.calls == []

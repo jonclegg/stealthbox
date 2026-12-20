@@ -55,6 +55,7 @@ export class Browsers {
     this.picked = null;             // the id the address asks for, or null for the newest
     this.shown = null;              // the id on screen
     this.watched = null;            // the id last on screen, kept while the page is out of sight
+    this.added = null;              // the browser the owner just opened, until a list has been read
     this.counter = 0;
     this.previews = new Map();      // id -> its tab in the strip: its preview (a link) and its close button
     this.poll = new LongPoll('browsers', (signal, fresh) => this.turn(signal, fresh));
@@ -78,7 +79,11 @@ export class Browsers {
     if (fresh || changes !== this.counter) {
       const { browsers } = await request('GET', '/v1/browsers', { signal });
       this.counter = changes;
-      this.list = browsers;
+      // A list asked for before the owner's new browser was open does not have it: it is kept
+      // this once, so it never reads as closed. If it has really closed, the next list says so.
+      const added = this.added;
+      this.added = null;
+      this.list = added && !browsers.some((each) => each.id === added.id) ? [added, ...browsers] : browsers;
       this.render();
     }
   }
@@ -220,6 +225,7 @@ export class Browsers {
 
   // A browser the owner just opened: in the list at once, and the one shown.
   opened(browser) {
+    this.added = browser;
     if (this.list !== null && !this.list.some((each) => each.id === browser.id)) this.list = [browser, ...this.list];
     if (location.hash === `#${browser.id}`) this.pick(browser.id, true);
     else location.hash = browser.id;

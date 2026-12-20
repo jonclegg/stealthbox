@@ -28,6 +28,8 @@ EGRESS_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 HOME = "https://www.google.com/"
 SEARCH = "https://www.google.com/search?q="
 WEB_ADDRESS = re.compile(r"https?://", re.IGNORECASE)
+OTHER_SCHEME = re.compile(r"[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+LOCAL_HOST = re.compile(r"localhost(:\d+)?(/|$)", re.IGNORECASE)
 LONGEST_ADDRESS = 2000
 
 
@@ -60,23 +62,27 @@ def address_from(value: object) -> str:
     text = value.strip()
     if not text:
         return HOME
+    search = SEARCH + urllib.parse.quote_plus(text)
     if any(character.isspace() for character in text):
-        return SEARCH + urllib.parse.quote_plus(text)
+        return search
     if WEB_ADDRESS.match(text):
-        address = text
-    elif "://" in text:
+        if not names_a_host(text):
+            raise ApiError(400, f"{value!r} is not a web address, such as example.com", None)
+        return text
+    if OTHER_SCHEME.match(text):
         raise ApiError(400, "only http and https addresses open", None)
-    elif "." in text:
-        address = f"https://{text}"
-    else:
-        return SEARCH + urllib.parse.quote_plus(text)
+    address = f"https://{text}"
+    # Anything else that does not read as a host (`weather`, `javascript:alert(1)`) is searched for.
+    return address if ("." in text or LOCAL_HOST.match(text)) and names_a_host(address) else search
+
+
+def names_a_host(address: str) -> bool:
     try:
-        named = urllib.parse.urlsplit(address).hostname
+        parts = urllib.parse.urlsplit(address)
+        parts.port      # raises when what follows the host's colon is no port
     except ValueError:
-        named = None
-    if not named:
-        raise ApiError(400, f"{value!r} is not a web address, such as example.com", None)
-    return address
+        return False
+    return bool(parts.hostname)
 
 
 async def opened(context: Context, site: str | None, egress: str | None) -> dict:
@@ -120,6 +126,9 @@ async def open_owners_browser(request: web.Request) -> web.Response:
         raise ApiError(503, str(error), None) from None
     try:
         await asyncio.to_thread(context.pool.take, key)
+    except BoxError as error:
+        raise ApiError(502, f"the browser opened but the box did not take it over: {error}", None) from None
+    try:
         await asyncio.to_thread(context.pool.go, key, address)
     except BoxError as error:
         raise ApiError(502, f"the browser opened but did not go to {address}: {error}", None) from None
