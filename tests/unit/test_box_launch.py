@@ -210,6 +210,9 @@ async def test_a_browser_on_a_named_proxy_is_placed_by_and_pointed_at_that_proxy
     setup = launch_setup
     tokyo = NamedProxy("tokyo", "socks5://relay.example:10829", "Tokyo", "JP")
     setup.launcher.egress.directory = SimpleNamespace(proxies=lambda: [tokyo])
+    # A WebRTC answer is running (for the box's own proxy): a named proxy's browser must not use it.
+    answered = []
+    setup.launcher.udp_answer = SimpleNamespace(answer_with=lambda exit_ip: answered.append(exit_ip) or 42000)
     placed_through = []
     place = setup.geo.place
     setup.geo.place = lambda proxy: placed_through.append(proxy) or place(proxy)
@@ -219,7 +222,7 @@ async def test_a_browser_on_a_named_proxy_is_placed_by_and_pointed_at_that_proxy
     assert placed_through == ["socks5://relay.example:10829"]
     assert "--proxy-server=socks5://relay.example:10829" in plan["arguments"]
     # No WebRTC answer is set up for a named proxy: its browser runs under no group of its own.
-    assert plan["group"] is None
+    assert answered == [] and plan["group"] is None
     assert browser.egress == "tokyo" and setup.launcher.egress.exit_ips == {}
 
 

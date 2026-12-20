@@ -121,8 +121,11 @@ class Egress:
         if egress is not None and site is not None:
             raise EgressError("pass egress or site, not both")
         if site is None:
-            if egress is not None:
-                await self.proxy_url(egress)
+            if egress in EGRESSES:
+                self.proxy_for(egress)
+            # A named proxy is looked up when a browser is launched on it, not here: a running
+            # browser taken up again after a restart is found without asking the directory,
+            # so a directory that is down or has changed never closes it.
             return egress or self.default()
         choice = await self.choose(site)
         logger.info("Egress for %s: %s (%s)", choice.site, choice.egress, choice.reason)

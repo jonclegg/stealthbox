@@ -163,7 +163,6 @@ def with_directory(tmp_path, directory, proxy=PROXY):
 
 async def test_a_bot_may_name_a_proxy_the_directory_lists_and_it_leaves_through_that_proxy(tmp_path):
     made = with_directory(tmp_path, Directory(TOKYO, DUBLIN))
-    assert await made.requested("tokyo", None) == "tokyo"
     assert await made.proxy_url("tokyo") == "socks5://relay.example:10829"
     assert await made.proxy_url("eu-west-1") == "socks5://relay.example:10809"
     # The box's own two ways out are as before, and ask the directory nothing.
@@ -175,24 +174,36 @@ async def test_a_bot_may_name_a_proxy_the_directory_lists_and_it_leaves_through_
 async def test_a_name_no_proxy_has_is_refused_and_says_how_to_list_them(tmp_path):
     for made in (with_directory(tmp_path, Directory(TOKYO)), with_directory(tmp_path, None)):
         with pytest.raises(EgressError, match="stealthbox proxies") as refused:
-            await made.requested("osaka", None)
+            await made.proxy_url("osaka")
         assert refused.value.status == 400
 
 
 async def test_a_proxy_taken_off_the_directory_can_no_longer_be_named(tmp_path):
     directory = Directory(TOKYO)
     made = with_directory(tmp_path, directory)
-    assert await made.requested("tokyo", None) == "tokyo"
+    assert await made.proxy_url("tokyo") == "socks5://relay.example:10829"
     directory.listed.clear()
     with pytest.raises(EgressError, match="no way out is named tokyo"):
-        await made.requested("tokyo", None)
+        await made.proxy_url("tokyo")
+
+
+async def test_naming_a_proxy_asks_the_directory_nothing_until_a_browser_is_launched_on_it(tmp_path):
+    """The API takes up a running browser after a restart by asking for it again on its
+    egress: a directory that is down or has dropped the name must not refuse that, or the
+    bot's live browser is closed (review of PR #30)."""
+    directory = Directory()
+    made = with_directory(tmp_path, directory)
+    assert await made.requested("tokyo", None) == "tokyo"
+    assert directory.asked == 0
+    with pytest.raises(EgressError, match="no proxy is configured"):
+        await with_directory(tmp_path, None, proxy=None).requested("proxy", None)
 
 
 async def test_a_directory_that_cannot_be_asked_is_the_boxes_fault_not_the_bots(tmp_path):
     directory = Directory(TOKYO)
     directory.down = True
     made = with_directory(tmp_path, directory)
-    for ask in (made.requested("tokyo", None), made.proxies()):
+    for ask in (made.proxy_url("tokyo"), made.proxies()):
         with pytest.raises(EgressError, match="could not be asked") as failed:
             await ask
         assert failed.value.status == 502
