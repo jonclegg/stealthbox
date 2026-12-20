@@ -400,7 +400,9 @@ every browser opened after is signed in. Payments are the owner's too.
 A bot opens a browser (`POST /v1/browsers`, `stealthbox open`) and gets its id: `b_` and 22
 random letters and digits, the only handle; every later call names it. Each is a box
 session: its own Chrome, X display, keyboard and mouse and CDP, from a copy of the saved
-profile (the box keeps one made ahead of time, so an open does not wait for it), with the main browser's live cookies copied in when it opens (Chrome writes the
+profile (the box keeps one made ahead of time, so an open does not wait for it), or a browser the
+box started ahead of time on that egress (one on the default, one on the last other egress
+asked for; both give way under memory pressure), with the main browser's live cookies copied in when it opens (Chrome writes the
 profile to disk on a timer, so a sign-in a moment ago may not be in the copy). Its cookies go
 back to the main browser every `cookie_save_seconds` (60), when a help run ends and when it
 closes, so a sign-in made in one browser is in every browser opened after it. There is no
