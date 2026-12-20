@@ -258,6 +258,64 @@ class TestKeepUp:
         await found.shutdown()
 
 
+class TestSpareProfile:
+    """An open takes a profile copy made ahead of time instead of waiting for one."""
+
+    async def test_an_open_takes_the_spare_and_a_new_one_is_made(self, config, monkeypatch):
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
+        monkeypatch.setattr(displays, "stop", lambda display: None)
+        found = pool(BoxConfig(**{**config.__dict__, "rest_check_seconds": 0.01}))
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: found._spare_ready)
+        spare = config.browsers_dir / ".spare"
+        (spare / "made-ahead").write_text("")
+        copies = []
+        monkeypatch.setattr(browsers_module, "copy_profile",
+                            lambda source, destination: copies.append(destination) or destination.mkdir(parents=True))
+        await found.open_session("s_one", "direct")
+        # The open copied nothing itself; the only copy is the next spare's.
+        assert (config.browsers_dir / "s_one" / "made-ahead").exists()
+        await wait_for(lambda: found._spare_ready)
+        assert copies == [config.browsers_dir / ".spare-making"] and spare.exists()
+        assert not (config.browsers_dir / ".spare-making").exists()
+        keeper.cancel()
+        await found.shutdown()
+
+    async def test_without_a_spare_an_open_copies_the_profile(self, config, monkeypatch):
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
+        monkeypatch.setattr(displays, "stop", lambda display: None)
+        found = pool(config)
+        (config.profile_dir / "Default").mkdir(parents=True)
+        (config.profile_dir / "Default" / "Cookies").write_text("main")
+        await found.open_session("s_one", "direct")
+        assert (config.browsers_dir / "s_one" / "Default" / "Cookies").read_text() == "main"
+        assert not (config.browsers_dir / ".spare").exists()
+        await found.shutdown()
+
+    async def test_a_failed_spare_copy_is_cleaned_up_and_tried_again(self, config, monkeypatch):
+        attempts = []
+
+        def failing(source, destination):
+            attempts.append(destination)
+            destination.mkdir(parents=True)
+            raise OSError("disk full")
+
+        monkeypatch.setattr(browsers_module, "copy_profile", failing)
+        found = pool(BoxConfig(**{**config.__dict__, "rest_check_seconds": 0.01}))
+        keeper = asyncio.create_task(found.keep_up())
+        await wait_for(lambda: len(attempts) >= 2)
+        keeper.cancel()
+        await found.shutdown()
+        assert not found._spare_ready and not (config.browsers_dir / ".spare-making").exists()
+
+
+async def wait_for(condition, seconds=2.0):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "the condition did not hold in time"
+        await asyncio.sleep(0.01)
+
+
 class TestResting:
     @pytest.mark.parametrize("method", ["Input.dispatchMouseEvent", "Page.navigate", "Page.captureScreenshot",
                                         "Runtime.callFunctionOn", "Runtime.evaluate", "Target.activateTarget",
