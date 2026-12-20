@@ -445,7 +445,11 @@ class Browsers:
         return browser
 
     async def _take_spare(self, profile: Path) -> bool:
-        """Move the spare profile copy to `profile`, when one is ready."""
+        """Move the spare profile copy to `profile`, when one is ready or being made: a
+        copy of its own beside the spare being made took 18 s on the Dell, the two copies
+        slowing each other, where the spare was at most a copy away."""
+        if self._spare_making is not None and not self._spare_making.done():
+            await asyncio.shield(self._spare_making)
         if not self._spare_ready:
             return False
         await asyncio.to_thread(remove_tree, profile)

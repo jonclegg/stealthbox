@@ -281,6 +281,25 @@ class TestSpareProfile:
         keeper.cancel()
         await found.shutdown()
 
+    async def test_an_open_waits_for_the_spare_being_made_instead_of_copying_beside_it(self, config, monkeypatch):
+        monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
+        monkeypatch.setattr(displays, "stop", lambda display: None)
+        copies = []
+
+        def slow_copy(source, destination):
+            copies.append(destination)
+            time.sleep(0.2)
+            destination.mkdir(parents=True)
+
+        monkeypatch.setattr(browsers_module, "copy_profile", slow_copy)
+        found = pool(config)
+        await found.main()
+        found.keep_a_spare()
+        await found.open_session("s_one", "direct")
+        assert copies == [config.browsers_dir / ".spare-making"]
+        assert (config.browsers_dir / "s_one").exists() and not found._spare_ready
+        await found.shutdown()
+
     async def test_without_a_spare_an_open_copies_the_profile(self, config, monkeypatch):
         monkeypatch.setattr(displays, "start", lambda number, size, gpu, seconds, screens: Display(number, screens / str(number)))
         monkeypatch.setattr(displays, "stop", lambda display: None)
