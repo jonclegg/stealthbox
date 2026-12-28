@@ -13,6 +13,7 @@ import pytest
 from stealthbox.box import displays, input as native_input, resting
 from stealthbox.box.browsers import MAIN, Browsers
 from stealthbox.box.egress import Egress
+from stealthbox.box.proxy_directory import DirectoryError, NamedProxy
 from stealthbox.box.server import make_app
 from stealthbox.config import BoxConfig
 from tests.support.box.fakes import FakeLauncher, FakeProcess
@@ -29,7 +30,8 @@ def box_config(tmp_path):
     (tmp_path / "data" / "api-token").write_text("box-token\n")
     return BoxConfig(data_dir=tmp_path / "data", run_dir=tmp_path / "run", browsers_dir=tmp_path / "browsers",
                      profile_dir=tmp_path / "profile", rest_seconds=0,
-                     rest_check_seconds=0.01, hang_check_seconds=3600, input_grace_seconds=4.0)
+                     rest_check_seconds=0.01, hang_check_seconds=3600, input_grace_seconds=4.0,
+                     ready_browser=False)
 
 
 @pytest.fixture
@@ -48,6 +50,7 @@ def fake_displays(monkeypatch):
 async def make_box(aiohttp_client, config, proxy=None):
     launcher = FakeLauncher()
     egress = Egress(config.egress_table_path, proxy, lambda through: PROXY_IP if through else DIRECT_IP)
+    launcher.egress = egress
     browsers = Browsers(config, launcher, egress)
     client = await aiohttp_client(make_app(browsers, egress, config.data_dir / "api-token"))
     for _ in range(200):
@@ -650,3 +653,30 @@ async def test_input_returns_404_when_browser_closes_mid_request_and_502_while_r
     closed_fail = await box.client.post("/input", json={"browser": "s_one", "target": "AAAA1111", "actions": []})
     assert closed_fail.status == 404 and "closed during input" in (await closed_fail.json())["error"]
     assert browser.running
+
+
+async def test_the_box_lists_the_proxies_a_bot_may_name(aiohttp_client, box_config, fake_displays):
+    box = await make_box(aiohttp_client, box_config, proxy="http://proxy.example:8080")
+    assert await (await box.client.get("/proxies")).json() == {
+        "proxies": [{"egress": "proxy", "place": None, "country": None}]}
+    box.egress.directory = SimpleNamespace(proxies=lambda: [NamedProxy("tokyo", "socks5://relay.example:1080",
+                                                                       "Tokyo", "JP")])
+    assert (await (await box.client.get("/proxies")).json())["proxies"][1] == {
+        "egress": "tokyo", "place": "Tokyo", "country": "JP"}
+
+
+async def test_a_session_browser_opens_on_a_named_proxy_and_an_unknown_name_is_refused(aiohttp_client, box_config,
+                                                                                    fake_displays):
+    box = await make_box(aiohttp_client, box_config)
+    box.egress.directory = SimpleNamespace(proxies=lambda: [NamedProxy("tokyo", "socks5://relay.example:1080",
+                                                                       "Tokyo", "JP")])
+    opened = await box.client.post("/sessions/s_one/open", json={"egress": "tokyo"}, headers=AUTH)
+    assert opened.status == 200 and (await opened.json())["egress"] == "tokyo"
+    assert box.launcher.launches[-1]["egress"] == "tokyo"
+    refused = await box.client.post("/sessions/s_two/open", json={"egress": "osaka"}, headers=AUTH)
+    assert refused.status == 400 and "stealthbox proxies" in (await refused.json())["error"]
+    # Taken up again (the API after a restart) while the directory is down: the running browser is found.
+    box.egress.directory = SimpleNamespace(proxies=lambda: (_ for _ in ()).throw(DirectoryError("down")))
+    again = await box.client.post("/sessions/s_one/open", json={"egress": "tokyo"}, headers=AUTH)
+    assert again.status == 200 and (await again.json())["egress"] == "tokyo"
+    assert not box.browsers.running("s_two"), "a refused launch leaves nothing behind"

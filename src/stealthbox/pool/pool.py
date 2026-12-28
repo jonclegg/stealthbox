@@ -172,6 +172,7 @@ class TaskPool:
         with self.lock:
             reason = self._admission_refusal(reading)
             if reason is not None:
+                logger.warning("Refused a new browser: %s", reason)
                 raise PoolFull(f"{reason}: {CLOSE_YOURS}")
             key = new_browser_id()
             browser = self._add(key)
@@ -185,10 +186,15 @@ class TaskPool:
                 # that tries again must not find the place taken. One the box is still starting
                 # keeps its place until its worker has closed it there.
                 browser.thread.join(self.config.box_call_seconds)
-            raise BoxError(f"the browser could not be opened: {browser.failure or 'the box took too long'}")
+            # The box's status goes with it: a refusal of what was asked (400) is the bot's to change.
+            raise BoxError(f"the browser could not be opened: {browser.failure or 'the box took too long'}",
+                           browser.failure_status)
         logger.info("Opened browser %s (%d open)", key, len(self.browsers))
         self.store.note_change()
         return self.view(key)
+
+    def proxies(self) -> list[dict]:
+        return self.box.proxies()
 
     def view(self, key: str) -> dict:
         """The browser as the API gives it; NoSuchBrowser unless it is open."""
@@ -233,6 +239,18 @@ class TaskPool:
         """The owner hands the browser back: outside input is let in again, and a help run held
         by the takeover carries on."""
         self._hold(key, False)
+
+    def go(self, key: str, url: str) -> None:
+        """Send the browser's front page to `url`, for the owner who opened it in the console.
+        Returns once the page is on its way; BoxError when the browser did not take the command."""
+        with self.lock:
+            self._open_browser(key)
+        self.box.navigate(key, url)
+        with self.lock:
+            if key in self.browsers:
+                # Shown at once; the next check reads the page's own address and title.
+                self.fronts[key] = Front(url, "")
+        self.store.note_change()
 
     def shot(self, key: str) -> bytes:
         """The browser's screen now, a JPEG at most SHOT_WIDTH wide, from its X display: a

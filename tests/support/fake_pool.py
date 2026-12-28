@@ -67,6 +67,7 @@ class FakePool:
         # The unix socket every browser's screen is served on (a fake RFB server); None: no screen.
         self.screen_socket: str | None = None
         self.full: str | None = None            # set: opening a browser is refused with this reason
+        self.listed_proxies: list[dict] = []    # what GET /v1/proxies answers
         self.clipboard_error: Exception | None = None   # set: release_clipboard raises it
         self.ready = True
         self.on_run: Callable[[str, int], None] | None = None   # plays a run itself, as `ScriptedRuns` does
@@ -77,7 +78,10 @@ class FakePool:
         self.calls.append(("open", site) if egress is None else ("open", site, egress))
         if self.full is not None:
             raise PoolFull(self.full)
-        return self.view(self.add_browser())
+        return self.view(self.add_browser(egress=egress or "direct"))
+
+    def proxies(self) -> list[dict]:
+        return self.listed_proxies
 
     def view(self, key: str) -> dict:
         browser = self._browser(key)
@@ -100,6 +104,11 @@ class FakePool:
     def give(self, key: str) -> None:
         self.calls.append(("give", key))
         self._hold(key, False)
+
+    def go(self, key: str, url: str) -> None:
+        self.calls.append(("go", key, url))
+        self._browser(key).url = url
+        self.store.note_change()
 
     def shot(self, key: str) -> bytes:
         return self._browser(key).shot

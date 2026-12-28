@@ -131,6 +131,26 @@ def test_open_on_the_proxy_names_it_and_not_a_site(run, api):
     assert run("open", "--egress", "proxy", "--site", "example.com").code == 2
 
 
+def test_proxies_lists_what_a_browser_can_leave_through_and_open_takes_one_by_name(run, api):
+    api.pool.listed_proxies = [{"egress": "proxy", "place": None, "country": None},
+                               {"egress": "ap-northeast-1", "place": "Tokyo", "country": "JP"}]
+    listed = run("proxies", "--json")
+    assert listed.code == 0 and listed.json["proxies"] == api.pool.listed_proxies
+    assert listed.json["next"].startswith("Open a browser that leaves through one with `stealthbox open --egress")
+    assert run("proxies").out.splitlines()[:3] == [
+        "EGRESS                    PLACE                 COUNTRY",
+        "proxy                     -                     -",
+        "ap-northeast-1            Tokyo                 JP"]
+    opened = run("open", "--egress", "ap-northeast-1", "--json")
+    assert opened.code == 0 and api.posted("/v1/browsers") == [{"egress": "ap-northeast-1"}]
+
+
+def test_proxies_with_none_set_up_says_a_browser_leaves_from_this_computer(run, api):
+    listed = run("proxies", "--json")
+    assert listed.code == 0 and listed.json["proxies"] == []
+    assert "no proxy" in listed.json["next"] and run("proxies").out.startswith("No proxies.\nNext: ")
+
+
 def test_open_when_all_are_in_use_fails_and_says_to_close_one_of_your_own(run, api):
     api.pool.full = "all 3 browsers are in use"
     result = run("open", "--json")
@@ -264,8 +284,8 @@ def test_smoke_still_running_when_time_is_up(run, api):
 def test_help_json_lists_every_command(run):
     body = run("help", "--json").json
     names = [command["name"] for command in body["commands"]]
-    assert names == ["status", "open", "browsers", "close", "chat", "wait", "task", "tasks", "stop-task", "close-task",
-                     "share", "unshare", "key", "password", "smoke", "help"]
+    assert names == ["status", "open", "proxies", "browsers", "close", "chat", "wait", "task", "tasks", "stop-task",
+                     "close-task", "share", "unshare", "key", "password", "smoke", "help"]
     assert all(command["description"] and "arguments" in command for command in body["commands"])
     assert body["launcher_commands"] == ["start", "stop", "update"]
 

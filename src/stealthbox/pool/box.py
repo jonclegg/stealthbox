@@ -75,12 +75,18 @@ class Box:
         return True
 
     def open(self, key: str, site: str | None, egress: str | None = None) -> Opened:
-        """Open a session browser, or find it running: a new one on `egress`, else on the egress
-        `site` needs, else on the box's default. A running one on another egress is refused (409)."""
+        """Open a session browser, or find it running: a new one on `egress` ("direct", "proxy"
+        or a named proxy), else on the egress `site` needs, else on the box's default. A running
+        one on another egress is refused (409)."""
         body = {"egress": egress} if egress else {"site": site} if site else {}
         answer = self._request("POST", f"/sessions/{key}/open", body, self.open_seconds, authorised=True)
         return Opened(display=answer["display"], rfb_socket=answer["rfb_socket"], egress=answer["egress"],
                       opened=answer["opened"])
+
+    def proxies(self) -> list[dict]:
+        """The proxies a bot may name as an egress: each one's `egress`, and its `place` and
+        `country` when the owner's proxy directory says."""
+        return self._request("GET", "/proxies", None, self.call_seconds)["proxies"]
 
     def close(self, key: str) -> bool:
         return self._request("POST", f"/sessions/{key}/close", {}, self.open_seconds, authorised=True)["terminated"]
@@ -107,6 +113,13 @@ class Box:
         `title`). Read from Chrome's own listing, which wakes nothing."""
         targets = self._request("GET", f"/sessions/{key}/json/list", None, self.call_seconds)
         return [target for target in targets if target["type"] == "page"]
+
+    def navigate(self, key: str, url: str) -> None:
+        """Send a session browser's front page to `url`; back once the page is on its way."""
+        pages = self.pages(key)
+        if not pages:
+            raise BoxError(f"browser {key} has no page to send to {url}")
+        self._run(self._navigate(key, pages[0]["id"], url))
 
     def input(self, key: str, target: str, actions: list[dict]) -> list[float]:
         """Deliver native input to a page of a session browser; the real pointer afterwards, in
@@ -212,6 +225,17 @@ class Box:
                 browser = BrowserSocket(socket)
                 return [await browser.send(method, params) for method, params in commands]
 
+    async def _navigate(self, key: str, target: str, url: str) -> None:
+        async with self._session(key) as http:
+            async with http.ws_connect(await self._socket_url(http, key), max_msg_size=0) as socket:
+                browser = BrowserSocket(socket)
+                session = (await browser.send("Target.attachToTarget", {"targetId": target, "flatten": True}))["sessionId"]
+                await browser.send("Page.enable", {}, session)
+                # Page.navigate answers once the site does (a second through a far proxy);
+                # the page has started loading well before, and the owner sees it load.
+                await browser.send("Page.navigate", {"url": url}, session, until={"Page.frameStartedLoading"})
+                await browser.send("Target.detachFromTarget", {"sessionId": session})
+
     async def _close_idle_service_workers(self, key: str) -> list[str]:
         async with aiohttp.ClientSession() as http:
             async with http.ws_connect(await self._socket_url(http, key), max_msg_size=0) as socket:
@@ -315,7 +339,10 @@ class BrowserSocket:
         self.socket = socket
         self.next_id = 0
 
-    async def send(self, method: str, params: dict | None = None, session: str | None = None) -> dict:
+    async def send(self, method: str, params: dict | None = None, session: str | None = None,
+                   until: set[str] = frozenset()) -> dict:
+        """The command's answer; or, at the first of the events `until` from its session, if
+        that comes first, nothing."""
         self.next_id += 1
         message: dict = {"id": self.next_id, "method": method, "params": params or {}}
         if session is not None:
@@ -326,6 +353,8 @@ class BrowserSocket:
             if received.type != aiohttp.WSMsgType.TEXT:
                 raise CommandFailed(f"{method}: the socket closed")
             answer = json.loads(received.data)
+            if answer.get("method") in until and answer.get("sessionId") == session:
+                return {}
             if answer.get("id") != self.next_id:
                 continue
             if "error" in answer:

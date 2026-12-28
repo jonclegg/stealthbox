@@ -13,6 +13,9 @@
   <header class="topbar">
     <a class="brand" href="#"><img src="/console/brand/favicon.png" alt="" width="28" height="28"><span class="visually-hidden">Stealthbox</span></a>
     <nav class="strip" id="strip" aria-label="Open browsers" hidden></nav>
+    <button class="icon-button new-browser-button" type="button" id="new-browser" aria-haspopup="dialog" aria-label="New browser" title="New browser">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
     <div class="browser-head" id="browser-head" hidden>
       <h1 class="visually-hidden" id="browser-title" tabindex="-1"></h1>
       <p class="address" id="browser-address"></p>
@@ -61,14 +64,37 @@
 
     <section class="empty" id="gone-screen" hidden>
       <h1>This browser has closed</h1>
-      <p>Its agent closed it, or it sat unused. The open browsers are in the bar above.</p>
+      <p>It was closed, or it sat unused. The open browsers are in the bar above.</p>
     </section>
 
     <section class="empty" id="empty-screen" hidden>
       <h1>No browsers open</h1>
-      <p>A browser shows here while an agent has one open (<code>stealthbox open</code>).</p>
+      <p>Open one yourself. A browser an agent has open (<code>stealthbox open</code>) shows here too.</p>
+      <button class="button primary" type="button" id="new-browser-empty" aria-haspopup="dialog">New browser</button>
     </section>
   </main>
+
+  <dialog class="settings" id="new-browser-dialog" aria-labelledby="new-browser-title">
+    <div class="settings-head">
+      <h2 id="new-browser-title">New browser</h2>
+      <button class="close" type="button" id="new-browser-close" aria-label="Close">×</button>
+    </div>
+    <form class="form new-browser-form" id="new-browser-form">
+      <label for="new-browser-address">Address</label>
+      <p class="hint" id="new-browser-address-hint">A web address or a search. Leave it empty to open Google.</p>
+      <input id="new-browser-address" type="text" inputmode="url" placeholder="google.com" autocomplete="off"
+             autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"
+             aria-describedby="new-browser-address-hint">
+      <label for="new-browser-egress">Connect from</label>
+      <select id="new-browser-egress"><option value="direct">This computer</option></select>
+      <p class="hint">The browser opens taken over, so you can use it at once. It stays open until you close it or hand it back.</p>
+      <p class="error" id="new-browser-error" role="alert"></p>
+      <div class="form-actions">
+        <button class="button small" type="button" id="new-browser-cancel">Cancel</button>
+        <button class="button small primary" type="submit" id="open-browser">Open browser</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog class="settings" id="settings" aria-labelledby="settings-title">
     <div class="settings-head">

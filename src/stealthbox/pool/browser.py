@@ -188,6 +188,7 @@ class BoxBrowser:
         self.controls: Controls | None = None
         self.settled = threading.Event()     # its opening has succeeded (box_browser) or failed (failure)
         self.failure: str | None = None
+        self.failure_status: int | None = None  # the box's status when it refused the open
         self.box_browser: Opened | None = None
         self.playwright: Playwright | None = None
         self.connection: Browser | None = None
@@ -358,6 +359,7 @@ class BoxBrowser:
         except BoxError as error:
             logger.warning("Browser %s could not be opened: %s", self.key, first_line(error))
             self.failure = first_line(error)
+            self.failure_status = error.status
             self.settled.set()
             return
         self.cookies_saved = time.monotonic()

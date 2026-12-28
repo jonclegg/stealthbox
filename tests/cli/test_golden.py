@@ -8,7 +8,7 @@ from tests.support.fake_pool import browser_for
 
 GOLDEN = {
     ('status',): (
-        'Stealthbox 2.1.11',
+        'Stealthbox 2.1.12',
         'Ready: yes',
         'Model key: set',
         'Console password: set',
@@ -152,8 +152,9 @@ GOLDEN = {
         '',
         'Commands:',
         '  status      Is Stealthbox ready, what is set up, where the console is.',
-        '  open        Open a browser of your own (on the way out --site needs, or --egress proxy: the owner\'s proxy) '
-        'and print its id and CDP address.',
+        '  open        Open a browser of your own (on the way out --site needs, or --egress with a proxy `proxies` '
+        'lists) and print its id and CDP address.',
+        '  proxies     List the owner\'s proxies a browser can leave through, and where each leaves from.',
         '  browsers    List the open browsers: id, address, whether the owner holds it, the task helping in it.',
         '  close       Close your browser when you are done; its sign-ins are kept.',
         "  chat        Get unstuck: start a task that works in the front page of your --browser (under --task's id when it is new; a new task needs --browser), or send a message to one, wait up to --wait seconds (default 75) and print the task.",

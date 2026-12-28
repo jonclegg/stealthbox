@@ -126,6 +126,7 @@ class FakeLauncher:
         self.closed = False
         self.started = False
         self.failure: Exception | None = None
+        self.egress = None  # an Egress: the proxy is looked up at launch, as the real launcher does
 
     async def start(self) -> None:
         self.started = True
@@ -143,6 +144,8 @@ class FakeLauncher:
                               "egress": egress})
         if self.failure is not None:
             raise self.failure
+        if self.egress is not None:
+            await self.egress.proxy_url(egress)
         chrome = await FakeChrome().start()
         self.chromes[key] = chrome
         process = FakeProcess([f"--remote-debugging-port={chrome.port}", f"--user-data-dir={profile}"])

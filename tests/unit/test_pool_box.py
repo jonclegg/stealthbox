@@ -151,3 +151,13 @@ def test_the_tab_check_before_a_connect_outlasts_its_own_waits(tmp_path):
     assert config.tabs_check_seconds > config.unborn_tab_seconds + config.tab_answer_seconds + config.closing_tabs_seconds
     with pytest.raises(ConfigError, match="tab check"):
         Config(data_dir=tmp_path, tabs_check_seconds=config.box_call_seconds / 2).check()
+
+
+def test_the_proxies_a_bot_may_name_come_from_the_box(server, box):
+    listed = [{"egress": "proxy", "place": None, "country": None}, {"egress": "tokyo", "place": "Tokyo", "country": "JP"}]
+    server.answers["/proxies"] = (200, {"proxies": listed})
+    assert box.proxies() == listed
+    server.answers["/proxies"] = (502, {"error": "the proxy directory at http://relay/proxies could not be asked"})
+    with pytest.raises(BoxError, match="could not be asked") as failed:
+        box.proxies()
+    assert failed.value.status == 502

@@ -7,6 +7,7 @@ or box call."""
 from __future__ import annotations
 
 import errno
+import re
 import threading
 from pathlib import Path
 
@@ -51,6 +52,7 @@ class FakeBrowser:
         self.working = False
         self.settled = threading.Event()
         self.failure: str | None = None
+        self.failure_status: int | None = None
         self.box_browser: Opened | None = None
         self.items: list = []
         self.started = False
@@ -78,6 +80,8 @@ class FakeBrowser:
                                           egress=item.egress or "direct", opened=1_700_000_000.0)
             else:
                 self.failure = self.fails
+                status = re.search(r"\((\d{3})\)", self.fails)
+                self.failure_status = int(status.group(1)) if status else None
             self.settled.set()
 
     def stop_run(self) -> None:
@@ -101,6 +105,7 @@ class FakeBox:
         self.running: dict[str, dict] = {}          # what GET / says the box runs
         self.pages_of: dict[str, list[dict]] = {}
         self.held_calls: list[tuple[str, bool]] = []
+        self.navigations: list[tuple[str, str]] = []
         self.closed: list[str] = []
 
     def ready(self) -> bool:
@@ -118,6 +123,10 @@ class FakeBox:
     def held(self, key: str, held: bool) -> None:
         self.probe("held")
         self.held_calls.append((key, held))
+
+    def navigate(self, key: str, url: str) -> None:
+        self.probe("navigate")
+        self.navigations.append((key, url))
 
     def close(self, key: str) -> bool:
         self.probe("close")
@@ -228,8 +237,9 @@ def test_a_browser_that_does_not_open_frees_its_place_once_its_worker_closed_it_
     """Its worker closes it in the box as it ends; only then is the place free (a KeyError
     freeing it twice was a 500 to the bot)."""
     world.fails = "the box refused POST /sessions/b_x/open (502): GeoIP"
-    with pytest.raises(BoxError, match="the browser could not be opened: the box refused"):
+    with pytest.raises(BoxError, match="the browser could not be opened: the box refused") as refused:
         world.pool.open(None)
+    assert refused.value.status == 502, "the box's status goes with it"
     [browser] = world.made
     assert browser.closing and browser.items[-1] == CLOSE
     browser.finish_closing()
@@ -310,6 +320,16 @@ def test_taking_over_holds_the_browser_in_the_box_and_pauses_its_help_run_until_
     assert world.box.held_calls[-1] == (browser.key, False) and not world.pool.view(browser.key)["held"]
     assert not world.store.state("task-one").paused and browser.pauses == [True, False]
     assert world.store.changes > changes + 1
+
+
+def test_the_owner_sends_a_browser_to_an_address_and_it_shows_at_once(world):
+    browser = world.open()
+    changes = world.store.changes
+    world.pool.go(browser.key, "https://www.google.com/")
+    assert world.box.navigations == [(browser.key, "https://www.google.com/")]
+    assert world.pool.view(browser.key)["url"] == "https://www.google.com/" and world.store.changes == changes + 1
+    with pytest.raises(NoSuchBrowser):
+        world.pool.go("b_" + "0" * 22, "https://www.google.com/")
 
 
 def test_taking_over_a_browser_whose_run_has_ended_or_asks_is_no_failure(world):
